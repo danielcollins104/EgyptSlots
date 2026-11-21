@@ -132,7 +132,7 @@ export const SWEEPSTAKES_CONFIG = {
     { id: 'BTC', symbol: 'BTC (Bitcoin)', network: 'Bitcoin Mainnet', placeholder: 'Enter your bc1q... or 1... Bitcoin Wallet Address...', rateUsd: 92000.0 },
   ],
 
-  // Available Store Bundles (Buy Gold Coins -> Receive FREE bonus Sweeps Coins)
+  // Available Store Bundles (Buy Gold Coins -> Receive free promotional Sweeps Coins)
   storePackages: [
     {
       id: 'pkg_starter',
@@ -140,15 +140,15 @@ export const SWEEPSTAKES_CONFIG = {
       priceUsd: 4.99,
       originalPriceUsd: 9.99,
       goldCoins: 10000,
-      freeSweepsCoins: 5.0,
+      freeSweepsCoins: 4.99,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/4.99',
       popular: false,
-      badge: 'STARTER DEAL • 50% OFF',
-      tagline: 'Instant Unlock + $5.00 Free Redeemable SC',
+      badge: '1:1 FREE PROMOTIONAL SC',
+      tagline: 'Free promotional SC equal to package price',
       vipPerk: '⚡ Instant VIP Guest Status',
       relicArt: '/assets/symbols/high/high_ankh_no_frame.png',
       auraClass: 'tier-sapphire',
-      savings: 'Save $5.00',
+      savings: 'Free SC equal to package price',
     },
     {
       id: 'pkg_bronze',
@@ -156,15 +156,15 @@ export const SWEEPSTAKES_CONFIG = {
       priceUsd: 9.99,
       originalPriceUsd: 16.99,
       goldCoins: 25000,
-      freeSweepsCoins: 10.5,
+      freeSweepsCoins: 9.99,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/9.99',
       popular: false,
-      badge: '+5% BONUS SC',
-      tagline: '2.5× More Gold Coins + Extra Free SC',
+      badge: '1:1 FREE PROMOTIONAL SC',
+      tagline: 'Free promotional SC equal to package price',
       vipPerk: '🔥 2× Scarab Meter Boost',
       relicArt: '/assets/symbols/high/high_scarab_no_frame.png',
       auraClass: 'tier-emerald',
-      savings: '5% Extra SC',
+      savings: 'Free SC equal to package price',
     },
     {
       id: 'pkg_silver',
@@ -172,15 +172,15 @@ export const SWEEPSTAKES_CONFIG = {
       priceUsd: 19.99,
       originalPriceUsd: 34.99,
       goldCoins: 60000,
-      freeSweepsCoins: 22.0,
+      freeSweepsCoins: 19.99,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/19.99',
       popular: true,
-      badge: '🔥 #1 MOST POPULAR • +10% SC',
-      tagline: '#1 Player Choice — $22.00 Real Prize Value!',
+      badge: '1:1 FREE PROMOTIONAL SC',
+      tagline: 'Free promotional SC equal to package price',
       vipPerk: '👑 Priority Fast-Track Payouts',
       relicArt: '/assets/symbols/high/high_necklace_no_frame.png',
       auraClass: 'tier-gold-popular',
-      savings: '10% Extra SC',
+      savings: 'Free SC equal to package price',
     },
     {
       id: 'pkg_gold',
@@ -188,15 +188,15 @@ export const SWEEPSTAKES_CONFIG = {
       priceUsd: 49.99,
       originalPriceUsd: 79.99,
       goldCoins: 175000,
-      freeSweepsCoins: 55.0,
+      freeSweepsCoins: 49.99,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/49.99',
       popular: false,
-      badge: 'HIGH ROLLER • +10% SC',
-      tagline: 'Exceeds $50 Minimum Cashout Threshold!',
+      badge: '1:1 FREE PROMOTIONAL SC',
+      tagline: 'Free promotional SC equal to package price',
       vipPerk: '💎 Instant Cashout Threshold Ready',
       relicArt: '/assets/symbols/high/high_eye_no_frame.png',
       auraClass: 'tier-amethyst',
-      savings: '10% Extra SC',
+      savings: 'Free SC equal to package price',
     },
     {
       id: 'pkg_diamond',
@@ -204,15 +204,15 @@ export const SWEEPSTAKES_CONFIG = {
       priceUsd: 99.99,
       originalPriceUsd: 149.99,
       goldCoins: 400000,
-      freeSweepsCoins: 115.0,
+      freeSweepsCoins: 99.99,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/99.99',
       popular: false,
-      badge: '💎 VIP WHALE • +15% SC',
-      tagline: '+$15.00 Extra Free SC Bonus Included!',
+      badge: '1:1 FREE PROMOTIONAL SC',
+      tagline: 'Free promotional SC equal to package price',
       vipPerk: '🌟 Dedicated VIP Host & Max Limits',
       relicArt: '/assets/symbols/wild/wild.png',
       auraClass: 'tier-ruby-whale',
-      savings: '15% Extra SC',
+      savings: 'Free SC equal to package price',
     },
   ],
 
@@ -223,16 +223,16 @@ export const SWEEPSTAKES_CONFIG = {
     priceUsd: 249.99,
     originalPriceUsd: 375.0,
     goldCoins: 1100000,
-    freeSweepsCoins: 295.0,
+    freeSweepsCoins: 249.99,
     cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/249.99',
     popular: false,
     featuredSpotlight: true,
-    badge: '👑 IMPERIAL SPOTLIGHT • +18% SC',
-    tagline: '1.1 Million GC + $295.00 Free SC Value!',
+      badge: '1:1 FREE PROMOTIONAL SC',
+      tagline: 'Free promotional SC equal to package price',
     vipPerk: '☀️ 1-Hour Express Prize Redemptions',
     relicArt: '/assets/neon/mega_win_royal_gold.webp',
     auraClass: 'tier-imperial-sun',
-    savings: '18% Extra SC ($45 Free Bonus)',
+      savings: 'Free SC equal to package price',
   },
 
   // High Roller Exclusive VIP Vault Packages ($5,000, $10,000, and $50,000)
@@ -243,15 +243,15 @@ export const SWEEPSTAKES_CONFIG = {
       priceUsd: 5000.0,
       originalPriceUsd: 6500.0,
       goldCoins: 65000000,
-      freeSweepsCoins: 5600.0,
+      freeSweepsCoins: 5000.00,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/5000',
       popular: false,
-      badge: 'VIP SOVEREIGN • +12% SC',
-      tagline: 'VIP Concierge & Fast-Track Cashout',
-      vipPerk: '⚡ +$600.00 Extra Free SC Bonus',
+      badge: '1:1 FREE PROMOTIONAL SC',
+      tagline: 'Free promotional SC equal to package price',
+      vipPerk: '⚡ VIP concierge access',
       relicArt: '/assets/characters/anubis_charged_fire.webp',
       auraClass: 'tier-amethyst',
-      savings: '12% Extra Free SC ($600 Value)',
+      savings: 'Free SC equal to package price',
       tierName: 'Sovereign Vault',
     },
     {
@@ -260,15 +260,15 @@ export const SWEEPSTAKES_CONFIG = {
       priceUsd: 10000.0,
       originalPriceUsd: 13500.0,
       goldCoins: 140000000,
-      freeSweepsCoins: 11800.0,
+      freeSweepsCoins: 10000.00,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/10000',
       popular: true,
-      badge: '👑 ROYAL PHARAOH • +18% SC',
-      tagline: 'Personal Host & Priority 24/7 Redemptions',
-      vipPerk: '🔥 +$1,800.00 Extra Free SC Bonus',
+      badge: '1:1 FREE PROMOTIONAL SC',
+      tagline: 'Free promotional SC equal to package price',
+      vipPerk: '⚡ VIP concierge access',
       relicArt: '/assets/characters/bastet_charged_fire.webp',
       auraClass: 'tier-gold-popular',
-      savings: '18% Extra Free SC ($1,800 Value)',
+      savings: 'Free SC equal to package price',
       tierName: 'Royal Pharaoh Vault',
     },
     {
@@ -277,15 +277,15 @@ export const SWEEPSTAKES_CONFIG = {
       priceUsd: 50000.0,
       originalPriceUsd: 70000.0,
       goldCoins: 800000000,
-      freeSweepsCoins: 62500.0,
+      freeSweepsCoins: 50000.00,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/50000',
       popular: false,
-      badge: '💎 EMPEROR VAULT • +25% SC',
-      tagline: 'Private Vault, Max Limits & Direct Wire Settlement',
-      vipPerk: '👑 +$12,500.00 Extra Free SC Bonus',
+      badge: '1:1 FREE PROMOTIONAL SC',
+      tagline: 'Free promotional SC equal to package price',
+      vipPerk: '⚡ VIP concierge access',
       relicArt: '/assets/neon/mega_win_royal_gold.webp',
       auraClass: 'tier-ruby-whale',
-      savings: '25% Extra Free SC ($12,500 Value)',
+      savings: 'Free SC equal to package price',
       tierName: 'Emperor Dynasty Vault',
     },
   ],
@@ -296,32 +296,32 @@ export const SWEEPSTAKES_CONFIG = {
       id: 'pkg_rescue_bronze',
       priceUsd: 9.99,
       goldCoins: 30000,
-      freeSweepsCoins: 12.0,
+      freeSweepsCoins: 9.99,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/9.99',
-      badge: 'RESCUE DEAL • +20% BONUS',
-      tagline: 'Quick reload to stay in the action',
-      savings: '20% Extra Free SC',
+      badge: '1:1 FREE PROMOTIONAL SC',
+      tagline: 'Free promotional SC equal to package price',
+      savings: 'Free SC equal to package price',
     },
     {
       id: 'pkg_rescue_silver',
       priceUsd: 19.99,
       goldCoins: 75000,
-      freeSweepsCoins: 25.0,
+      freeSweepsCoins: 19.99,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/19.99',
-      badge: 'MOST POPULAR RESCUE • +25% BONUS',
-      tagline: 'Best value bankroll booster',
-      savings: '25% Extra Free SC',
+      badge: '1:1 FREE PROMOTIONAL SC',
+      tagline: 'Free promotional SC equal to package price',
+      savings: 'Free SC equal to package price',
       recommended: true,
     },
     {
       id: 'pkg_rescue_gold',
       priceUsd: 49.99,
       goldCoins: 210000,
-      freeSweepsCoins: 65.0,
+      freeSweepsCoins: 49.99,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/49.99',
-      badge: 'WHALE RESCUE • +30% BONUS',
-      tagline: 'Massive bankroll refill with VIP host perk',
-      savings: '30% Extra Free SC',
+      badge: '1:1 FREE PROMOTIONAL SC',
+      tagline: 'Free promotional SC equal to package price',
+      savings: 'Free SC equal to package price',
     },
   ],
 
@@ -373,33 +373,17 @@ export const SWEEPSTAKES_CONFIG = {
 };
 
 /**
- * Calculates dynamic Gold Coins and Free Sweeps Coins for any custom purchase amount ($USD)
- * with scaling VIP bonuses for high rollers.
+ * Calculates dynamic Gold Coins and free promotional Sweeps Coins for a custom USD amount.
  */
 export function calculateCustomPackage(amountUsd) {
   const raw = Number(amountUsd);
   const num = Number(Math.max(1, Math.min(1000000, isNaN(raw) ? 25 : raw)).toFixed(2));
 
-  // Tiered VIP bonuses matching & scaling across the store:
-  // >= $50,000  -> +25% Extra Free SC
-  // >= $10,000  -> +18% Extra Free SC
-  // >= $5,000   -> +15% Extra Free SC
-  // >= $100     -> +15% Extra Free SC
-  // >= $20      -> +10% Extra Free SC
-  // >= $10      -> +5% Extra Free SC
-  // <  $10      -> 1:1 Free SC (1.00 SC per $1.00)
-  let bonusRate = 0;
-  if (num >= 50000) bonusRate = 0.25;
-  else if (num >= 10000) bonusRate = 0.18;
-  else if (num >= 100) bonusRate = 0.15;
-  else if (num >= 20) bonusRate = 0.10;
-  else if (num >= 10) bonusRate = 0.05;
-
-  const freeSweepsCoins = Number((num * (1 + bonusRate)).toFixed(2));
+  // SC is always 1:1 with the exact USD package price; no bonus multipliers.
+  const freeSweepsCoins = num;
   const gcPerDollar =
     num >= 100 ? 4000 : num >= 50 ? 3500 : num >= 20 ? 3000 : num >= 10 ? 2500 : 2000;
   const goldCoins = Math.round(num * gcPerDollar);
-  const bonusPct = Math.round(bonusRate * 100);
 
   return {
     id: `pkg_custom_${num}`,
@@ -407,12 +391,9 @@ export function calculateCustomPackage(amountUsd) {
     goldCoins,
     freeSweepsCoins,
     popular: false,
-    badge: bonusPct > 0 ? `CUSTOM VIP • +${bonusPct}% SC` : 'CUSTOM AMOUNT',
-    tagline:
-      bonusPct > 0
-        ? `Custom Bundle (+${bonusPct}% Extra Free SC)`
-        : 'Custom Gold Coin & Free SC Bundle',
-    savings: bonusPct > 0 ? `${bonusPct}% Extra Free SC` : null,
+    badge: 'CUSTOM AMOUNT • 1:1 FREE SC',
+    tagline: 'Free promotional SC equal to package price',
+    savings: null,
     isCustom: true,
     cashAppPaymentLink: getCashAppPaymentLink(num),
   };

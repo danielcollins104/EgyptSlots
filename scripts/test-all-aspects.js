@@ -33,7 +33,7 @@ import {
   getTopHighSymbol,
   getRegularSymbols,
 } from '../src/config/slotConfig.js';
-import { SWEEPSTAKES_CONFIG } from '../src/config/sweepstakesConfig.js';
+import { SWEEPSTAKES_CONFIG, calculateCustomPackage } from '../src/config/sweepstakesConfig.js';
 import { AMBIENT_PLAYLIST } from '../src/audio/ambientMusicEngine.js';
 import { spinPhysicalReels, getReelHeights } from '../src/engine/math/ReelStripModel.js';
 import { paymentService } from '../src/services/paymentService.js';
@@ -323,6 +323,19 @@ SWEEPSTAKES_CONFIG.storePackages.forEach((pkg) => {
   assert(pkg.goldCoins > 0, `Package [${pkg.id}] provides Gold Coins (${pkg.goldCoins.toLocaleString()} GC)`);
   assert(pkg.freeSweepsCoins > 0, `Package [${pkg.id}] provides Free SC (${pkg.freeSweepsCoins} SC)`);
   assert(!('stripePaymentLink' in pkg), `Package [${pkg.id}] carries no legacy payment-link (prices/coins are resolved server-side)`);
+});
+
+const paidPackages = [
+  ...SWEEPSTAKES_CONFIG.storePackages,
+  SWEEPSTAKES_CONFIG.featuredRoyalPackage,
+  ...SWEEPSTAKES_CONFIG.highRollerPackages,
+  ...SWEEPSTAKES_CONFIG.rescuePackages,
+];
+paidPackages.forEach((pkg) => {
+  assert(pkg.freeSweepsCoins === pkg.priceUsd, `Package [${pkg.id}] awards exactly $1 SC per $1 USD`);
+});
+[1.01, 9.99, 20.13, 250.55, 50000.01].forEach((usd) => {
+  assert(calculateCustomPackage(usd).freeSweepsCoins === usd, `Custom package $${usd} remains 1:1`);
 });
 
 assert(
@@ -752,6 +765,54 @@ assert(
   'Live Frame-Time Watchdog automatically downgrades Balanced -> Lite on budget/throttled hardware'
 );
 smoothPerformance.setMode('auto');
+
+// ----------------------------------------------------------------------------
+// 18. LOW-MEMORY GPU-COMPOSITED GUARDIAN ELEMENTAL FX (ANUBIS & BASTET)
+// ----------------------------------------------------------------------------
+console.log('\n--- 18. Testing Low-Memory Guardian Elemental FX (Fire & Electricity) ---');
+const guardianElementalFxSrc = fs.readFileSync(
+  path.join(rootDir, 'src/components/GuardianElementalFx.jsx'),
+  'utf8'
+);
+const guardianElementalFxCodeOnly = guardianElementalFxSrc
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/\/\/.*$/gm, '');
+assert(
+  !guardianElementalFxCodeOnly.includes('<canvas') &&
+    !guardianElementalFxCodeOnly.includes('setInterval') &&
+    !guardianElementalFxCodeOnly.includes('requestAnimationFrame'),
+  'GuardianElementalFx uses zero <canvas> buffers and zero JS frame timers (ultra-low memory)'
+);
+assert(
+  guardianElementalFxSrc.includes('gefx-bolt') && guardianElementalFxSrc.includes('gefx-flame'),
+  'GuardianElementalFx renders vector electricity arcs for Anubis and solar fire tongues for Bastet'
+);
+assert(
+  !appCssSrc.includes('html.is-reel-spinning .guardian-body-img') &&
+    !appCssSrc.includes('html.is-reel-spinning .anubis-guardian-figure'),
+  'Guardian characters and elemental FX never freeze/pause during reel spins'
+);
+
+// ----------------------------------------------------------------------------
+// 19. DAILY MISSIONS & RETENTION ENGINE WIRING
+// ----------------------------------------------------------------------------
+console.log('\n--- 19. Testing Daily Missions & Retention Engine Integration ---');
+const missionsEngineSrc = fs.readFileSync(path.join(rootDir, 'src/retention/missions.js'), 'utf8');
+const missionsHookSrc = fs.readFileSync(path.join(rootDir, 'src/retention/useMissions.jsx'), 'utf8');
+const missionsPanelSrc = fs.readFileSync(path.join(rootDir, 'src/components/MissionsPanel.jsx'), 'utf8');
+const appJsxSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+assert(
+  missionsEngineSrc.includes('scDailyCap') && missionsEngineSrc.includes('comebackAfterDays') && missionsEngineSrc.includes('claimTrio'),
+  'Retention engine defines SC daily cap, comeback detection, and Triumvirate bonus'
+);
+assert(
+  missionsHookSrc.includes('useMissions') && missionsPanelSrc.includes('DAILY ROYAL DECREES'),
+  'useMissions hook and MissionsPanel UI component exist'
+);
+assert(
+  appJsxSrc.includes('GuardianElementalFx') && appJsxSrc.includes('useMissions') && appJsxSrc.includes('MissionsPanel'),
+  'App.jsx wires GuardianElementalFx, useMissions retention hook, and MissionsPanel UI'
+);
 
 // ----------------------------------------------------------------------------
 // SUMMARY REPORT

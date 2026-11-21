@@ -113,6 +113,14 @@ export function loadConfig(env = process.env, overrides = {}) {
       // 'sandbox' is hard-disabled in production by the registry regardless of this flag.
       enabled: list(env.DC_PAYMENT_PROVIDERS, isProd ? [] : ['sandbox']),
       sandboxWebhookSecret: env.DC_SANDBOX_WEBHOOK_SECRET || (isProd ? null : 'dev-only-sandbox-webhook-secret'),
+      stripe: {
+        secretKey: env.STRIPE_SECRET_KEY || null,
+        publishableKey: env.STRIPE_PUBLISHABLE_KEY || null,
+        webhookSecret: env.STRIPE_WEBHOOK_SECRET || null,
+        apiVersion: env.STRIPE_API_VERSION || null,
+        apiBase: env.STRIPE_API_BASE || 'https://api.stripe.com',
+        statementDescriptorSuffix: env.STRIPE_STATEMENT_DESCRIPTOR_SUFFIX || 'EGYPTSLOTS',
+      },
       square: {
         environment: env.SQUARE_ENVIRONMENT || 'sandbox',
         accessToken: env.SQUARE_ACCESS_TOKEN || null,
@@ -121,6 +129,19 @@ export function loadConfig(env = process.env, overrides = {}) {
         webhookSignatureKey: env.SQUARE_WEBHOOK_SIGNATURE_KEY || null,
         webhookUrl: env.SQUARE_WEBHOOK_URL || null,
         apiVersion: env.SQUARE_API_VERSION || '2024-10-17',
+      },
+      nowpayments: {
+        environment: env.NOWPAYMENTS_ENVIRONMENT || (isProd ? 'production' : 'sandbox'),
+        baseUrl: env.NOWPAYMENTS_BASE_URL || env.CRYPTO_GATEWAY_BASE_URL || null,
+        apiKey: env.NOWPAYMENTS_API_KEY || env.CRYPTO_GATEWAY_API_KEY || null,
+        ipnSecret: env.NOWPAYMENTS_IPN_SECRET || env.CRYPTO_GATEWAY_IPN_SECRET || null,
+        ipnUrl: env.NOWPAYMENTS_IPN_URL || null,
+        payoutIpnUrl: env.NOWPAYMENTS_PAYOUT_IPN_URL || null,
+        payCurrencies: list(env.NOWPAYMENTS_PAY_CURRENCIES, ['btc', 'eth', 'sol', 'usdcbase', 'usdterc20', 'usdttrc20', 'usdtmatic']),
+        payoutsEnabled: String(env.NOWPAYMENTS_PAYOUTS_ENABLED || env.CRYPTO_GATEWAY_PAYOUTS_ENABLED || '').toLowerCase() === 'true',
+        email: env.NOWPAYMENTS_EMAIL || null,
+        password: env.NOWPAYMENTS_PASSWORD || null,
+        payoutCurrencies: list(env.NOWPAYMENTS_PAYOUT_CURRENCIES, ['usdcbase', 'usdterc20', 'usdttrc20', 'usdtmatic', 'btc', 'eth', 'sol']),
       },
     },
 
@@ -140,6 +161,32 @@ export function loadConfig(env = process.env, overrides = {}) {
   if (isProd && !merged.ledgerSecret) {
     throw new Error('DC_LEDGER_SECRET must be set in production');
   }
+
+  let entertainmentOnly;
+  const rawMode = String(overrides?.store?.mode ?? env.DC_STORE_MODE ?? '').trim().toLowerCase();
+  if (typeof overrides?.store?.entertainmentOnly === 'boolean') {
+    entertainmentOnly = overrides.store.entertainmentOnly;
+  } else if (rawMode === 'gc_only' || rawMode === 'entertainment') {
+    entertainmentOnly = true;
+  } else if (rawMode === 'sweepstakes' || rawMode === 'dual') {
+    entertainmentOnly = false;
+  } else {
+    entertainmentOnly = isProd || merged.providers.enabled.includes('stripe');
+  }
+
+  merged.store = {
+    mode: entertainmentOnly ? 'gc_only' : 'sweepstakes',
+    entertainmentOnly,
+  };
+  if (entertainmentOnly) {
+    merged.compliance.amoeDailySc = 0;
+    merged.game.scPlayEnabled = false;
+    merged.redemptions.enabledMethods = [];
+    merged.redemptions.enabled = false;
+  } else {
+    merged.redemptions.enabled = merged.redemptions.enabledMethods.length > 0;
+  }
+
   return merged;
 }
 

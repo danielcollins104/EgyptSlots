@@ -1,161 +1,157 @@
 // ============================================================================
-// LIVE CRYPTO GATEWAY — NOWPayments-compatible processor API client
+// LIVE CRYPTO GATEWAY — NOWPayments-compatible processor API client (ESM)
 // ============================================================================
 // Server-side only. NEVER import this file from client code — it reads secret
-// keys from environment variables:
+// keys from environment variables dynamically at call time:
 //
-//   CRYPTO_GATEWAY_API_KEY       — processor API key (invoices + payouts)
-//   CRYPTO_GATEWAY_IPN_SECRET    — IPN callback HMAC secret
-//   CRYPTO_GATEWAY_BASE_URL      — default https://api.nowpayments.io/v1
-//   CRYPTO_GATEWAY_PAYOUTS_ENABLED — 'true' to arm automated crypto payouts
-//
-// All mutating calls are idempotent from the caller's perspective: the API
-// router keys every credit by payment_id / withdrawal_id / txHash so retries
-// and IPN redeliveries can never double-credit a player.
+//   NOWPAYMENTS_API_KEY / CRYPTO_GATEWAY_API_KEY
+//   NOWPAYMENTS_IPN_SECRET / CRYPTO_GATEWAY_IPN_SECRET
+//   NOWPAYMENTS_BASE_URL / CRYPTO_GATEWAY_BASE_URL (default https://api.nowpayments.io/v1)
+//   NOWPAYMENTS_PAYOUTS_ENABLED / CRYPTO_GATEWAY_PAYOUTS_ENABLED
+//   NOWPAYMENTS_EMAIL & NOWPAYMENTS_PASSWORD (for POST /v1/auth JWT payouts)
 // ============================================================================
+import crypto from 'node:crypto';
+import {
+  isValidNowPaymentsAddress,
+  verifyNowPaymentsIpn,
+  sortedJsonStringify,
+} from './finance/nowpayments.js';
 
-const BASE_URL = (typeof process !== 'undefined' && process.env?.CRYPTO_GATEWAY_BASE_URL) ||
-  'https://api.nowpayments.io/v1';
-const API_KEY = (typeof process !== 'undefined' && process.env?.CRYPTO_GATEWAY_API_KEY) || '';
-const IPN_SECRET = (typeof process !== 'undefined' && process.env?.CRYPTO_GATEWAY_IPN_SECRET) || '';
-const PAYOUTS_ENABLED =
-  (typeof process !== 'undefined' && String(process.env?.CRYPTO_GATEWAY_PAYOUTS_ENABLED || '').toLowerCase() === 'true');
-
-function env() {
-  return { configured: Boolean(API_KEY), payoutsEnabled: PAYOUTS_ENABLED && Boolean(API_KEY) };
+function readEnv() {
+  const e = (typeof process !== 'undefined' && process.env) || {};
+  const apiKey = e.NOWPAYMENTS_API_KEY || e.CRYPTO_GATEWAY_API_KEY || '';
+  const ipnSecret = e.NOWPAYMENTS_IPN_SECRET || e.CRYPTO_GATEWAY_IPN_SECRET || '';
+  const baseUrl = (e.NOWPAYMENTS_BASE_URL || e.CRYPTO_GATEWAY_BASE_URL ||
+    (e.NOWPAYMENTS_ENVIRONMENT === 'sandbox' ? 'https://api-sandbox.nowpayments.io/v1' : 'https://api.nowpayments.io/v1')).replace(/\/+$/, '');
+  const payoutsEnabled = String(e.NOWPAYMENTS_PAYOUTS_ENABLED || e.CRYPTO_GATEWAY_PAYOUTS_ENABLED || '').toLowerCase() === 'true';
+  return { apiKey, ipnSecret, baseUrl, payoutsEnabled, email: e.NOWPAYMENTS_EMAIL || '', password: e.NOWPAYMENTS_PASSWORD || '' };
 }
 
-// ----------------------------------------------------------------------------
-// Address validation per currency (used by /api/crypto/payout-request)
-// ----------------------------------------------------------------------------
-const ADDRESS_RULES = {
-  BTC: /^(bc1[a-z0-9]{25,60}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/,
-  ETH: /^(0x[a-fA-F0-9]{40})$/,
-  USDT_ERC20: /^(0x[a-fA-F0-9]{40})$/,
-  SOL: /^[1-9A-HJ-NP-Za-km-z]{32,44}$/,
-  USDT_SOL: /^[1-9A-HJ-NP-Za-km-z]{32,44}$/,
+function env() {
+  const c = readEnv();
+  return {
+    configured: Boolean(c.apiKey && c.ipnSecret),
+    payoutsEnabled: Boolean(c.payoutsEnabled && c.apiKey && c.email && c.password),
+  };
+}
+
+// Legacy ticker alias map -> NOWPayments canonical tickers
+const LEGACY_TICKER_MAP = {
+  BTC: 'btc',
+  ETH: 'eth',
+  USDT_ERC20: 'usdterc20',
+  USDT_TRC20: 'usdttrc20',
+  USDT_SOL: 'usdtsol',
+  USDC_BASE: 'usdcbase',
+  SOL: 'sol',
 };
 
 export function isValidCryptoAddress(currency, address) {
-  const rule = ADDRESS_RULES[String(currency || '').toUpperCase()];
-  if (!rule) return false;
-  return rule.test(String(address || '').trim());
+  const key = String(currency || '').trim().toUpperCase();
+  const ticker = LEGACY_TICKER_MAP[key] || key.toLowerCase();
+  return isValidNowPaymentsAddress(ticker, address);
 }
 
-// ----------------------------------------------------------------------------
-// NOWPayments-style sorted-JSON IPN signature (HMAC-SHA512, timing-safe)
-// ----------------------------------------------------------------------------
-function sortedStringify(value) {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(sortedStringify).join(',')}]`;
-  const keys = Object.keys(value).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${sortedStringify(value[k])}`).join(',')}}`;
-}
-
-function timingSafeEqualHex(a, b) {
-  const crypto = require('node:crypto');
-  const ab = Buffer.from(String(a), 'utf8');
-  const bb = Buffer.from(String(b), 'utf8');
-  if (ab.length !== bb.length) return false;
-  return crypto.timingSafeEqual(ab, bb);
-}
-
-/**
- * Verifies an IPN webhook. Returns the parsed event on success, throws on
- * bad signature / missing secret. `rawBody` must be the exact request body
- * string (worker passes it through untouched).
- */
 export function verifyGatewayIpn(rawBody, signatureHeader) {
-  if (!IPN_SECRET) {
-    throw new Error('CRYPTO_GATEWAY_IPN_SECRET is not configured — refusing unsigned IPN');
-  }
-  const sig = String(signatureHeader || '').trim().toLowerCase();
-  if (!sig) throw new Error('Missing gateway signature header');
-  const crypto = require('node:crypto');
-  const expected = crypto.createHmac('sha512', IPN_SECRET).update(String(rawBody), 'utf8').digest('hex');
-  if (!timingSafeEqualHex(expected, sig)) {
-    throw new Error('Gateway IPN signature verification failed');
-  }
-  return JSON.parse(String(rawBody));
+  const { ipnSecret } = readEnv();
+  return verifyNowPaymentsIpn(rawBody, signatureHeader, ipnSecret);
 }
 
-// ----------------------------------------------------------------------------
-// Low-level API helper
-// ----------------------------------------------------------------------------
-async function gatewayRequest(path, { method = 'GET', body = null, headers = {} } = {}) {
-  if (!API_KEY) throw new Error('CRYPTO_GATEWAY_API_KEY is not configured');
-  const res = await fetch(`${BASE_URL}${path}`, {
+async function gatewayRequest(apiPath, { method = 'GET', body = null, headers = {} } = {}) {
+  const { apiKey, baseUrl } = readEnv();
+  if (!apiKey) throw new Error('NOWPAYMENTS_API_KEY / CRYPTO_GATEWAY_API_KEY is not configured');
+  const res = await fetch(`${baseUrl}${apiPath}`, {
     method,
-    headers: { 'Content-Type': 'application/json', 'x-api-key': API_KEY, ...headers },
+    headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, ...headers },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(`Gateway ${method} ${path} failed: HTTP ${res.status} — ${data?.message || 'unknown error'}`);
+    throw new Error(`Gateway ${method} ${apiPath} failed: HTTP ${res.status} — ${data?.message || 'unknown error'}`);
   }
   return data;
 }
 
-/**
- * Creates a live deposit invoice for a package. Returns everything the
- * cashier needs to render a QR / deep link. `orderRef` is our internal
- * order id — it round-trips through the IPN as `order_id`.
- */
-export async function createDepositInvoice({ priceUsd, packageId, orderRef, payCurrency = 'usdt', userId, ipnUrl = '' }) {
+async function getPayoutJwt() {
+  const { email, password, baseUrl } = readEnv();
+  if (!email || !password) throw new Error('NOWPAYMENTS_EMAIL and NOWPAYMENTS_PASSWORD are required for payouts');
+  const res = await fetch(`${baseUrl}/auth`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.token) throw new Error(data?.message || `NOWPayments auth failed (HTTP ${res.status})`);
+  return String(data.token);
+}
+
+export async function createDepositInvoice({ priceUsd, packageId, orderRef, payCurrency = 'usdterc20', userId, ipnUrl = '' }) {
+  const ticker = LEGACY_TICKER_MAP[String(payCurrency).toUpperCase()] || String(payCurrency).toLowerCase();
   const data = await gatewayRequest('/payment', {
     method: 'POST',
     body: {
       price_amount: Number(priceUsd),
       price_currency: 'usd',
-      pay_currency: String(payCurrency).toLowerCase(),
+      pay_currency: ticker,
       order_id: String(orderRef),
-      order_description: `EgyptSlots GC pack ${packageId} — player ${userId}`,
+      order_description: `Gold Coin package ${packageId} for social play — player ${userId}`,
       ipn_callback_url: ipnUrl,
     },
   });
   return {
-    paymentId: data.payment_id,
+    paymentId: String(data.payment_id),
     orderRef: String(orderRef),
     payAddress: data.pay_address,
     payAmount: data.pay_amount,
     payCurrency: data.pay_currency,
     status: data.payment_status,
-    expiresAt: data.expiration_estimate_date || null,
+    expiresAt: data.expiration_estimate_date || data.valid_until || null,
     raw: data,
   };
 }
 
-/** Live status of one invoice (for cashier polling) */
 export async function getInvoiceStatus(paymentId) {
   const data = await gatewayRequest(`/payment/${encodeURIComponent(paymentId)}`);
-  return { paymentId: data.payment_id, status: data.payment_status, actuallyPaid: data.actually_paid };
+  return { paymentId: String(data.payment_id), status: data.payment_status, actuallyPaid: data.actually_paid };
 }
 
-/**
- * Sends an automated crypto payout. `idempotencyKey` MUST be our redemption
- * id — retries reuse it so a redemption can never be paid twice.
- */
 export async function createPayout({ address, currency, amountUsd, idempotencyKey, ipnUrl = '' }) {
+  const jwt = await getPayoutJwt();
+  const ticker = LEGACY_TICKER_MAP[String(currency).toUpperCase()] || String(currency).toLowerCase();
   const data = await gatewayRequest('/payout', {
     method: 'POST',
-    headers: { 'x-idempotency-key': String(idempotencyKey) },
+    headers: { Authorization: `Bearer ${jwt}` },
     body: {
+      ...(ipnUrl ? { ipn_callback_url: ipnUrl } : {}),
       withdrawals: [
         {
           address: String(address),
-          currency: String(currency).toLowerCase(),
-          amount: Number(amountUsd),
-          ipn_callback_url: ipnUrl,
+          currency: ticker,
+          fiat_amount: Number(amountUsd),
+          fiat_currency: 'usd',
+          unique_external_id: String(idempotencyKey),
+          ...(ipnUrl ? { ipn_callback_url: ipnUrl } : {}),
         },
       ],
     },
   });
-  const w = Array.isArray(data) ? data[0] : data;
+  const w = Array.isArray(data?.withdrawals) ? data.withdrawals[0] : (Array.isArray(data) ? data[0] : data);
   return {
-    withdrawalId: w.id || w.withdrawal_id,
-    status: w.status || 'processing',
-    raw: w,
+    withdrawalId: String(w.id || w.withdrawal_id),
+    batchWithdrawalId: String(w.batch_withdrawal_id || data?.id || w.id || ''),
+    status: String(w.status || 'CREATING').toUpperCase(),
+    raw: data,
   };
 }
 
-export const cryptoGateway = { env, createDepositInvoice, getInvoiceStatus, createPayout, verifyGatewayIpn };
+export async function verifyPayout({ batchWithdrawalId, verificationCode }) {
+  const jwt = await getPayoutJwt();
+  return gatewayRequest(`/payout/${encodeURIComponent(batchWithdrawalId)}/verify`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${jwt}` },
+    body: { verification_code: String(verificationCode).trim() },
+  });
+}
+
+export { sortedJsonStringify };
+export const cryptoGateway = { env, createDepositInvoice, getInvoiceStatus, createPayout, verifyPayout, verifyGatewayIpn };

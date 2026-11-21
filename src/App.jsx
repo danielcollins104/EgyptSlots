@@ -68,6 +68,9 @@ import CabinetPillars from './components/CabinetPillars';
 import JackpotMarqueeBar from './components/JackpotMarqueeBar';
 import CabinetGlassOverlay from './components/CabinetGlassOverlay';
 import GuardianLightningStrike from './components/GuardianLightningStrike';
+import GuardianElementalFx from './components/GuardianElementalFx';
+import MissionsPanel from './components/MissionsPanel';
+import { useMissions } from './retention/useMissions';
 import PhaserReelEngine from './engine/PhaserReelEngine';
 import { slotMathEngine } from './engine/math/SlotMathEngine.js';
 import { spinPhysicalReels } from './engine/math/ReelStripModel.js';
@@ -328,6 +331,7 @@ export default function App() {
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [paymentModalTab, setPaymentModalTab] = useState('store');
   const [selectedStorePackage, setSelectedStorePackage] = useState(null);
+  const [stripeReturnIntentId, setStripeReturnIntentId] = useState(null);
 
   // Operator-Only Admin Payout Center State (Ctrl+Shift+A or #admin hash)
   const [adminCenterOpen, setAdminCenterOpen] = useState(false);
@@ -378,6 +382,48 @@ export default function App() {
       setStatusMessage('DAILY BONUS ALREADY CLAIMED TODAY. PLEASE CHECK BACK TOMORROW!');
     }
   };
+
+  // Daily Missions & Retention Engine (uses the same wallet credit path as handleClaimDailyBonus)
+  const [missionsModalOpen, setMissionsModalOpen] = useState(false);
+  const handleMissionAward = useCallback(
+    ({ gc = 0, sc = 0 } = {}) => {
+      const addedGC = Math.max(0, Math.round(Number(gc) || 0));
+      const addedSC = Number(Math.max(0, Number(sc) || 0).toFixed(2));
+      const nextGC = (goldCoinsRef.current || 0) + addedGC;
+      const nextSC = Number(((sweepsCoinsRef.current || 0) + addedSC).toFixed(2));
+      if (addedGC > 0) {
+        setGoldCoins(nextGC);
+        goldCoinsRef.current = nextGC;
+        try { localStorage.setItem('dc_casino_gold_coins', String(nextGC)); } catch {}
+      }
+      if (addedSC > 0) {
+        setSweepsCoins(nextSC);
+        sweepsCoinsRef.current = nextSC;
+        try { localStorage.setItem('dc_casino_sweeps_coins', nextSC.toFixed(2)); } catch {}
+        paymentService.recordBonusScGranted(addedSC);
+      }
+      authService.saveUserData(currentUser?.id, { goldCoins: nextGC, sweepsCoins: nextSC });
+      const parts = [];
+      if (addedGC > 0) parts.push(`+${addedGC.toLocaleString()} GC`);
+      if (addedSC > 0) parts.push(`+$${addedSC.toFixed(2)} SC`);
+      if (parts.length > 0) {
+        setFloatingWinText(`📜 DECREE CLAIMED ${parts.join(' & ')}!`);
+        setFloatingWinKey((k) => k + 1);
+        setStatusMessage(`📜 DAILY ROYAL DECREE CLAIMED! ${parts.join(' & ')} ADDED TO YOUR VAULT!`);
+      }
+    },
+    [currentUser?.id]
+  );
+  const missions = useMissions({
+    userId: currentUser?.id,
+    onAward: handleMissionAward,
+  });
+  const missionsRecordSpinRef = useRef(missions.recordSpin);
+  missionsRecordSpinRef.current = missions.recordSpin;
+  const claimableMissionsCount =
+    missions.view.list.filter((m) => m.complete && !m.claimed).length +
+    (missions.view.trioReady ? 1 : 0);
+  const completedMissionsCount = missions.view.list.filter((m) => m.complete).length;
 
   // Bottom UI State (Multi-Line Wagering & Per-Line Bet Selector) — Saved across foldable/rotation configuration changes
   const [selectedLines, setSelectedLines] = useState(() => {
@@ -521,18 +567,22 @@ export default function App() {
   // 5 = Grand Celestial Strike Laser
   const [anubisCharge, setAnubisCharge] = useState(() => {
     try {
-      const saved = parseInt(sessionStorage.getItem('dc_session_anubis_charge') || '0', 10);
-      return Number.isNaN(saved) ? 0 : saved;
+      const raw = sessionStorage.getItem('dc_session_anubis_charge');
+      if (raw === null) return 1;
+      const saved = parseInt(raw, 10);
+      return Number.isNaN(saved) ? 1 : saved;
     } catch {
-      return 0;
+      return 1;
     }
   });
   const [bastetCharge, setBastetCharge] = useState(() => {
     try {
-      const saved = parseInt(sessionStorage.getItem('dc_session_bastet_charge') || '0', 10);
-      return Number.isNaN(saved) ? 0 : saved;
+      const raw = sessionStorage.getItem('dc_session_bastet_charge');
+      if (raw === null) return 1;
+      const saved = parseInt(raw, 10);
+      return Number.isNaN(saved) ? 1 : saved;
     } catch {
-      return 0;
+      return 1;
     }
   });
   const anubisChargeRef = useRef(anubisCharge);
@@ -850,6 +900,7 @@ export default function App() {
       lowBalanceOfferOpen ||
       vipPromoAdOpen ||
       responsibleGamingOpen ||
+      missionsModalOpen ||
       keyboardShortcutsOpen ||
       bonusSession ||
       freeSpinsOpen ||
@@ -2037,6 +2088,14 @@ export default function App() {
       }, turboFlow ? 140 : 280);
     }
 
+    // Daily Missions Retention Engine: track spins, bonuses, 10x+ wins, and GC/SC dual-currency play
+    missionsRecordSpinRef.current?.({
+      mode: currencyMode,
+      winAmount: finalWin,
+      betAmount: spinBet,
+      bonusTriggered: bonusCount >= 3 || meterTriggeredBonus,
+    });
+
     // Award VIP Loyalty XP on every spin & trigger Milestone Level-Up Cashback Drop every 250 XP!
     const vipUpdate = authService.recordVipSpinXp(
       currentUser?.id,
@@ -2299,113 +2358,42 @@ export default function App() {
   };
 
   const handlePurchaseSuccess = (data) => {
+    // The cashier invokes this only after the server confirms a succeeded payment.
+    // GC has no cash value, so mirror the verified credit into the local GC game balance.
     const addedGC = Math.max(0, Math.round(Number(data?.goldCoins ?? data?.goldCoinsAdded ?? 0)));
-    let addedSC = Math.max(
-      0,
-      Number(data?.freeSweepsCoins ?? data?.sweepsCoins ?? data?.sweepsCoinsAdded ?? 0)
-    );
+    const creditedSC = Math.max(0, Number(data?.sweepsCoins ?? data?.freeSweepsCoins ?? 0));
+    if (addedGC <= 0) return;
 
-    // Guard against goldCoins/gcPerDollar (e.g. 2000) ever leaking into addedSC for standard packages
-    const priceUsd = Number(data?.priceUsd ?? data?.amountUsd ?? 0);
-    if (priceUsd > 0 && priceUsd <= 250 && addedSC > priceUsd * 2) {
-      const canonicalPkg =
-        SWEEPSTAKES_CONFIG.storePackages.find((p) => p.id === data?.id) ||
-        SWEEPSTAKES_CONFIG.rescuePackages.find((p) => p.id === data?.id);
-      const railBonusMult = 1 + (Math.max(0, Number(data?.railBonusPct) || 0) / 100);
-      addedSC = canonicalPkg
-        ? Number((canonicalPkg.freeSweepsCoins * railBonusMult).toFixed(2))
-        : Number((Math.round(priceUsd) * railBonusMult).toFixed(2));
-    }
-
-    // Capture exact live balances BEFORE any Guest -> VIP session upgrade so onAuthStateChanged
-    // cannot overwrite sweepsCoinsRef.current with a stale cached account balance (such as 2000 SC).
     const baseGC = Number(goldCoinsRef.current ?? goldCoins) || 0;
-    const baseSC = Number(sweepsCoinsRef.current ?? sweepsCoins) || 0;
     const nextGC = Math.round(baseGC + addedGC);
-    const nextSC = Number((baseSC + addedSC).toFixed(2));
-    const nextMode = addedSC > 0 ? 'SC' : currencyMode;
-
-    // If the user was a Guest when they completed a purchase, automatically upgrade them to a verified VIP account so SC is unlocked!
-    let activeUser = authService.getCurrentUser();
-    if (!activeUser) {
-      activeUser = {
-        id: 'usr_vip_high_roller',
-        name: 'High Roller VIP',
-        email: 'highroller@dc-casino.vip',
-        provider: 'vip_pass',
-        method: 'vip_pass',
-        tier: 'VIP MEMBER',
-        isVerifiedSC: true,
-        scEligibility: 'eligible',
-        joinedAt: new Date().toISOString(),
-      };
-      // Persist the exact post-purchase balance into the VIP account BEFORE dispatching saveSession
-      authService.saveUserData(activeUser.id, {
-        goldCoins: nextGC,
-        sweepsCoins: nextSC,
-        currencyMode: nextMode,
-      });
-      authService.saveSession(activeUser);
-      setCurrentUser(activeUser);
-    }
-
     setGoldCoins(nextGC);
     goldCoinsRef.current = nextGC;
-    try {
-      localStorage.setItem('dc_casino_gold_coins', String(nextGC));
-    } catch {}
+    try { localStorage.setItem('dc_casino_gold_coins', String(nextGC)); } catch {}
 
-    setSweepsCoins(nextSC);
-    sweepsCoinsRef.current = nextSC;
-    try {
-      localStorage.setItem('dc_casino_sweeps_coins', nextSC.toFixed(2));
-    } catch {}
+    // Do not mint a local VIP identity or copy server SC into browser-controlled play state.
+    // SC stays in the authenticated cashier ledger until server-authoritative SC play is ready.
+    const activeUser = authService.getCurrentUser();
+    authService.saveUserData(activeUser?.id, { goldCoins: nextGC });
+    authService.saveUserData(null, { goldCoins: nextGC });
 
-    if (addedSC > 0) {
-      setCurrencyMode('SC');
-    }
-    authService.saveUserData(activeUser?.id, {
-      goldCoins: nextGC,
-      sweepsCoins: nextSC,
-      currencyMode: nextMode,
-    });
-    authService.saveUserData(null, {
-      goldCoins: nextGC,
-      sweepsCoins: nextSC,
-      currencyMode: nextMode,
-    });
-
-    // Ensure all purchase/offer modals are closed immediately
     setLowBalanceOfferOpen(false);
-    setPaymentModalOpen(false);
     setSelectedStorePackage(null);
+    setStripeReturnIntentId(null);
     lastLowBalanceOfferTimeRef.current = Date.now();
 
-    // Auto-adjust bet tiers if current bet was higher than the user's funds
     if (BET_TIERS_GC[betIndexGC] > nextGC && nextGC >= BET_TIERS_GC[0]) {
       let fitIdx = BET_TIERS_GC.length - 1;
       while (fitIdx > 0 && BET_TIERS_GC[fitIdx] > nextGC) fitIdx--;
       setBetIndexGC(fitIdx);
     }
-    if (BET_TIERS_SC[betIndexSC] > nextSC && nextSC >= BET_TIERS_SC[0]) {
-      let fitIdx = BET_TIERS_SC.length - 1;
-      while (fitIdx > 0 && BET_TIERS_SC[fitIdx] > nextSC) fitIdx--;
-      setBetIndexSC(fitIdx);
-    }
-    if (Number((LINE_BET_TIERS_SC[lineBetIndexSC] * selectedLines).toFixed(2)) > nextSC && nextSC >= LINE_BET_TIERS_SC[0]) {
-      let fitLineIdx = lineBetIndexSC;
-      while (fitLineIdx > 0 && Number((LINE_BET_TIERS_SC[fitLineIdx] * selectedLines).toFixed(2)) > nextSC) {
-        fitLineIdx--;
-      }
-      setLineBetIndexSC(fitLineIdx);
-    }
 
     soundEngine.playWin(true);
-    setFloatingWinText(`+${addedGC.toLocaleString()} GC & +${addedSC.toFixed(2)} FREE SC!`);
+    setFloatingWinText('+' + addedGC.toLocaleString() + ' GC!');
     setFloatingWinKey((k) => k + 1);
     triggerCabinetImpact('win');
-    setStatusMessage(
-      `🎉 PAYMENT SUCCESS! CREDITED +${addedGC.toLocaleString()} GC & +${addedSC.toFixed(2)} FREE SC TO YOUR TOP BALANCE!`
+    setStatusMessage(creditedSC > 0
+      ? 'PAYMENT VERIFIED! +' + addedGC.toLocaleString() + ' GC added. Free SC was credited to your cashier wallet and is not playable from this client yet.'
+      : 'PAYMENT VERIFIED! +' + addedGC.toLocaleString() + ' Gold Coins added to your game balance.'
     );
   };
 
@@ -2424,15 +2412,26 @@ export default function App() {
     );
   };
 
-  // Clean legacy payment-return query params (?payment_success=...) on load.
-  // SECURITY: purchases are NEVER auto-credited from URL params — Cash App orders credit
-  // via the in-modal claim flow (order reference + operator reconciliation) and crypto
-  // credits via on-chain verification. This prevents self-credit abuse via crafted URLs.
+  // Clean legacy payment-return query params and handle Stripe Payment Element return_url redirects.
+  // SECURITY: purchases are NEVER auto-credited from URL params — Stripe orders credit strictly
+  // via signed webhook / server PaymentIntent verification while CashierModal polls intent_id.
   useEffect(() => {
     try {
       if (typeof window === 'undefined') return;
       const params = new URLSearchParams(window.location.search);
+      const isStripeReturn = params.get('stripe_return') === '1';
+      const returnedIntentId = params.get('intent_id');
+      if (isStripeReturn && returnedIntentId) {
+        setStripeReturnIntentId(returnedIntentId);
+        setPaymentModalTab('store');
+        setPaymentModalOpen(true);
+      }
       if (
+        isStripeReturn ||
+        returnedIntentId ||
+        params.get('payment_intent') ||
+        params.get('payment_intent_client_secret') ||
+        params.get('redirect_status') ||
         params.get('payment_success') ||
         params.get('payment_cancelled') ||
         params.get('session_id') ||
@@ -2911,6 +2910,7 @@ export default function App() {
         if (lowBalanceOfferOpen) setLowBalanceOfferOpen(false);
         if (vipPromoAdOpen) setVipPromoAdOpen(false);
         if (responsibleGamingOpen) setResponsibleGamingOpen(false);
+        if (missionsModalOpen) setMissionsModalOpen(false);
         if (mobileMenuOpen) setMobileMenuOpen(false);
         return;
       }
@@ -3058,6 +3058,7 @@ export default function App() {
     adminCenterOpen,
     authModalOpen,
     lowBalanceOfferOpen,
+    missionsModalOpen,
     bonusSession,
     freeSpinsOpen,
     bigWinAmount,
@@ -3448,6 +3449,35 @@ export default function App() {
                 </div>
               </button>
             )}
+
+            <button
+              type="button"
+              className="dc-pay-btn daily-missions-btn"
+              onClick={() => {
+                soundEngine.playButtonClick(740);
+                setMissionsModalOpen(true);
+              }}
+              title="Open Daily Royal Decrees (Missions) to claim bonus GC & SC rewards"
+              style={
+                claimableMissionsCount > 0 || missions.comebackDue
+                  ? {
+                      background: 'linear-gradient(135deg, #f59e0b, #b45309)',
+                      borderColor: '#fde68a',
+                      boxShadow: '0 0 14px rgba(245, 158, 11, 0.6)',
+                    }
+                  : undefined
+              }
+            >
+              <Trophy size={15} className="pay-btn-icon" />
+              <div className="pay-btn-labels">
+                <span className="pay-btn-primary">MISSIONS</span>
+                <span className="pay-btn-secondary">
+                  {claimableMissionsCount > 0
+                    ? `${claimableMissionsCount} READY!`
+                    : `${completedMissionsCount}/${missions.view.list.length} DONE`}
+                </span>
+              </div>
+            </button>
 
             <button
               type="button"
@@ -3930,6 +3960,34 @@ export default function App() {
                 </div>
               </button>
             )}
+
+            {/* Daily Royal Decrees (Missions) Quick Card */}
+            <button
+              type="button"
+              className="mobile-drawer-card"
+              style={{
+                gridColumn: '1 / -1',
+                borderColor: claimableMissionsCount > 0 ? 'rgba(255, 210, 74, 0.85)' : 'rgba(255, 210, 74, 0.4)',
+                background: 'linear-gradient(135deg, rgba(255, 210, 74, 0.16), rgba(16, 185, 129, 0.1))',
+              }}
+              onClick={() => {
+                soundEngine.playButtonClick(740);
+                setMobileMenuOpen(false);
+                setMissionsModalOpen(true);
+              }}
+            >
+              <Trophy size={20} color="#ffd24a" className="card-icon" />
+              <div className="card-txt">
+                <strong style={{ color: '#ffd24a' }}>
+                  📜 DAILY ROYAL DECREES ({completedMissionsCount}/{missions.view.list.length})
+                </strong>
+                <small style={{ color: claimableMissionsCount > 0 ? '#6ee7b7' : '#e8ddc4' }}>
+                  {claimableMissionsCount > 0
+                    ? `${claimableMissionsCount} reward${claimableMissionsCount > 1 ? 's' : ''} ready to claim!`
+                    : 'Complete daily decrees for bonus GC + SC & Triumvirate reward'}
+                </small>
+              </div>
+            </button>
 
             {/* Paylines & Bet Multiplier Quick Selector Card */}
             <div
@@ -4587,6 +4645,8 @@ export default function App() {
                 draggable={false}
               />
             )}
+            {/* Low-memory GPU-composited moving electricity & plasma arcs around Anubis */}
+            <GuardianElementalFx variant="electricity" stage={anubisCharge} />
           </div>
           <div className="guardian-pedestal-plaque">
             <img
@@ -4676,20 +4736,23 @@ export default function App() {
               }}
               title="Tap to power up Lord Anubis!"
             >
-              <img
-                src={
-                  anubisCharge >= 4 && GUARDIANS.left.apexBodyImage
-                    ? GUARDIANS.left.apexBodyImage
-                    : anubisCharge === 3 && GUARDIANS.left.chargedBodyImage
-                    ? GUARDIANS.left.chargedBodyImage
-                    : anubisCharge === 2 && GUARDIANS.left.tallColumnImage
-                    ? GUARDIANS.left.tallColumnImage
-                    : GUARDIANS.left.bodyImage
-                }
-                alt="Lord Anubis"
-                className="mpg-avatar-img"
-                draggable={false}
-              />
+              <span className="mpg-avatar-wrap">
+                <img
+                  src={
+                    anubisCharge >= 4 && GUARDIANS.left.apexBodyImage
+                      ? GUARDIANS.left.apexBodyImage
+                      : anubisCharge === 3 && GUARDIANS.left.chargedBodyImage
+                      ? GUARDIANS.left.chargedBodyImage
+                      : anubisCharge === 2 && GUARDIANS.left.tallColumnImage
+                      ? GUARDIANS.left.tallColumnImage
+                      : GUARDIANS.left.bodyImage
+                  }
+                  alt="Lord Anubis"
+                  className="mpg-avatar-img"
+                  draggable={false}
+                />
+                <GuardianElementalFx variant="electricity" stage={anubisCharge} compact />
+              </span>
               <div className="mpg-meta">
                 <span className="mpg-name">⚡ LORD ANUBIS</span>
                 <span className="mpg-stage">
@@ -4764,18 +4827,21 @@ export default function App() {
                   ))}
                 </div>
               </div>
-              <img
-                src={
-                  bastetCharge >= 4 && GUARDIANS.right.apexBodyImage
-                    ? GUARDIANS.right.apexBodyImage
-                    : bastetCharge >= 2 && GUARDIANS.right.chargedBodyImage
-                    ? GUARDIANS.right.chargedBodyImage
-                    : GUARDIANS.right.bodyImage
-                }
-                alt="Queen Bastet"
-                className="mpg-avatar-img"
-                draggable={false}
-              />
+              <span className="mpg-avatar-wrap">
+                <img
+                  src={
+                    bastetCharge >= 4 && GUARDIANS.right.apexBodyImage
+                      ? GUARDIANS.right.apexBodyImage
+                      : bastetCharge >= 2 && GUARDIANS.right.chargedBodyImage
+                      ? GUARDIANS.right.chargedBodyImage
+                      : GUARDIANS.right.bodyImage
+                  }
+                  alt="Queen Bastet"
+                  className="mpg-avatar-img"
+                  draggable={false}
+                />
+                <GuardianElementalFx variant="fire" stage={bastetCharge} compact />
+              </span>
             </button>
           </div>
 
@@ -5380,6 +5446,8 @@ export default function App() {
                 draggable={false}
               />
             )}
+            {/* Low-memory GPU-composited moving solar fire & embers around Bastet */}
+            <GuardianElementalFx variant="fire" stage={bastetCharge} />
           </div>
           <div className="guardian-pedestal-plaque">
             <img
@@ -5608,6 +5676,31 @@ export default function App() {
           />
         )}
 
+        {/* Daily Royal Decrees (Missions & Retention Engine) Modal */}
+        {missionsModalOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Daily Royal Decrees"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setMissionsModalOpen(false);
+            }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9100,
+              background: 'rgba(4, 2, 12, 0.82)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 'max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom))',
+            }}
+          >
+            <MissionsPanel api={missions} onClose={() => setMissionsModalOpen(false)} />
+          </div>
+        )}
+
         {/* Non-Disruptive Smart Low Balance Offer / Rescue Modal */}
         {lowBalanceOfferOpen && (
           <LowBalanceOfferModal
@@ -5650,11 +5743,13 @@ export default function App() {
             onClose={() => {
               setPaymentModalOpen(false);
               setSelectedStorePackage(null);
+              setStripeReturnIntentId(null);
               setLowBalanceOfferOpen(false);
               lastLowBalanceOfferTimeRef.current = Date.now();
             }}
             initialTab={paymentModalTab}
             initialPackage={selectedStorePackage}
+            initialIntentId={stripeReturnIntentId}
             goldCoins={goldCoins}
             sweepsCoins={sweepsCoins}
             onPurchaseSuccess={handlePurchaseSuccess}

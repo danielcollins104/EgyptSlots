@@ -1,6 +1,8 @@
 import { CRYPTO_NETWORKS } from './config.js';
 import { AppError, bad, conflict, forbidden, newId, nowIso, notFound, parseScToCents } from './ledger.js';
 import { isValidEvmAddress } from './keccak.js';
+import { WebhookSignatureError } from './providers.js';
+import { getNowPaymentsAsset, isValidNowPaymentsAddress, normalizeNowPaymentsAddress } from './nowpayments.js';
 
 const TERMINAL = ['completed', 'rejected', 'failed', 'cancelled'];
 const ACTIVE = ['pending', 'under_review', 'approved', 'processing'];
@@ -11,50 +13,94 @@ const ZERO = '0x0000000000000000000000000000000000000000';
  *   pending -> under_review -> approved -> processing -> completed
  *   any non-terminal -> rejected | cancelled(player, before approval) ; approved/processing -> failed
  * Funds are RESERVED (AVAILABLE -> HOLD) at request time and only leave the HOLD bucket when the payout is
- * verified on-chain. Rejections/failures/cancellations return the hold to AVAILABLE through new ledger rows.
+ * verified on-chain or confirmed FINISHED by NOWPayments. Rejections/failures/cancellations return the hold to AVAILABLE through new ledger rows.
  */
 export class RedemptionService {
-  constructor({ db, ledger, audit, accounts, config, gateway }) {
-    Object.assign(this, { db, ledger, audit, accounts, config, gateway });
+  constructor({ db, ledger, audit, accounts, config, gateway, nowpaymentsPayouts = null }) {
+    Object.assign(this, { db, ledger, audit, accounts, config, gateway, nowpaymentsPayouts });
   }
 
   methods() {
     const r = this.config.redemptions;
+    if (this.config.store?.entertainmentOnly) {
+      return {
+        enabled: false,
+        enabledMethods: [],
+        crypto: [],
+        nowpayments: [],
+        nowpaymentsEnabled: false,
+        coolingHours: r.destinationCoolingHours,
+        minSc: r.minScCents / 100,
+        maxSc: r.maxScCentsPerRequest / 100,
+        dailyLimitSc: r.dailyLimitScCents / 100,
+        notes: 'Entertainment-only Gold Coins mode: Gold Coins have no cash value and cannot be redeemed.',
+      };
+    }
     return {
+      enabled: r.enabledMethods.length > 0,
       enabledMethods: r.enabledMethods,
       crypto: r.enabledMethods.includes('crypto')
         ? Object.entries(CRYPTO_NETWORKS).flatMap(([n, v]) => Object.keys(v.tokens).map((t) => ({ network: n, token: t })))
         : [],
+      nowpayments: r.enabledMethods.includes('nowpayments') && this.nowpaymentsPayouts
+        ? this.nowpaymentsPayouts.currencyOptions()
+        : [],
+      nowpaymentsEnabled: Boolean(r.enabledMethods.includes('nowpayments') && this.nowpaymentsPayouts?.enabled),
       coolingHours: r.destinationCoolingHours, minSc: r.minScCents / 100, maxSc: r.maxScCentsPerRequest / 100, dailyLimitSc: r.dailyLimitScCents / 100,
       notes: 'Only Sweeps Coins are redeemable, only after 1x play-through, to a verified payout address.',
     };
   }
 
   // ---- payout destinations -------------------------------------------------
-  addDestination(user, { network, token, address, label }) {
-    this.accounts.assertCanRedeem(user);
-    if (!this.config.redemptions.enabledMethods.includes('crypto')) throw bad('METHOD_DISABLED', 'Crypto payouts are not enabled.');
-    const net = CRYPTO_NETWORKS[network];
-    const T = String(token || '').toUpperCase();
-    if (!net || !net.tokens[T]) throw bad('UNSUPPORTED_ASSET', 'Unsupported network or token.');
-    if (!isValidEvmAddress(address) || address.toLowerCase() === ZERO) throw bad('INVALID_DESTINATION', 'Invalid wallet address (checksum or format error).');
-    const treasury = this.config.crypto.treasuryAddress;
-    if (treasury && address.toLowerCase() === treasury.toLowerCase()) throw bad('INVALID_DESTINATION', 'Destination cannot be the casino wallet.');
-    if (Object.values(net.tokens).some((t) => t.contract.toLowerCase() === address.toLowerCase())) {
-      throw bad('INVALID_DESTINATION', 'Destination cannot be a token contract.');
+  addDestination(user, { method = 'crypto', network, token, currency, address, label }) {
+    if (this.config.store?.entertainmentOnly) {
+      throw forbidden('REDEMPTIONS_DISABLED', 'Redemptions are disabled in entertainment-only Gold Coins mode.');
     }
+    this.accounts.assertCanRedeem(user);
+    const chosenMethod = String(method || 'crypto').toLowerCase();
+    let storedNetwork, storedToken, storedAddress;
+
+    if (chosenMethod === 'nowpayments') {
+      if (!this.config.redemptions.enabledMethods.includes('nowpayments')) throw bad('METHOD_DISABLED', 'NOWPayments payouts are not enabled.');
+      const ticker = String(currency || token || '').trim().toLowerCase();
+      const asset = getNowPaymentsAsset(ticker);
+      if (!asset || !this.nowpaymentsPayouts?.currencies?.includes(ticker)) throw bad('UNSUPPORTED_ASSET', 'Unsupported payout cryptocurrency.');
+      if (!isValidNowPaymentsAddress(ticker, address, { treasuryAddress: this.config.crypto.treasuryAddress })) {
+        throw bad('INVALID_DESTINATION', 'Invalid wallet address for selected cryptocurrency.');
+      }
+      storedNetwork = asset.network;
+      storedToken = ticker.toUpperCase();
+      storedAddress = normalizeNowPaymentsAddress(ticker, address);
+    } else if (chosenMethod === 'crypto') {
+      if (!this.config.redemptions.enabledMethods.includes('crypto')) throw bad('METHOD_DISABLED', 'Crypto payouts are not enabled.');
+      const net = CRYPTO_NETWORKS[network];
+      const T = String(token || '').toUpperCase();
+      if (!net || !net.tokens[T]) throw bad('UNSUPPORTED_ASSET', 'Unsupported network or token.');
+      if (!isValidEvmAddress(address) || address.toLowerCase() === ZERO) throw bad('INVALID_DESTINATION', 'Invalid wallet address (checksum or format error).');
+      const treasury = this.config.crypto.treasuryAddress;
+      if (treasury && address.toLowerCase() === treasury.toLowerCase()) throw bad('INVALID_DESTINATION', 'Destination cannot be the casino wallet.');
+      if (Object.values(net.tokens).some((t) => t.contract.toLowerCase() === address.toLowerCase())) {
+        throw bad('INVALID_DESTINATION', 'Destination cannot be a token contract.');
+      }
+      storedNetwork = network;
+      storedToken = T;
+      storedAddress = address.toLowerCase();
+    } else {
+      throw bad('METHOD_DISABLED', 'Unsupported payout method.');
+    }
+
     const id = newId('dst');
     const usable = new Date(Date.now() + this.config.redemptions.destinationCoolingHours * 3600e3).toISOString();
     try {
       this.db.run(
         'INSERT INTO payout_destinations (id,user_id,method,network,token,address,label,created_at,usable_after) VALUES (?,?,?,?,?,?,?,?,?)',
-        id, user.id, 'crypto', network, T, address.toLowerCase(), String(label || '').slice(0, 40), nowIso(), usable
+        id, user.id, chosenMethod, storedNetwork, storedToken, storedAddress, String(label || '').slice(0, 40), nowIso(), usable
       );
     } catch (e) {
       if (/UNIQUE/.test(e.message)) throw conflict('DUPLICATE_DESTINATION', 'Address already saved.');
       throw e;
     }
-    this.audit.record({ actorId: user.id, actorRole: user.role, action: 'DESTINATION_ADDED', targetType: 'destination', targetId: id, details: { network, token: T, address: address.toLowerCase() } });
+    this.audit.record({ actorId: user.id, actorRole: user.role, action: 'DESTINATION_ADDED', targetType: 'destination', targetId: id, details: { method: chosenMethod, network: storedNetwork, token: storedToken, address: storedAddress } });
     return { id, usableAfter: usable };
   }
 
@@ -70,6 +116,9 @@ export class RedemptionService {
 
   // ---- player requests -----------------------------------------------------
   request(user, { amountSc, destinationId, idempotencyKey }) {
+    if (this.config.store?.entertainmentOnly) {
+      throw forbidden('REDEMPTIONS_DISABLED', 'Redemptions are disabled in entertainment-only Gold Coins mode.');
+    }
     const rc = this.config.redemptions;
     this.accounts.assertCanRedeem(user);
     if (!/^[A-Za-z0-9_-]{8,80}$/.test(String(idempotencyKey || ''))) throw bad('IDEMPOTENCY_KEY_REQUIRED', 'A valid Idempotency-Key is required.');
@@ -108,15 +157,24 @@ export class RedemptionService {
       if (this.db.get('SELECT 1 x FROM payout_destinations WHERE address = ? AND user_id != ?', dest.address, user.id)) flags.push('address_shared_with_other_user');
       if (!this.db.get("SELECT 1 x FROM payment_intents WHERE user_id = ? AND status = 'succeeded'", user.id)) flags.push('no_purchase_history');
 
-      const tok = CRYPTO_NETWORKS[dest.network].tokens[dest.token];
+      let tokenContract = '';
+      let amountAtomic = String(cents);
+      if (dest.method === 'crypto') {
+        const tok = CRYPTO_NETWORKS[dest.network]?.tokens?.[dest.token];
+        if (!tok) throw bad('UNSUPPORTED_ASSET', 'Destination asset is no longer supported.');
+        tokenContract = tok.contract.toLowerCase();
+        amountAtomic = (BigInt(cents) * 10n ** BigInt(tok.decimals - 2)).toString();
+      } else if (dest.method === 'nowpayments') {
+        if (!this.config.redemptions.enabledMethods.includes('nowpayments')) throw bad('METHOD_DISABLED', 'NOWPayments payouts are not enabled.');
+      }
       const id = newId('rd');
       const now = nowIso();
       const status = flags.length ? 'under_review' : 'pending';
       this.db.run(
         `INSERT INTO redemptions (id,user_id,amount_sc_cents,method,network,token,token_contract,destination_id,destination_address,amount_atomic,status,risk_flags,idempotency_key,created_at,updated_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        id, user.id, cents, 'crypto', dest.network, dest.token, tok.contract.toLowerCase(), dest.id, dest.address,
-        (BigInt(cents) * 10n ** BigInt(tok.decimals - 2)).toString(), status, JSON.stringify(flags), idempotencyKey, now, now
+        id, user.id, cents, dest.method, dest.network, dest.token, tokenContract, dest.id, dest.address,
+        amountAtomic, status, JSON.stringify(flags), idempotencyKey, now, now
       );
       this.ledger.post({ userId: user.id, type: 'REDEMPTION_RESERVE', currency: 'SC', bucket: 'AVAILABLE', amount: -cents, idempotencyKey: `redeem:${id}:reserve:out`, refType: 'redemption', refId: id });
       this.ledger.post({ userId: user.id, type: 'REDEMPTION_RESERVE', currency: 'SC', bucket: 'HOLD', amount: cents, idempotencyKey: `redeem:${id}:reserve:in`, refType: 'redemption', refId: id });
@@ -140,18 +198,30 @@ export class RedemptionService {
   }
 
   publicRedemption(r) {
+    const np = r.method === 'nowpayments'
+      ? this.db.get('SELECT withdrawal_id,batch_withdrawal_id,currency,crypto_amount,np_status,verified_at FROM nowpayments_payouts WHERE redemption_id = ?', r.id)
+      : null;
     return {
       id: r.id, amountSc: r.amount_sc_cents / 100, method: r.method, network: r.network, token: r.token,
       destination: `${r.destination_address.slice(0, 6)}…${r.destination_address.slice(-4)}`, status: r.status,
-      txHash: r.tx_hash, reason: r.status === 'rejected' ? r.reason : null, createdAt: r.created_at, updatedAt: r.updated_at,
+      txHash: r.tx_hash, reason: r.status === 'rejected' || r.status === 'failed' ? r.reason : null,
+      ...(np ? { nowpayments: { withdrawalId: np.withdrawal_id, batchWithdrawalId: np.batch_withdrawal_id, status: np.np_status, cryptoAmount: np.crypto_amount, verifiedAt: np.verified_at } } : {}),
+      createdAt: r.created_at, updatedAt: r.updated_at,
     };
   }
 
   // ---- staff actions (callers enforce role + step-up) ----------------------
   queue(statuses = ['pending', 'under_review', 'approved', 'processing']) {
     const marks = statuses.map(() => '?').join(',');
-    return this.db.all(`SELECT r.*, u.email, u.kyc_status FROM redemptions r JOIN users u ON u.id = r.user_id WHERE r.status IN (${marks}) ORDER BY r.created_at`, ...statuses)
-      .map((r) => ({ ...r, risk_flags: JSON.parse(r.risk_flags) }));
+    return this.db.all(
+      `SELECT r.*, u.email, u.kyc_status,
+              np.withdrawal_id np_withdrawal_id, np.batch_withdrawal_id np_batch_id, np.np_status, np.crypto_amount np_crypto_amount, np.verified_at np_verified_at
+       FROM redemptions r
+       JOIN users u ON u.id = r.user_id
+       LEFT JOIN nowpayments_payouts np ON np.redemption_id = r.id
+       WHERE r.status IN (${marks}) ORDER BY r.created_at`,
+      ...statuses
+    ).map((r) => ({ ...r, risk_flags: JSON.parse(r.risk_flags) }));
   }
 
   approve(staff, id) {
@@ -236,6 +306,180 @@ export class RedemptionService {
       this.audit.record({ actorId: staff.id, actorRole: staff.role, action: 'REDEMPTION_FAILED', targetType: 'redemption', targetId: id, details: { reason } });
       return this.publicRedemption(this._get(id));
     });
+  }
+
+  // ---- NOWPayments automated payouts (authenticated JWT + 2FA + signed IPN) ----
+
+  /** Dispatches an approved NOWPayments redemption via POST /v1/payout (idempotent per redemption id). */
+  async dispatchNowPayments(staff, id) {
+    if (!this.nowpaymentsPayouts?.enabled) throw bad('PROVIDER_DISABLED', 'NOWPayments automated payouts are not enabled.');
+    const r = this._get(id);
+    if (r.method !== 'nowpayments') throw bad('INVALID_METHOD', 'Redemption is not a NOWPayments payout.');
+    if (r.status !== 'approved') throw conflict('BAD_STATE', 'Redemption must be approved before dispatch.');
+    const existing = this.db.get('SELECT * FROM nowpayments_payouts WHERE redemption_id = ?', id);
+    if (existing) throw conflict('ALREADY_DISPATCHED', 'Payout was already dispatched to NOWPayments.');
+
+    const res = await this.nowpaymentsPayouts.createPayout({ redemption: r });
+    return this.db.tx(() => {
+      const cur = this._get(id);
+      if (cur.status !== 'approved') throw conflict('BAD_STATE', 'Redemption changed concurrently.');
+      const now = nowIso();
+      this.db.run(
+        `INSERT INTO nowpayments_payouts (redemption_id,withdrawal_id,batch_withdrawal_id,currency,crypto_amount,np_status,tx_hash,raw,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`,
+        id, res.withdrawalId, res.batchWithdrawalId, res.currency, res.cryptoAmount, res.status, res.hash, JSON.stringify(res.raw || {}), now, now
+      );
+      if (res.hash) {
+        this.db.run('UPDATE redemptions SET tx_hash = ? WHERE id = ?', res.hash, id);
+      }
+      this._transition(cur, 'processing', staff.id, `dispatched via NOWPayments (withdrawal ${res.withdrawalId}, batch ${res.batchWithdrawalId})`);
+      this.audit.record({
+        actorId: staff.id, actorRole: staff.role, action: 'REDEMPTION_NOWPAYMENTS_DISPATCHED',
+        targetType: 'redemption', targetId: id,
+        details: { withdrawalId: res.withdrawalId, batchWithdrawalId: res.batchWithdrawalId, currency: res.currency, cryptoAmount: res.cryptoAmount, status: res.status },
+      });
+      return { payout: res, redemption: this.publicRedemption(this._get(id)) };
+    });
+  }
+
+  /** Submits the operator's 2FA verification code to authorize a pending NOWPayments payout batch. */
+  async verifyNowPayments2fa(staff, id, verificationCode) {
+    if (!this.nowpaymentsPayouts?.enabled) throw bad('PROVIDER_DISABLED', 'NOWPayments automated payouts are not enabled.');
+    const r = this._get(id);
+    if (r.status !== 'processing') throw conflict('BAD_STATE', 'Redemption is not processing.');
+    const np = this.db.get('SELECT * FROM nowpayments_payouts WHERE redemption_id = ?', id);
+    if (!np || !np.batch_withdrawal_id) throw notFound('NOT_FOUND', 'No NOWPayments payout batch found for this redemption.');
+
+    const res = await this.nowpaymentsPayouts.verifyPayout({ batchWithdrawalId: np.batch_withdrawal_id, verificationCode });
+    const now = nowIso();
+    this.db.tx(() => {
+      this.db.run(
+        "UPDATE nowpayments_payouts SET verified_at = ?, np_status = CASE WHEN np_status = 'CREATING' THEN 'WAITING' ELSE np_status END, updated_at = ? WHERE redemption_id = ?",
+        now, now, id
+      );
+      this._event(id, 'processing', 'processing', staff.id, `NOWPayments batch ${np.batch_withdrawal_id} verified via 2FA`);
+    });
+    this.audit.record({
+      actorId: staff.id, actorRole: staff.role, action: 'REDEMPTION_NOWPAYMENTS_2FA_VERIFIED',
+      targetType: 'redemption', targetId: id, details: { batchWithdrawalId: np.batch_withdrawal_id },
+    });
+    return { verified: res.verified, redemption: this.publicRedemption(this._get(id)) };
+  }
+
+  /** Polls NOWPayments GET /v1/payout/:id and applies verified terminal transitions atomically. */
+  async syncNowPaymentsStatus(staff, id) {
+    if (!this.nowpaymentsPayouts?.enabled) throw bad('PROVIDER_DISABLED', 'NOWPayments automated payouts are not enabled.');
+    const r = this._get(id);
+    if (r.status !== 'processing') throw conflict('BAD_STATE', 'Redemption is not processing.');
+    const np = this.db.get('SELECT * FROM nowpayments_payouts WHERE redemption_id = ?', id);
+    if (!np?.withdrawal_id) throw notFound('NOT_FOUND', 'No NOWPayments payout withdrawal found.');
+    const verified = await this.nowpaymentsPayouts.getPayoutStatus(np.withdrawal_id);
+    return this._applyVerifiedNowPaymentsStatus(id, verified, { actorId: staff?.id || 'system', actorRole: staff?.role || 'SYSTEM', source: 'sync' });
+  }
+
+  /**
+   * Signed NOWPayments payout IPN webhook entry point.
+   * 1. Verify sorted-JSON HMAC-SHA512 signature  2. Dedupe event id
+   * 3. Independently re-fetch GET /v1/payout/:id 4. Atomically settle or release HOLD
+   */
+  async handleNowPaymentsPayoutWebhook(rawBody, headers) {
+    if (!this.nowpaymentsPayouts) throw notFound('NOT_FOUND', 'NOWPayments payouts not configured.');
+    let event;
+    try {
+      event = this.nowpaymentsPayouts.parsePayoutWebhook({ rawBody, headers });
+    } catch (e) {
+      this.audit.record({
+        action: 'PAYOUT_WEBHOOK_REJECTED', targetType: 'provider', targetId: 'nowpayments',
+        details: { reason: e instanceof WebhookSignatureError ? e.message : 'malformed' },
+      });
+      throw new AppError(400, 'INVALID_SIGNATURE', 'Payout webhook rejected.');
+    }
+
+    if (this.db.get("SELECT 1 x FROM payout_events WHERE provider = 'nowpayments' AND event_id = ?", event.eventId)) {
+      return { status: 'duplicate' };
+    }
+
+    let npRow = this.db.get('SELECT * FROM nowpayments_payouts WHERE withdrawal_id = ?', event.withdrawalId);
+    if (!npRow && event.redemptionId) {
+      npRow = this.db.get('SELECT * FROM nowpayments_payouts WHERE redemption_id = ?', event.redemptionId);
+    }
+    if (!npRow) {
+      this._recordPayoutEvent(event, null, 'unknown_redemption', rawBody);
+      return { status: 'unknown_redemption' };
+    }
+
+    // Independent confirmation from NOWPayments API before touching any funds.
+    const verified = await this.nowpaymentsPayouts.getPayoutStatus(npRow.withdrawal_id);
+    const r = this._get(npRow.redemption_id);
+    if (verified.address) {
+      const expected = normalizeNowPaymentsAddress(r.token, r.destination_address);
+      const actual = normalizeNowPaymentsAddress(r.token, verified.address);
+      if (expected !== actual) {
+        this._recordPayoutEvent(event, r.id, 'address_mismatch', rawBody);
+        this.audit.record({
+          action: 'PAYOUT_ADDRESS_MISMATCH', targetType: 'redemption', targetId: r.id,
+          details: { expected, actual, withdrawalId: npRow.withdrawal_id },
+        });
+        return { status: 'address_mismatch' };
+      }
+    }
+
+    const res = this._applyVerifiedNowPaymentsStatus(r.id, verified, { actorId: 'system', actorRole: 'SYSTEM', source: `ipn:${event.eventId}` });
+    this._recordPayoutEvent(event, r.id, res.outcome || verified.status.toLowerCase(), rawBody);
+    return res;
+  }
+
+  _applyVerifiedNowPaymentsStatus(redemptionId, verified, { actorId, actorRole, source }) {
+    return this.db.tx(() => {
+      const cur = this._get(redemptionId);
+      const now = nowIso();
+      this.db.run(
+        'UPDATE nowpayments_payouts SET np_status = ?, tx_hash = COALESCE(?, tx_hash), crypto_amount = COALESCE(?, crypto_amount), raw = ?, updated_at = ? WHERE redemption_id = ?',
+        verified.status, verified.hash, verified.amount, JSON.stringify(verified.raw || {}), now, redemptionId
+      );
+      if (cur.status !== 'processing') {
+        return { status: cur.status, outcome: 'already_terminal', providerStatus: verified.status, redemption: this.publicRedemption(cur) };
+      }
+
+      if (verified.status === 'FINISHED') {
+        if (verified.hash) {
+          this.db.run('UPDATE redemptions SET tx_hash = ? WHERE id = ? AND tx_hash IS NULL', verified.hash, redemptionId);
+        }
+        this.ledger.post({
+          userId: cur.user_id, type: 'REDEMPTION_PAID', currency: 'SC', bucket: 'HOLD', amount: -cur.amount_sc_cents,
+          idempotencyKey: `redeem:${redemptionId}:paid`, refType: 'redemption', refId: redemptionId,
+          metadata: { provider: 'nowpayments', withdrawalId: verified.withdrawalId, txHash: verified.hash, source },
+        });
+        this._transition(cur, 'completed', actorId, `NOWPayments payout FINISHED (${verified.hash || verified.withdrawalId})`);
+        this.audit.record({
+          actorId, actorRole, action: 'REDEMPTION_COMPLETED', targetType: 'redemption', targetId: redemptionId,
+          details: { provider: 'nowpayments', withdrawalId: verified.withdrawalId, txHash: verified.hash, source },
+        });
+        return { status: 'completed', outcome: 'completed', providerStatus: verified.status, redemption: this.publicRedemption(this._get(redemptionId)) };
+      }
+
+      if (verified.status === 'FAILED' || verified.status === 'REJECTED') {
+        const reason = `NOWPayments payout ${verified.status}${verified.error ? `: ${verified.error}` : ''}`.slice(0, 300);
+        this._transition(cur, 'failed', actorId, reason);
+        this.db.run('UPDATE redemptions SET reason = ? WHERE id = ?', reason, redemptionId);
+        this._release(cur, 'fail');
+        this.audit.record({
+          actorId, actorRole, action: 'REDEMPTION_FAILED', targetType: 'redemption', targetId: redemptionId,
+          details: { provider: 'nowpayments', withdrawalId: verified.withdrawalId, reason, source },
+        });
+        return { status: 'failed', outcome: 'released', providerStatus: verified.status, redemption: this.publicRedemption(this._get(redemptionId)) };
+      }
+
+      this._event(redemptionId, 'processing', 'processing', actorId, `NOWPayments status: ${verified.status}`);
+      return { status: 'processing', outcome: 'pending', providerStatus: verified.status, redemption: this.publicRedemption(this._get(redemptionId)) };
+    });
+  }
+
+  _recordPayoutEvent(event, redemptionId, outcome, raw) {
+    this.db.run(
+      'INSERT OR IGNORE INTO payout_events (provider,event_id,redemption_id,withdrawal_id,status,outcome,raw,received_at) VALUES (?,?,?,?,?,?,?,?)',
+      'nowpayments', event.eventId, redemptionId, event.withdrawalId, event.status, outcome, String(raw || '').slice(0, 20000), nowIso()
+    );
   }
 
   // ---- internals -----------------------------------------------------------

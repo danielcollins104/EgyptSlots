@@ -35,8 +35,17 @@ export function securityApiPlugin() {
   return {
     name: 'security-api-plugin',
     configureServer(server) {
-      // Dev API: local SQLite file, development defaults (sandbox provider only, dev-only secrets).
-      router = new ApiRouter({ finance: createFinance({ env: { ...process.env, NODE_ENV: 'development' }, dbFile: './data/dev.db' }) });
+      // Dev API: local SQLite file, development defaults (entertainment-only GC store by default).
+      router = new ApiRouter({
+        finance: createFinance({
+          env: {
+            DC_STORE_MODE: process.env.DC_STORE_MODE || 'gc_only',
+            ...process.env,
+            NODE_ENV: 'development',
+          },
+          dbFile: './data/dev.db',
+        }),
+      });
       server.middlewares.use(async (req, res, next) => {
         const url = req.url || '';
         if (url.startsWith('/api/')) {
@@ -50,7 +59,7 @@ export function securityApiPlugin() {
 
           req.on('end', async () => {
             try {
-              const response = await router.handleRequest(req.method, pathname, req.headers, body, {}, { ip: req.socket.remoteAddress });
+              const response = await router.handleRequest(req.method, pathname + urlObj.search, req.headers, body, {}, { ip: req.socket.remoteAddress });
               res.statusCode = response.status;
               for (const [k, v] of Object.entries(response.headers)) {
                 res.setHeader(k, v);

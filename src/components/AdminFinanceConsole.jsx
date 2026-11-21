@@ -3,13 +3,13 @@ import { X, ShieldAlert, RefreshCw } from 'lucide-react';
 import { api, ApiError } from '../services/cashierApi';
 
 /**
- * Staff finance console (role-gated server-side: SUPPORT read-only, FINANCE redemptions/KYC/crypto,
+ * Staff finance console (role-gated server-side: SUPPORT read-only, FINANCE redemptions/KYC/crypto/refunds/catalog,
  * ADMIN adjustments/account status). The UI is a convenience only - every action is re-authorised by the API,
  * sensitive actions require a fresh password step-up, and everything lands in the immutable audit trail.
  */
 const CSS = `
 .ad-overlay{position:fixed;inset:0;z-index:9500;background:rgba(3,3,8,.92);display:flex;align-items:stretch;justify-content:center;padding:max(8px,env(safe-area-inset-top)) 8px max(8px,env(safe-area-inset-bottom))}
-.ad-panel{width:min(1200px,100%);background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;font-family:system-ui,-apple-system,sans-serif}
+.ad-panel{width:min(1260px,100%);background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;font-family:system-ui,-apple-system,sans-serif}
 .ad-head{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid #30363d}
 .ad-tabs{display:flex;gap:4px;padding:8px 12px;flex-wrap:wrap;border-bottom:1px solid #30363d}
 .ad-tab{min-height:48px;padding:0 14px;border-radius:8px;border:1px solid #30363d;background:#161b22;color:#c9d1d9;cursor:pointer}
@@ -17,31 +17,63 @@ const CSS = `
 .ad-body{padding:14px 16px;overflow:auto;flex:1}
 .ad-table{width:100%;border-collapse:collapse;font-size:.8rem}
 .ad-table th,.ad-table td{padding:6px;border-bottom:1px solid #21262d;text-align:left;vertical-align:top}
-.ad-btn{min-height:44px;padding:0 12px;border-radius:8px;border:1px solid #30363d;background:#238636;color:#fff;cursor:pointer}
-.ad-btn.red{background:#b62324}.ad-btn.gray{background:#21262d}
-.ad-in{min-height:44px;padding:0 10px;border-radius:8px;border:1px solid #30363d;background:#0d1117;color:#e6edf3;min-width:0}
+.ad-btn{min-height:40px;padding:0 12px;border-radius:8px;border:1px solid #30363d;background:#238636;color:#fff;cursor:pointer}
+.ad-btn.red{background:#b62324}.ad-btn.gray{background:#21262d}.ad-btn.blue{background:#1f6feb}
+.ad-in{min-height:40px;padding:0 10px;border-radius:8px;border:1px solid #30363d;background:#0d1117;color:#e6edf3;min-width:0}
 .ad-err{background:#3b1219;border:1px solid #f85149;color:#ffaba8;padding:8px 10px;border-radius:8px;margin:8px 0}
 .ad-ok{background:#12261e;border:1px solid #2ea043;color:#7ee2a8;padding:8px 10px;border-radius:8px;margin:8px 0}
 .ad-flag{display:inline-block;margin:1px 3px 1px 0;padding:1px 6px;border-radius:999px;background:#5a3e00;color:#ffd33d;font-size:.7rem}
+.ad-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.72rem;font-weight:700}
+.ad-badge.ok{background:#12261e;color:#7ee2a8;border:1px solid #2ea043}
+.ad-badge.off{background:#21262d;color:#8b949e;border:1px solid #30363d}
+.ad-badge.warn{background:#3b2b00;color:#ffd33d;border:1px solid #9e6a03}
+.ad-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:16px}
+.ad-kpi{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:10px 12px}
+.ad-kpi small{display:block;color:#8b949e;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em}
+.ad-kpi strong{font-size:1.25rem;color:#e6edf3}
 .ad-mono{font-family:ui-monospace,Menlo,monospace;font-size:.72rem;word-break:break-all}
+.ad-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
 `;
-const usd = (c) => `$${(c / 100).toFixed(2)}`;
+const usd = (c) => `$${(Number(c || 0) / 100).toFixed(2)}`;
 const errText = (e) => (e instanceof ApiError ? `${e.message}${e.code ? ` (${e.code})` : ''}` : 'Request failed.');
 
 export default function AdminFinanceConsole({ isOpen, onClose }) {
   const [me, setMe] = useState(null);
-  const [tab, setTab] = useState('redemptions');
+  const [tab, setTab] = useState('overview');
   const [data, setData] = useState(null);
   const [msg, setMsg] = useState({ t: '', s: '' });
   const [login, setLogin] = useState({ email: '', password: '' });
   const [playerId, setPlayerId] = useState('');
+  const [purchaseQuery, setPurchaseQuery] = useState('');
+  const [purchaseStatus, setPurchaseStatus] = useState('');
   const flash = (t, s) => setMsg({ t, s });
 
-  const load = useCallback(async (which = tab) => {
-    const paths = { redemptions: 'redemptions', purchases: 'purchases', failed: 'failed-payments', crypto: 'crypto-transfers', reconciliation: 'reconciliation', audit: 'audit' };
+  const load = useCallback(async (which = tab, opts = {}) => {
     if (which === 'player') return;
-    try { setData(await api.admin.get(paths[which])); } catch (e) { flash('err', errText(e)); }
-  }, [tab]);
+    try {
+      if (which === 'overview') {
+        const [sum, prov, cat, errs] = await Promise.all([
+          api.admin.get('payments/summary'),
+          api.admin.get('providers/status'),
+          api.admin.get('payments/catalog'),
+          api.admin.get('webhook-errors'),
+        ]);
+        setData({ summary: sum.summary, providers: prov.providers, catalog: cat.items, webhooks: errs });
+        return;
+      }
+      if (which === 'purchases') {
+        const q = opts.q !== undefined ? opts.q : purchaseQuery;
+        const st = opts.status !== undefined ? opts.status : purchaseStatus;
+        const qs = new URLSearchParams();
+        if (q.trim()) qs.set('q', q.trim());
+        if (st) qs.set('status', st);
+        setData(await api.admin.get(`purchases${qs.toString() ? `?${qs.toString()}` : ''}`));
+        return;
+      }
+      const paths = { redemptions: 'redemptions', failed: 'failed-payments', crypto: 'crypto-transfers', reconciliation: 'reconciliation', audit: 'audit' };
+      setData(await api.admin.get(paths[which]));
+    } catch (e) { flash('err', errText(e)); }
+  }, [tab, purchaseQuery, purchaseStatus]);
 
   useEffect(() => {
     if (!isOpen || !api.hasSession()) return;
@@ -83,7 +115,16 @@ export default function AdminFinanceConsole({ isOpen, onClose }) {
   }
 
   const canFinance = ['FINANCE', 'ADMIN'].includes(me.role);
-  const tabs = [['redemptions', 'Redemptions'], ['purchases', 'Purchases'], ['failed', 'Failed / disputed'], ['crypto', 'Crypto transfers'], ['player', 'Player'], ['reconciliation', 'Reconciliation'], ['audit', 'Audit trail']];
+  const tabs = [
+    ['overview', 'Overview & Providers'],
+    ['purchases', 'Purchases'],
+    ['redemptions', 'Redemptions'],
+    ['failed', 'Failed / Disputed'],
+    ['crypto', 'On-Chain Transfers'],
+    ['player', 'Player'],
+    ['reconciliation', 'Reconciliation'],
+    ['audit', 'Audit Trail'],
+  ];
 
   return (
     <div className="ad-overlay"><style>{CSS}</style>
@@ -94,12 +135,24 @@ export default function AdminFinanceConsole({ isOpen, onClose }) {
         <div className="ad-tabs">{tabs.map(([k, l]) => <button key={k} className={`ad-tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); flash('', ''); }}>{l}</button>)}</div>
         <div className="ad-body">
           {msg.s && <div className={msg.t === 'ok' ? 'ad-ok' : 'ad-err'}>{msg.s}</div>}
-          {tab === 'redemptions' && data && <Redemptions rows={data.redemptions} act={act} canFinance={canFinance} />}
-          {tab === 'purchases' && data && <Simple rows={data.purchases} cols={['id', 'user_id', 'provider', 'method', 'amount_usd_cents', 'gc', 'sc_bonus_cents', 'status', 'created_at']} money={['amount_usd_cents']} />}
-          {tab === 'failed' && data && <Simple rows={data.payments} cols={['id', 'user_id', 'provider', 'amount_usd_cents', 'status', 'failure_reason', 'updated_at']} money={['amount_usd_cents']} />}
-          {tab === 'crypto' && data && <CryptoTransfers rows={data.transfers} act={act} canFinance={canFinance} />}
-          {tab === 'reconciliation' && data && <Recon r={data.report} />}
-          {tab === 'audit' && data && <Simple rows={data.audit} cols={['seq', 'created_at', 'actor_id', 'actor_role', 'action', 'target_type', 'target_id', 'details']} />}
+          {tab === 'overview' && data?.summary && <Overview data={data} act={act} canFinance={canFinance} />}
+          {tab === 'purchases' && data?.purchases && (
+            <Purchases
+              rows={data.purchases}
+              q={purchaseQuery}
+              setQ={setPurchaseQuery}
+              status={purchaseStatus}
+              setStatus={setPurchaseStatus}
+              onSearch={(nextQ, nextSt) => load('purchases', { q: nextQ, status: nextSt })}
+              act={act}
+              canFinance={canFinance}
+            />
+          )}
+          {tab === 'redemptions' && data?.redemptions && <Redemptions rows={data.redemptions} act={act} canFinance={canFinance} />}
+          {tab === 'failed' && data?.payments && <Simple rows={data.payments} cols={['id', 'user_id', 'provider', 'method', 'amount_usd_cents', 'status', 'failure_reason', 'updated_at']} money={['amount_usd_cents']} />}
+          {tab === 'crypto' && data?.transfers && <CryptoTransfers rows={data.transfers} act={act} canFinance={canFinance} />}
+          {tab === 'reconciliation' && data?.report && <Recon r={data.report} />}
+          {tab === 'audit' && data?.audit && <Simple rows={data.audit} cols={['seq', 'created_at', 'actor_id', 'actor_role', 'action', 'target_type', 'target_id', 'details']} />}
           {tab === 'player' && <Player me={me} act={act} flash={flash} playerId={playerId} setPlayerId={setPlayerId} />}
         </div>
       </div>
@@ -116,29 +169,239 @@ function Simple({ rows, cols, money = [] }) {
   );
 }
 
+function Overview({ data, act, canFinance }) {
+  const { summary: s, providers: p, catalog, webhooks } = data;
+  const [npBal, setNpBal] = useState(null);
+  const [npBalErr, setNpBalErr] = useState('');
+  const fetchNpBalance = async () => {
+    setNpBalErr('');
+    try {
+      const res = await api.admin.get('nowpayments/balance');
+      setNpBal(res.balances || {});
+    } catch (e) {
+      setNpBalErr(errText(e));
+    }
+  };
+  return (
+    <div>
+      <div className="ad-kpis">
+        <div className="ad-kpi"><small>Net Sales</small><strong>{usd(s.sales.netUsdCents)}</strong></div>
+        <div className="ad-kpi"><small>Gross Sales</small><strong>{usd(s.sales.grossUsdCents)}</strong></div>
+        <div className="ad-kpi"><small>Succeeded</small><strong>{s.counts.succeeded}</strong></div>
+        <div className="ad-kpi"><small>Pending</small><strong>{s.counts.pending}</strong></div>
+        <div className="ad-kpi"><small>Failed / Expired</small><strong>{s.counts.failed + s.counts.expired}</strong></div>
+        <div className="ad-kpi"><small>In Review</small><strong>{s.counts.review}</strong></div>
+        <div className="ad-kpi"><small>Refunded</small><strong>{s.counts.refunded} ({usd(s.sales.refundedUsdCents)})</strong></div>
+        <div className="ad-kpi"><small>Webhook Errors</small><strong>{s.webhookErrorCount}</strong></div>
+      </div>
+
+      <div className="ad-row" style={{ justifyContent: 'space-between' }}>
+        <h4 style={{ margin: 0 }}>Provider Configuration Status (secrets never shown)</h4>
+        <span className={`ad-badge ${p.entertainmentOnly ? 'ok' : 'warn'}`}>
+          STORE MODE: {p.entertainmentOnly ? 'GC ONLY (ENTERTAINMENT)' : 'SWEEPSTAKES'}
+        </span>
+      </div>
+      <table className="ad-table">
+        <thead><tr><th>Provider</th><th>Env</th><th>Status</th><th>Details</th></tr></thead>
+        <tbody>
+          {p.stripe && (
+            <tr>
+              <td><b>Stripe</b></td>
+              <td>{p.stripe.mode} ({p.stripe.apiVersion})</td>
+              <td><span className={`ad-badge ${p.stripe.configured && p.stripe.enabled ? 'ok' : p.stripe.enabled ? 'warn' : 'off'}`}>{p.stripe.configured && p.stripe.enabled ? 'READY' : p.stripe.enabled ? 'INCOMPLETE' : 'OFF'}</span></td>
+              <td>Methods: {p.stripe.methods.join(', ') || 'none'} · PubKey:{p.stripe.hasPublishableKey ? '✓' : '✗'} · SecretKey:{p.stripe.hasSecretKey ? '✓' : '✗'} · Webhook:{p.stripe.hasWebhookSecret ? '✓' : '✗'}</td>
+            </tr>
+          )}
+          <tr>
+            <td><b>Square</b></td>
+            <td>{p.square.environment} ({p.square.apiVersion})</td>
+            <td><span className={`ad-badge ${p.square.configured && p.square.enabled ? 'ok' : p.square.enabled ? 'warn' : 'off'}`}>{p.square.configured && p.square.enabled ? 'READY' : p.square.enabled ? 'INCOMPLETE' : 'OFF'}</span></td>
+            <td>Methods: {p.square.methods.join(', ') || 'none'} · AppID:{p.square.hasApplicationId ? '✓' : '✗'} · LocID:{p.square.hasLocationId ? '✓' : '✗'} · Token:{p.square.hasAccessToken ? '✓' : '✗'} · Webhook:{p.square.hasWebhookSignatureKey && p.square.webhookUrlConfigured ? '✓' : '✗'}</td>
+          </tr>
+          <tr>
+            <td><b>NOWPayments (Deposits)</b></td>
+            <td>{p.nowpayments.environment}</td>
+            <td><span className={`ad-badge ${p.nowpayments.configured && p.nowpayments.enabled ? 'ok' : p.nowpayments.enabled ? 'warn' : 'off'}`}>{p.nowpayments.configured && p.nowpayments.enabled ? 'READY' : p.nowpayments.enabled ? 'INCOMPLETE' : 'OFF'}</span></td>
+            <td>Coins: {p.nowpayments.payCurrencies.join(', ') || 'none'} · Key:{p.nowpayments.hasApiKey ? '✓' : '✗'} · IPN:{p.nowpayments.hasIpnSecret && p.nowpayments.ipnUrlConfigured ? '✓' : '✗'}</td>
+          </tr>
+          <tr>
+            <td><b>NOWPayments (Payouts)</b></td>
+            <td>{p.nowpayments.environment}</td>
+            <td><span className={`ad-badge ${p.nowpayments.payoutsEnabled && p.nowpayments.payoutsMethodEnabled ? 'ok' : p.nowpayments.payoutsMethodEnabled ? 'warn' : 'off'}`}>{p.nowpayments.payoutsEnabled && p.nowpayments.payoutsMethodEnabled ? 'ARMED' : p.nowpayments.payoutsMethodEnabled ? 'NEEDS CREDS' : 'OFF'}</span></td>
+            <td>Coins: {p.nowpayments.payoutCurrencies.join(', ') || 'none'} · Auth Creds:{p.nowpayments.hasPayoutCredentials ? '✓' : '✗'} · Payout IPN:{p.nowpayments.payoutIpnUrlConfigured ? '✓' : '✗'}</td>
+          </tr>
+          <tr>
+            <td><b>Self-Hosted Crypto</b></td>
+            <td>{p.environment}</td>
+            <td><span className={`ad-badge ${p.selfHostedCrypto.enabled ? 'ok' : 'off'}`}>{p.selfHostedCrypto.enabled ? 'ON' : 'OFF'}</span></td>
+            <td>Networks: {p.selfHostedCrypto.networks.join(', ') || 'none'} · Treasury:{p.selfHostedCrypto.hasTreasuryAddress ? '✓' : '✗'}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div className="ad-row" style={{ marginTop: 16, justifyContent: 'space-between' }}>
+        <h4 style={{ margin: 0 }}>Square Catalog Sync ({s.catalogSync.syncedCount} synced{s.catalogSync.lastSyncedAt ? ` · last ${new Date(s.catalogSync.lastSyncedAt).toLocaleString()}` : ''})</h4>
+        {canFinance && (
+          <button
+            className="ad-btn blue"
+            onClick={() => act(() => api.admin.post('payments/catalog/sync', {}), 'Square catalog synchronized.')}
+          >
+            Sync Approved Packages to Square
+          </button>
+        )}
+      </div>
+      <Simple rows={catalog || []} cols={['package_id', 'catalog_item_id', 'variation_id', 'price_cents', 'version', 'synced_at']} money={['price_cents']} />
+
+      <h4 style={{ marginTop: 16 }}>Payment Method Breakdown</h4>
+      <Simple rows={s.methodBreakdown || []} cols={['provider', 'method', 'count', 'succeeded_count', 'succeeded_usd_cents']} money={['succeeded_usd_cents']} />
+
+      <h4 style={{ marginTop: 16 }}>Cryptocurrency Payment Statuses</h4>
+      <Simple rows={s.cryptoPayments || []} cols={['provider', 'method', 'status', 'count', 'usd_cents']} money={['usd_cents']} />
+
+      {canFinance && p.nowpayments.configured && (
+        <div style={{ marginTop: 16 }}>
+          <div className="ad-row" style={{ justifyContent: 'space-between' }}>
+            <h4 style={{ margin: 0 }}>NOWPayments Merchant Custody Balance</h4>
+            <button type="button" className="ad-btn blue" onClick={fetchNpBalance}>↻ Refresh NOWPayments Balance</button>
+          </div>
+          {npBalErr && <div className="ad-err">{npBalErr}</div>}
+          {npBal && <pre className="ad-mono" style={{ background: '#161b22', padding: 10, borderRadius: 8 }}>{JSON.stringify(npBal, null, 2)}</pre>}
+        </div>
+      )}
+
+      <h4 style={{ marginTop: 16 }}>Recent Webhook &amp; Verification Issues</h4>
+      <Simple rows={[...(webhooks?.paymentEvents || []), ...(webhooks?.payoutEvents || [])]} cols={['received_at', 'provider', 'event_id', 'intent_id', 'redemption_id', 'type', 'status', 'outcome']} />
+      {(webhooks?.rejected || []).length > 0 && (
+        <>
+          <h5>Rejected / Flagged Audit Events</h5>
+          <Simple rows={webhooks.rejected} cols={['created_at', 'action', 'provider', 'details']} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function Purchases({ rows, q, setQ, status, setStatus, onSearch, act, canFinance }) {
+  return (
+    <div>
+      <form className="ad-row" onSubmit={(e) => { e.preventDefault(); onSearch(q, status); }}>
+        <input className="ad-in" style={{ flex: '1 1 240px' }} placeholder="Search intent ID, player ID, provider ref, or package…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select className="ad-in" value={status} onChange={(e) => { setStatus(e.target.value); onSearch(q, e.target.value); }}>
+          <option value="">All statuses</option>
+          {['pending', 'succeeded', 'failed', 'expired', 'review', 'refunded', 'disputed'].map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
+        <button type="submit" className="ad-btn blue">Search</button>
+      </form>
+      {!rows.length ? <p>No matching purchases.</p> : (
+        <table className="ad-table">
+          <thead><tr><th>Intent</th><th>Player</th><th>Provider / Method</th><th>Amount</th><th>Coins</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td className="ad-mono">{r.id}{r.provider_ref && <div>ref: {r.provider_ref}</div>}</td>
+                <td className="ad-mono">{r.user_id}</td>
+                <td>{r.provider} / {r.method}<div>{r.package_id}</div></td>
+                <td>{usd(r.amount_usd_cents)}</td>
+                <td>{Number(r.gc || 0).toLocaleString()} GC{Number(r.sc_bonus_cents || 0) > 0 ? ` + ${usd(r.sc_bonus_cents)} SC` : ''}</td>
+                <td>{r.status}{r.failure_reason && <div className="ad-flag">{r.failure_reason}</div>}</td>
+                <td>{new Date(r.created_at).toLocaleString()}</td>
+                <td>
+                  {canFinance && r.status === 'succeeded' && (r.provider === 'square' || r.provider === 'stripe') && r.provider_ref && (
+                    <button
+                      className="ad-btn red"
+                      onClick={() => {
+                        const label = r.provider === 'stripe' ? 'Stripe' : 'Square';
+                        const reason = window.prompt(`Refund reason (recorded in ${label} & audit log):`);
+                        if (reason) act(() => api.admin.post(`payments/${r.id}/refund`, { reason }), `Refund initiated with ${label}.`);
+                      }}
+                    >
+                      Refund
+                    </button>
+                  )}
+                  {canFinance && r.provider === 'stripe' && r.provider_ref && ['pending', 'expired', 'review'].includes(r.status) && (
+                    <button
+                      className="ad-btn blue"
+                      onClick={() => act(() => api.admin.post(`payments/${r.id}/stripe/sync`, {}), 'Stripe payment status synced.')}
+                    >
+                      ↻ Sync Stripe
+                    </button>
+                  )}
+                  {canFinance && r.provider === 'nowpayments' && r.provider_ref && ['pending', 'expired', 'review'].includes(r.status) && (
+                    <button
+                      className="ad-btn blue"
+                      onClick={() => act(() => api.admin.post(`payments/${r.id}/nowpayments/sync`, {}), 'NOWPayments deposit status synced.')}
+                    >
+                      ↻ Sync NOWPayments
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 function Redemptions({ rows, act, canFinance }) {
   const [tx, setTx] = useState({});
+  const [otp, setOtp] = useState({});
   if (!rows.length) return <p>No redemption requests.</p>;
-  const post = (id, a, body) => act(() => api.admin.post(`redemptions/${id}/${a}`, body), `Redemption ${a} recorded.`);
+  const post = (id, a, body, label) => act(() => api.admin.post(`redemptions/${id}/${a}`, body), label || `Redemption ${a} recorded.`);
   const reason = (label) => window.prompt(`${label} — enter reason (5+ chars):`);
   return (
-    <table className="ad-table"><thead><tr><th>Created</th><th>Player</th><th>Amount</th><th>Destination</th><th>Risk</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+    <table className="ad-table"><thead><tr><th>Created</th><th>Player</th><th>Amount / Rail</th><th>Destination</th><th>Risk</th><th>Status</th><th>Actions</th></tr></thead><tbody>
       {rows.map((r) => {
         const flags = Array.isArray(r.risk_flags) ? r.risk_flags : JSON.parse(r.risk_flags || '[]');
+        const isNp = r.method === 'nowpayments';
         return (
           <tr key={r.id}>
             <td>{new Date(r.created_at).toLocaleString()}</td>
             <td>{r.email || r.user_id}<div className="ad-mono">{r.user_id}</div></td>
-            <td>{usd(r.amount_sc_cents)}<div>{r.token} / {r.network}</div></td>
-            <td className="ad-mono">{r.destination_address}{r.tx_hash && <div>tx {r.tx_hash}</div>}</td>
+            <td>
+              {usd(r.amount_sc_cents)}
+              <div>{r.token} / {r.network} ({r.method})</div>
+              {r.np_crypto_amount && <div className="ad-mono">{r.np_crypto_amount} {r.token}</div>}
+            </td>
+            <td className="ad-mono">
+              {r.destination_address}
+              {r.tx_hash && <div>tx {r.tx_hash}</div>}
+              {r.np_withdrawal_id && <div>NP withdrawal: {r.np_withdrawal_id} (batch {r.np_batch_id})</div>}
+            </td>
             <td>{flags.map((f) => <span key={f} className="ad-flag">{f}</span>)}{r.first_approver && <span className="ad-flag">1st approval done</span>}</td>
-            <td>{r.status}</td>
+            <td>
+              {r.status}
+              {r.np_status && <div className="ad-flag">NP: {r.np_status}</div>}
+              {r.np_verified_at && <div className="ad-badge ok">2FA OK</div>}
+            </td>
             <td>{canFinance && (
               <>
                 {['pending', 'under_review'].includes(r.status) && <button className="ad-btn" onClick={() => post(r.id, 'approve')}>Approve</button>}{' '}
                 {['pending', 'under_review', 'approved'].includes(r.status) && <button className="ad-btn red" onClick={() => { const x = reason('Reject'); if (x) post(r.id, 'reject', { reason: x }); }}>Reject</button>}
-                {r.status === 'approved' && (<div><input className="ad-in" placeholder="payout tx hash (0x…)" value={tx[r.id] || ''} onChange={(e) => setTx({ ...tx, [r.id]: e.target.value })} /> <button className="ad-btn" onClick={() => post(r.id, 'processing', { txHash: tx[r.id] })}>Mark processing</button></div>)}
-                {r.status === 'processing' && <button className="ad-btn" onClick={() => post(r.id, 'verify')}>Verify on-chain</button>}{' '}
+                {r.status === 'approved' && isNp && (
+                  <div className="ad-row">
+                    <button className="ad-btn blue" onClick={() => post(r.id, 'nowpayments/dispatch', {}, 'Dispatched via NOWPayments. Enter 2FA code if required.')}>⚡ Dispatch NOWPayments</button>
+                  </div>
+                )}
+                {r.status === 'approved' && !isNp && (
+                  <div className="ad-row">
+                    <input className="ad-in" placeholder="payout tx hash (0x…)" value={tx[r.id] || ''} onChange={(e) => setTx({ ...tx, [r.id]: e.target.value })} />
+                    <button className="ad-btn" onClick={() => post(r.id, 'processing', { txHash: tx[r.id] })}>Mark processing</button>
+                  </div>
+                )}
+                {r.status === 'processing' && isNp && (
+                  <>
+                    {!r.np_verified_at && (
+                      <div className="ad-row">
+                        <input className="ad-in" style={{ width: 120 }} placeholder="2FA code" value={otp[r.id] || ''} onChange={(e) => setOtp({ ...otp, [r.id]: e.target.value })} />
+                        <button className="ad-btn blue" onClick={() => post(r.id, 'nowpayments/verify-2fa', { verificationCode: otp[r.id] }, 'NOWPayments 2FA verified.')}>Verify 2FA</button>
+                      </div>
+                    )}
+                    <button className="ad-btn" onClick={() => post(r.id, 'nowpayments/sync', {}, 'NOWPayments status synced.')}>↻ Sync Status</button>{' '}
+                  </>
+                )}
+                {r.status === 'processing' && !isNp && <button className="ad-btn" onClick={() => post(r.id, 'verify')}>Verify on-chain</button>}{' '}
                 {['approved', 'processing'].includes(r.status) && <button className="ad-btn red" onClick={() => { const x = reason('Fail payout'); if (x) post(r.id, 'fail', { reason: x }); }}>Fail &amp; release</button>}
               </>
             )}</td>

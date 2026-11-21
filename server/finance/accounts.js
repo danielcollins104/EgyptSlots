@@ -3,6 +3,7 @@ import { AppError, bad, forbidden, newId, nowIso } from './ledger.js';
 import { US_STATES } from './config.js';
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const DUMMY_PASSWORD_HASH = `scrypt$${'00'.repeat(16)}$${'00'.repeat(64)}`;
 
 export function hashPassword(pw) {
   const salt = crypto.randomBytes(16);
@@ -99,8 +100,8 @@ export class Accounts {
     const keys = [this._throttleKey(`${cleanEmail}|${ip || ''}`), this._throttleKey(`ip:${ip || ''}`)];
     keys.forEach((k) => this._checkThrottle(k));
     const user = this.db.get('SELECT * FROM users WHERE email = ?', cleanEmail);
-    // Always burn a hash to keep timing uniform for unknown emails.
-    const ok = verifyPassword(String(password || ''), user?.password_hash || hashPassword('x'.repeat(12))) && user;
+    // Always burn a single hash verification to keep timing uniform for unknown emails.
+    const ok = verifyPassword(String(password || ''), user?.password_hash || DUMMY_PASSWORD_HASH) && Boolean(user);
     if (!ok) {
       keys.forEach((k) => this._fail(k));
       throw new AppError(401, 'BAD_CREDENTIALS', 'Invalid email or password.');

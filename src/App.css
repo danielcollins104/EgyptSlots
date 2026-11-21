@@ -1516,13 +1516,13 @@ body {
 
 .anubis-guardian-column.left-col.guardian-charge-stage-2 .guardian-body-img,
 .anubis-guardian-column.left-col.guardian-charge-eyes-lit .guardian-body-img {
-  animation: none !important;
+  animation: hypnoticLuminescenceAnubis 4.1s ease-in-out infinite !important;
   filter: drop-shadow(0 0 18px rgba(0, 240, 255, 0.88)) brightness(1.12) contrast(1.1) saturate(1.28) !important;
 }
 
 .anubis-guardian-column.right-col.guardian-charge-stage-2 .guardian-body-img,
 .anubis-guardian-column.right-col.guardian-charge-eyes-lit .guardian-body-img {
-  animation: none !important;
+  animation: hypnoticLuminescenceBastet 4.3s ease-in-out infinite !important;
   filter: drop-shadow(0 0 18px rgba(251, 191, 36, 0.9)) brightness(1.12) contrast(1.1) saturate(1.32) !important;
 }
 
@@ -1539,13 +1539,13 @@ body {
 
 .anubis-guardian-column.left-col.guardian-charge-stage-3 .guardian-body-img,
 .anubis-guardian-column.left-col.guardian-charge-orbs-manifest .guardian-body-img {
-  animation: none !important;
+  animation: hypnoticLuminescenceAnubis 3.5s ease-in-out infinite !important;
   filter: drop-shadow(0 0 24px rgba(0, 240, 255, 0.95)) brightness(1.18) saturate(1.32) !important;
 }
 
 .anubis-guardian-column.right-col.guardian-charge-stage-3 .guardian-body-img,
 .anubis-guardian-column.right-col.guardian-charge-orbs-manifest .guardian-body-img {
-  animation: none !important;
+  animation: hypnoticLuminescenceBastet 3.7s ease-in-out infinite !important;
   filter: drop-shadow(0 0 24px rgba(251, 191, 36, 0.96)) brightness(1.18) saturate(1.35) !important;
 }
 
@@ -1568,13 +1568,13 @@ body {
 
 .anubis-guardian-column.left-col.guardian-charge-stage-4 .guardian-body-img,
 .anubis-guardian-column.left-col.guardian-charge-overcharged .guardian-body-img {
-  animation: none !important;
+  animation: hypnoticLuminescenceAnubis 2.9s ease-in-out infinite !important;
   filter: drop-shadow(0 0 28px rgba(0, 240, 255, 1)) brightness(1.24) saturate(1.4) !important;
 }
 
 .anubis-guardian-column.right-col.guardian-charge-stage-4 .guardian-body-img,
 .anubis-guardian-column.right-col.guardian-charge-overcharged .guardian-body-img {
-  animation: none !important;
+  animation: hypnoticLuminescenceBastet 3.1s ease-in-out infinite !important;
   filter: drop-shadow(0 0 28px rgba(251, 191, 36, 1)) brightness(1.24) saturate(1.4) !important;
 }
 
@@ -2416,6 +2416,424 @@ body {
     0 0 60px #fbbf24,
     0 0 95px rgba(239, 68, 68, 0.95),
     inset 0 0 15px #ffffff;
+}
+
+/* =========================================================================
+   LOW-MEMORY GPU-COMPOSITED GUARDIAN ELEMENTAL FX (FIRE & ELECTRICITY)
+   Strictly animates `transform` & `opacity` ONLY on lightweight vector SVG
+   paths and tiny spark nodes — zero Canvas VRAM, zero JS timers, zero layout!
+   ========================================================================= */
+.mpg-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.guardian-elemental-fx {
+  position: absolute;
+  inset: -6% -10% -2% -10%;
+  pointer-events: none;
+  z-index: 7;
+  contain: layout style paint;
+  transform: translateZ(0);
+  will-change: transform, opacity;
+  transition: opacity 0.45s ease, transform 0.45s ease;
+}
+
+.guardian-elemental-fx.gefx-compact {
+  inset: -14%;
+  z-index: 4;
+}
+
+/* Stage-aware intensity scaling (alive at every stage so characters never look paused) */
+.guardian-elemental-fx.gefx-stage-0 {
+  opacity: 0.36;
+  transform: scale(0.94) translateZ(0);
+}
+
+.guardian-elemental-fx.gefx-stage-1 {
+  opacity: 0.86;
+  transform: scale(1) translateZ(0);
+}
+
+.guardian-elemental-fx.gefx-stage-2 {
+  opacity: 0.94;
+  transform: scale(1.04) translateZ(0);
+}
+
+.guardian-elemental-fx.gefx-stage-3 {
+  opacity: 1;
+  transform: scale(1.08) translateZ(0);
+}
+
+.guardian-elemental-fx.gefx-stage-4 {
+  opacity: 1;
+  transform: scale(1.13) translateZ(0);
+}
+
+.gefx-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+/* Flowing Flank Energy Wisps (Pure Radial Gradient + Transform/Opacity) */
+.gefx-wisp {
+  position: absolute;
+  width: 38%;
+  height: 62%;
+  bottom: 10%;
+  border-radius: 50%;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.gefx-wisp-left {
+  left: 2%;
+}
+
+.gefx-wisp-right {
+  right: 2%;
+}
+
+.gefx-electric .gefx-wisp {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 240, 255, 0.34) 0%,
+    rgba(56, 189, 248, 0.14) 48%,
+    transparent 74%
+  );
+}
+
+.gefx-fire .gefx-wisp {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(251, 191, 36, 0.38) 0%,
+    rgba(249, 115, 22, 0.18) 46%,
+    transparent 74%
+  );
+}
+
+.gefx-electric .gefx-wisp-left {
+  animation: gefxPlasmaDriftLeft 2.9s ease-in-out infinite;
+}
+
+.gefx-electric .gefx-wisp-right {
+  animation: gefxPlasmaDriftRight 3.4s ease-in-out 0.7s infinite;
+}
+
+.gefx-fire .gefx-wisp-left {
+  animation: gefxFlameShimmerLeft 2.6s ease-in-out infinite;
+}
+
+.gefx-fire .gefx-wisp-right {
+  animation: gefxFlameShimmerRight 3.1s ease-in-out 0.55s infinite;
+}
+
+@keyframes gefxPlasmaDriftLeft {
+  0%, 100% {
+    opacity: 0.32;
+    transform: translate3d(0, 6px, 0) scale(0.92, 0.95);
+  }
+  50% {
+    opacity: 0.82;
+    transform: translate3d(-4px, -12px, 0) scale(1.08, 1.14);
+  }
+}
+
+@keyframes gefxPlasmaDriftRight {
+  0%, 100% {
+    opacity: 0.36;
+    transform: translate3d(0, 4px, 0) scale(0.94, 0.94);
+  }
+  50% {
+    opacity: 0.85;
+    transform: translate3d(5px, -14px, 0) scale(1.1, 1.15);
+  }
+}
+
+@keyframes gefxFlameShimmerLeft {
+  0%, 100% {
+    opacity: 0.38;
+    transform: translate3d(0, 8px, 0) scale(0.94, 0.9);
+  }
+  50% {
+    opacity: 0.88;
+    transform: translate3d(-3px, -16px, 0) scale(1.06, 1.18);
+  }
+}
+
+@keyframes gefxFlameShimmerRight {
+  0%, 100% {
+    opacity: 0.4;
+    transform: translate3d(0, 6px, 0) scale(0.92, 0.92);
+  }
+  50% {
+    opacity: 0.9;
+    transform: translate3d(4px, -18px, 0) scale(1.08, 1.2);
+  }
+}
+
+/* Anubis Crackling SVG Lightning Bolts (Prime-ratio durations prevent mechanical loops) */
+.gefx-bolt {
+  transform-box: fill-box;
+  transform-origin: 50% 80%;
+  will-change: transform, opacity;
+}
+
+.gefx-bolt-a {
+  animation: gefxBoltArcA 1.19s linear infinite;
+}
+
+.gefx-bolt-b {
+  animation: gefxBoltArcB 1.57s linear 0.31s infinite;
+}
+
+.gefx-bolt-c {
+  transform-origin: 50% 50%;
+  animation: gefxBoltArcCross 1.93s linear 0.63s infinite;
+}
+
+.gefx-bolt-d {
+  transform-origin: 50% 50%;
+  animation: gefxBoltArcCross 2.39s linear 1.07s infinite reverse;
+}
+
+@keyframes gefxBoltArcA {
+  0%, 100% {
+    opacity: 0.14;
+    transform: translate3d(0, 4px, 0) scale(0.96, 0.92);
+  }
+  12% {
+    opacity: 0.96;
+    transform: translate3d(-2px, -2px, 0) scale(1.03, 1.04);
+  }
+  24% {
+    opacity: 0.25;
+    transform: translate3d(2px, -5px, 0) scale(0.98, 1.01);
+  }
+  38% {
+    opacity: 1;
+    transform: translate3d(-3px, -9px, 0) scale(1.05, 1.06) rotate(-1.5deg);
+  }
+  54% {
+    opacity: 0.35;
+    transform: translate3d(1px, -6px, 0) scale(1, 0.98);
+  }
+  72% {
+    opacity: 0.85;
+    transform: translate3d(-1px, -12px, 0) scale(1.02, 1.03) rotate(1deg);
+  }
+  86% {
+    opacity: 0.18;
+    transform: translate3d(0, -4px, 0) scale(0.97, 0.95);
+  }
+}
+
+@keyframes gefxBoltArcB {
+  0%, 100% {
+    opacity: 0.18;
+    transform: translate3d(0, 5px, 0) scale(0.95, 0.93);
+  }
+  18% {
+    opacity: 0.92;
+    transform: translate3d(3px, -3px, 0) scale(1.04, 1.05) rotate(1.5deg);
+  }
+  33% {
+    opacity: 0.22;
+    transform: translate3d(-2px, -6px, 0) scale(0.98, 1);
+  }
+  52% {
+    opacity: 1;
+    transform: translate3d(2px, -11px, 0) scale(1.05, 1.07) rotate(-1.2deg);
+  }
+  68% {
+    opacity: 0.3;
+    transform: translate3d(-1px, -8px, 0) scale(0.99, 0.99);
+  }
+  82% {
+    opacity: 0.88;
+    transform: translate3d(2px, -13px, 0) scale(1.02, 1.03);
+  }
+}
+
+@keyframes gefxBoltArcCross {
+  0%, 100% {
+    opacity: 0.08;
+    transform: translate3d(-3px, 2px, 0) scaleX(0.94);
+  }
+  20% {
+    opacity: 0.92;
+    transform: translate3d(2px, -3px, 0) scaleX(1.04);
+  }
+  34% {
+    opacity: 0.18;
+    transform: translate3d(-1px, -5px, 0) scaleX(0.98);
+  }
+  50% {
+    opacity: 0.98;
+    transform: translate3d(3px, -7px, 0) scaleX(1.06);
+  }
+  68% {
+    opacity: 0.12;
+    transform: translate3d(0, -3px, 0) scaleX(0.96);
+  }
+}
+
+/* Bastet Rising & Swaying Solar SVG Flame Tongues */
+.gefx-flame {
+  transform-box: fill-box;
+  transform-origin: 50% 92%;
+  will-change: transform, opacity;
+}
+
+.gefx-flame-a {
+  animation: gefxSolarFlameLeft 1.43s ease-in-out infinite;
+}
+
+.gefx-flame-b {
+  animation: gefxSolarFlameRight 1.79s ease-in-out 0.29s infinite;
+}
+
+.gefx-flame-c {
+  animation: gefxSolarFlameLeft 2.11s ease-in-out 0.67s infinite;
+}
+
+.gefx-flame-d {
+  animation: gefxSolarFlameRight 2.47s ease-in-out 0.97s infinite;
+}
+
+@keyframes gefxSolarFlameLeft {
+  0%, 100% {
+    opacity: 0.56;
+    transform: translate3d(0, 3px, 0) scale(0.92, 0.88) rotate(-2.5deg);
+  }
+  35% {
+    opacity: 0.95;
+    transform: translate3d(-3px, -8px, 0) scale(1.06, 1.14) rotate(3deg);
+  }
+  68% {
+    opacity: 0.78;
+    transform: translate3d(2px, -13px, 0) scale(0.97, 1.2) rotate(-1.8deg);
+  }
+}
+
+@keyframes gefxSolarFlameRight {
+  0%, 100% {
+    opacity: 0.58;
+    transform: translate3d(0, 3px, 0) scale(0.92, 0.89) rotate(2.5deg);
+  }
+  38% {
+    opacity: 0.96;
+    transform: translate3d(3px, -9px, 0) scale(1.07, 1.15) rotate(-3.2deg);
+  }
+  72% {
+    opacity: 0.76;
+    transform: translate3d(-2px, -14px, 0) scale(0.96, 1.21) rotate(1.6deg);
+  }
+}
+
+/* Rising Elemental Sparks (Anubis Ion Sparks & Bastet Solar Embers) */
+.gefx-particle {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.gefx-compact .gefx-particle {
+  width: 3.5px;
+  height: 3.5px;
+}
+
+.gefx-electric .gefx-particle {
+  background: radial-gradient(circle, #ffffff 0%, #00f0ff 58%, transparent 100%);
+}
+
+.gefx-fire .gefx-particle {
+  background: radial-gradient(circle, #fffbeb 0%, #fbbf24 52%, #ef4444 90%, transparent 100%);
+}
+
+.gefx-p1 {
+  left: 16%;
+  bottom: 20%;
+  animation: gefxSparkRiseA 2.15s ease-out infinite;
+}
+
+.gefx-p2 {
+  right: 16%;
+  bottom: 22%;
+  animation: gefxSparkRiseB 2.55s ease-out 0.45s infinite;
+}
+
+.gefx-p3 {
+  left: 26%;
+  bottom: 44%;
+  animation: gefxSparkRiseB 1.95s ease-out 0.9s infinite;
+}
+
+.gefx-p4 {
+  right: 24%;
+  bottom: 46%;
+  animation: gefxSparkRiseA 2.35s ease-out 1.25s infinite;
+}
+
+.gefx-p5 {
+  left: 48%;
+  bottom: 66%;
+  animation: gefxSparkRiseA 2.75s ease-out 0.65s infinite;
+}
+
+@keyframes gefxSparkRiseA {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.5);
+  }
+  22% {
+    opacity: 0.98;
+    transform: translate3d(-4px, -10px, 0) scale(1.15);
+  }
+  75% {
+    opacity: 0.72;
+    transform: translate3d(5px, -38px, 0) scale(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-2px, -56px, 0) scale(0.3);
+  }
+}
+
+@keyframes gefxSparkRiseB {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.5);
+  }
+  24% {
+    opacity: 0.98;
+    transform: translate3d(5px, -12px, 0) scale(1.15);
+  }
+  76% {
+    opacity: 0.7;
+    transform: translate3d(-5px, -40px, 0) scale(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(3px, -58px, 0) scale(0.3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guardian-elemental-fx .gefx-wisp,
+  .guardian-elemental-fx .gefx-bolt,
+  .guardian-elemental-fx .gefx-flame,
+  .guardian-elemental-fx .gefx-particle {
+    animation: none !important;
+  }
 }
 
 .guardian-charge-overcharged .guardian-power-orb {
@@ -22601,25 +23019,12 @@ button:disabled,
   will-change: transform;
 }
 
-/* 2. Spin-Priority GPU Guard: Pauses peripheral non-essential CSS loops while reels spin */
+/* 2. Spin-Priority GPU Guard: Pauses peripheral cabinet chrome loops while reels spin.
+      Guardian character breathing & compositor-only elemental fire/electricity stay LIVE so characters never appear paused! */
 html.is-reel-spinning .pillar-specular-sweep,
 html.is-reel-spinning .pillar-neon-inlay-pulse,
 html.is-reel-spinning .jackpot-shimmer-sweep,
-html.is-reel-spinning .anubis-guardian-figure,
-html.is-reel-spinning .guardian-body-img,
-html.is-reel-spinning .guardian-living-aura,
-html.is-reel-spinning .anubis-living-aura,
-html.is-reel-spinning .bastet-living-aura,
-html.is-reel-spinning .guardian-divine-eyes,
-html.is-reel-spinning .anubis-divine-eyes,
-html.is-reel-spinning .bastet-divine-eyes,
-html.is-reel-spinning .guardian-power-orb,
-html.is-reel-spinning .anubis-power-orb,
-html.is-reel-spinning .bastet-power-orb,
 html.is-reel-spinning .guardian-blue-aura,
-html.is-reel-spinning .guardian-blink-overlay,
-html.is-reel-spinning .guardian-hand-flame,
-html.is-reel-spinning .guardian-charged-crackling-aura,
 html.is-reel-spinning .guardian-floor-runes,
 html.is-reel-spinning .guardian-stage-2-halo-ring,
 html.is-reel-spinning .guardian-stage-4-crown-halo,
@@ -22659,7 +23064,8 @@ html[data-perf-tier="balanced"] .anubis-guardian-column[class*="guardian-charge-
 }
 
 /* 4. Lite Tier (Budget Android / Older iPhones / Software Rasterizer / Auto-Downgrade Guard):
-      Eliminates costly backdrop-filter blurs, CSS filters, blend modes & continuous peripheral loops */
+      Eliminates costly backdrop-filter blurs, CSS filters, blend modes & heavy peripheral loops,
+      while keeping zero-alloc GPU-composited Guardian breathing & elemental fire/electricity alive! */
 html[data-perf-tier="lite"] .ambient-sparks,
 html[data-perf-tier="lite"] .ambient-atmosphere-canvas,
 html[data-perf-tier="lite"] .pillar-specular-sweep,
@@ -22687,17 +23093,7 @@ html[data-perf-tier="lite"] .payment-modal-overlay {
   -webkit-backdrop-filter: none !important;
 }
 
-html[data-perf-tier="lite"] .anubis-guardian-figure,
-html[data-perf-tier="lite"] .anubis-guardian-column .guardian-body-img,
-html[data-perf-tier="lite"] .anubis-guardian-column[class*="guardian-charge-"] .guardian-body-img,
-html[data-perf-tier="lite"] .guardian-divine-eyes,
-html[data-perf-tier="lite"] .anubis-divine-eyes,
-html[data-perf-tier="lite"] .bastet-divine-eyes,
-html[data-perf-tier="lite"] .guardian-power-orb,
-html[data-perf-tier="lite"] .anubis-power-orb,
-html[data-perf-tier="lite"] .bastet-power-orb,
 html[data-perf-tier="lite"] .guardian-blink-overlay,
-html[data-perf-tier="lite"] .guardian-hand-flame,
 html[data-perf-tier="lite"] .guardian-floor-runes,
 html[data-perf-tier="lite"] .guardian-stage-2-halo-ring,
 html[data-perf-tier="lite"] .guardian-stage-4-crown-halo,

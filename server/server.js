@@ -20,8 +20,9 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon', '.woff2': 'font/woff2',
 };
 
-// CSP: scripts are same-origin plus the exact hashes of the inline scripts/handlers found in the built index.html.
-function buildCsp() {
+// CSP: scripts are same-origin plus Square/Stripe official SDK CDNs (when configured) plus the
+// exact hashes of the inline scripts/handlers found in the built index.html.
+export function buildCsp(cfg = config) {
   const hashes = [];
   const handlerHashes = [];
   try {
@@ -30,13 +31,25 @@ function buildCsp() {
     for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) if (m[1].trim()) hashes.push(h(m[1]));
     for (const m of html.matchAll(/\son(?:load|error|click)="([^"]*)"/gi)) handlerHashes.push(h(m[1]));
   } catch { /* dist not built yet */ }
-  const scriptSrc = ["'self'", "'wasm-unsafe-eval'", ...hashes, ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : [])].join(' ');
+  const prod = cfg.providers?.square?.environment === 'production';
+  const sqJs = prod ? 'https://web.squarecdn.com' : 'https://sandbox.web.squarecdn.com';
+  const sqApi = prod ? 'https://connect.squareup.com' : 'https://connect.squareupsandbox.com';
+  const sqPci = prod ? 'https://pci-connect.squareup.com' : 'https://pci-connect.squareupsandbox.com';
+  const hasStripe = Boolean(cfg.providers?.enabled?.includes('stripe') || cfg.providers?.stripe?.publishableKey);
+  const stripeJs = hasStripe ? 'https://js.stripe.com https://*.js.stripe.com' : '';
+  const stripeConnect = hasStripe ? 'https://api.stripe.com https://link.com https://*.link.com' : '';
+  const stripeFrames = hasStripe ? 'https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://link.com https://*.link.com' : '';
+  const stripeImgs = hasStripe ? 'https://*.stripe.com https://*.link.com' : '';
+  const scriptSrc = ["'self'", "'wasm-unsafe-eval'", sqJs, ...(hasStripe ? [stripeJs] : []), ...hashes, ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : [])].join(' ');
+  const imgSrc = ["'self'", 'data:', 'blob:', ...(hasStripe ? [stripeImgs] : [])].join(' ');
   return [
     "default-src 'self'", `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' data: https://fonts.gstatic.com",
-    "img-src 'self' data: blob:", "media-src 'self' data: blob:", "worker-src 'self' blob:",
-    // The browser talks only to this origin (plus an optional split API origin); no third-party RPC/payment calls.
-    `connect-src 'self' ${config.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')}`.trim(),
+    `img-src ${imgSrc}`, "media-src 'self' data: blob:", "worker-src 'self' blob:",
+    // The browser talks to this origin, optional split API origins, and Square/Stripe tokenisation endpoints.
+    `connect-src 'self' ${cfg.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')} ${sqApi} ${sqPci} ${stripeConnect}`.replace(/\s+/g, ' ').trim(),
+    // Square & Stripe Payment Element / 3DS / Link fields run inside provider-hosted iframes.
+    `frame-src 'self' ${sqJs} ${sqPci} ${stripeFrames}`.replace(/\s+/g, ' ').trim(),
     "frame-ancestors 'self'", "base-uri 'self'", "form-action 'self'", "object-src 'none'",
   ].join('; ');
 }
@@ -79,7 +92,7 @@ const server = http.createServer((req, res) => {
     });
     req.on('end', async () => {
       if (aborted) return;
-      const response = await router.handleRequest(req.method, pathname, req.headers, Buffer.concat(chunks).toString('utf8'), {}, { ip: clientIp(req) });
+      const response = await router.handleRequest(req.method, pathname + urlObj.search, req.headers, Buffer.concat(chunks).toString('utf8'), {}, { ip: clientIp(req) });
       res.writeHead(response.status, response.headers);
       res.end(response.body !== null ? JSON.stringify(response.body) : undefined);
     });
@@ -110,9 +123,12 @@ if (gateway.enabled) {
 }
 setInterval(() => { try { payments.expireStale(); } catch (e) { console.error('[expire]', e.message); } }, 60000).unref();
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Casino server on http://localhost:${PORT} (${config.nodeEnv})`);
-  console.log(`Providers: ${[...payments.providers.keys()].join(', ') || 'none'} | Crypto: ${Object.keys(gateway.networks).join(', ') || 'disabled'}`);
-});
+// Tests import this module for buildCsp without booting the HTTP listener.
+if (process.env.DC_SERVER_NO_LISTEN !== '1') {
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Casino server on http://localhost:${PORT} (${config.nodeEnv})`);
+    console.log(`Providers: ${[...payments.providers.keys()].join(', ') || 'none'} | Crypto: ${Object.keys(gateway.networks).join(', ') || 'disabled'}`);
+  });
+}
 
 export default server;

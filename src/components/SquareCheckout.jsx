@@ -21,11 +21,11 @@ export default function SquareCheckout({ intent, clientAction, method, onError }
     onError?.(e);
   };
 
-  const charge = async (sourceId) => {
+  const charge = async (sourceId, verificationToken = null) => {
     setBusy(true);
     setErr('');
     try {
-      await api.chargePayment(intent.id, sourceId);
+      await api.chargePayment(intent.id, sourceId, verificationToken);
       // Parent's poller watches the intent and shows success once the webhook credits coins.
     } catch (e) {
       fail(e);
@@ -106,17 +106,19 @@ export default function SquareCheckout({ intent, clientAction, method, onError }
     try {
       const tok = await card.tokenize();
       if (tok.status !== 'OK') throw new Error('Please check your card details.');
-      let sourceId = tok.token;
+      const sourceId = tok.token;
+      let verificationToken = null;
       // Strong Customer Authentication (3-D Secure) when Square requires it.
+      // Per Square Payments API, verifyBuyer returns verification_token (sent separately from source_id).
       if (payments.verifyBuyer) {
         const verified = await payments.verifyBuyer(sourceId, {
           amount: Number(intent.amountUsd).toFixed(2),
           currencyCode: 'USD',
           intent: 'CHARGE',
         });
-        if (verified?.token) sourceId = verified.token;
+        if (verified?.token) verificationToken = verified.token;
       }
-      await charge(sourceId);
+      await charge(sourceId, verificationToken);
     } catch (e) {
       fail(e);
       setBusy(false);

@@ -115,8 +115,8 @@ export function squareProvider(config, fetchImpl = globalThis.fetch) {
       if (!res.ok || !body.order?.id) throw new Error('Square order creation failed');
       return body.order.id;
     },
-    /** Server-side charge using a single-use source token from the Square Web Payments SDK. */
-    async charge({ intent, sourceId, orderId = null, customerId = null }) {
+    /** Server-side charge using a single-use source token (and optional 3DS verification_token) from the Square Web Payments SDK. */
+    async charge({ intent, sourceId, verificationToken = null, orderId = null, customerId = null }) {
       const res = await fetchImpl(`${base}/v2/payments`, {
         method: 'POST',
         headers: headers(),
@@ -127,6 +127,7 @@ export function squareProvider(config, fetchImpl = globalThis.fetch) {
           location_id: c.locationId,
           reference_id: intent.id,
           autocomplete: true,
+          ...(verificationToken ? { verification_token: verificationToken } : {}),
           ...(orderId ? { order_id: orderId } : {}),
           ...(customerId ? { customer_id: customerId } : {}),
         }),
@@ -149,8 +150,8 @@ export function squareProvider(config, fetchImpl = globalThis.fetch) {
         if (!type) return { eventId, type: 'ignored', providerRef: p.id, currency: 'USD' };
         return { eventId, type, providerRef: p.id, intentId: p.reference_id, amountUsdCents: p.amount_money?.amount, currency: p.amount_money?.currency };
       }
-      if (b.type === 'refund.updated' && obj.refund?.status === 'COMPLETED') {
-        return { eventId, type: 'payment.refunded', providerRef: obj.refund.payment_id, currency: 'USD' };
+      if ((b.type === 'refund.updated' || b.type === 'refund.created') && obj.refund?.status === 'COMPLETED') {
+        return { eventId, type: 'payment.refunded', providerRef: obj.refund.payment_id, refundId: obj.refund.id, currency: 'USD' };
       }
       if (b.type === 'dispute.created' || b.type === 'dispute.state.updated') {
         return { eventId, type: 'payment.disputed', providerRef: obj.dispute?.disputed_payment?.payment_id, currency: 'USD' };

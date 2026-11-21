@@ -1,6 +1,8 @@
 import { SWEEPSTAKES_CONFIG, calculateCustomPackage } from '../../src/config/sweepstakesConfig.js';
 import { AppError, bad, conflict, forbidden, notFound, newId, nowIso } from './ledger.js';
 import { WebhookSignatureError, sandboxProvider, squareProvider } from './providers.js';
+import { nowPaymentsProvider } from './nowpayments.js';
+import { stripeProvider } from './stripe.js';
 
 const ALL_PACKAGES = () => [
   ...(SWEEPSTAKES_CONFIG.storePackages || []),
@@ -9,8 +11,19 @@ const ALL_PACKAGES = () => [
   ...(SWEEPSTAKES_CONFIG.rescuePackages || []),
 ];
 
+function sanitizeGcBadge(badge) {
+  if (!badge) return null;
+  const cleaned = String(badge)
+    .replace(/\s*[•·|-]?\s*\+\d+%\s*(?:(?:EXTRA|BONUS)\s*)*(?:SC|BONUS)?/gi, '')
+    .replace(/\b(?:FREE\s+)?(?:REDEEMABLE\s+)?SC\b/gi, '')
+    .replace(/^[\s•·|-]+|[\s•·|-]+$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned || null;
+}
+
 /** Prices/coin amounts are ALWAYS resolved here from server-side config - never from the request. */
-export function resolvePackage(packageId, customUsd, maxUsdCents) {
+export function resolvePackage(packageId, customUsd, maxUsdCents, { entertainmentOnly = false } = {}) {
   let pkg = ALL_PACKAGES().find((p) => p.id === packageId);
   if (!pkg && String(packageId || '').startsWith('pkg_custom')) {
     const usd = Number(customUsd);
@@ -23,7 +36,7 @@ export function resolvePackage(packageId, customUsd, maxUsdCents) {
     title: pkg.tierTitle || pkg.tagline || pkg.id,
     amountUsdCents: Math.round(pkg.priceUsd * 100),
     gc: Math.round(pkg.goldCoins),
-    scBonusCents: Math.round(pkg.freeSweepsCoins * 100),
+    scBonusCents: entertainmentOnly ? 0 : Math.round(pkg.freeSweepsCoins * 100),
   };
 }
 
@@ -33,9 +46,17 @@ export class PaymentService {
     this.providers = new Map();
     const enabled = config.providers.enabled;
     if (enabled.includes('sandbox') && !config.isProd) this.providers.set('sandbox', sandboxProvider(config));
+    if (enabled.includes('stripe')) {
+      const st = stripeProvider(config, fetchImpl);
+      if (st.configured) this.providers.set('stripe', st);
+    }
     if (enabled.includes('square')) {
       const sq = squareProvider(config, fetchImpl);
       if (sq.configured) this.providers.set('square', sq);
+    }
+    if (enabled.includes('nowpayments')) {
+      const np = nowPaymentsProvider(config, fetchImpl);
+      if (np.configured) this.providers.set('nowpayments', np);
     }
     this.crypto = null; // set by CryptoGateway when enabled
   }
@@ -43,13 +64,27 @@ export class PaymentService {
   registerProvider(p) { this.providers.set(p.id, p); }
 
   listPackages() {
-    return ALL_PACKAGES().map((p) => ({
-      id: p.id, title: p.tierTitle, priceUsd: p.priceUsd, gc: p.goldCoins, sc: p.freeSweepsCoins, badge: p.badge,
-    }));
+    const gcOnly = Boolean(this.config.store?.entertainmentOnly);
+    const maxCents = this.config.purchases.maxUsdCents;
+    return ALL_PACKAGES()
+      .filter((p) => !gcOnly || Math.round(p.priceUsd * 100) <= maxCents)
+      .map((p) => ({
+        id: p.id,
+        title: p.tierTitle,
+        priceUsd: p.priceUsd,
+        gc: p.goldCoins,
+        sc: gcOnly ? 0 : p.freeSweepsCoins,
+        badge: gcOnly ? sanitizeGcBadge(p.badge) : p.badge,
+      }));
   }
 
   listMethods() {
-    return [...this.providers.values()].map((p) => ({ provider: p.id, label: p.label, methods: p.methods }));
+    return [...this.providers.values()].map((p) => ({
+      provider: p.id,
+      label: p.label,
+      methods: p.methods,
+      ...(p.methodMeta ? { methodMeta: p.methodMeta } : {}),
+    }));
   }
 
   createIntent(user, { packageId, customUsd, provider, method, network, token, idempotencyKey }) {
@@ -58,11 +93,12 @@ export class PaymentService {
     const prov = this.providers.get(provider);
     if (!prov) throw bad('PROVIDER_DISABLED', 'This payment method is not available.');
     if (!prov.methods.includes(method)) throw bad('METHOD_UNSUPPORTED', 'Unsupported payment method.');
-    const pkg = resolvePackage(packageId, customUsd, this.config.purchases.maxUsdCents);
+    const gcOnly = Boolean(this.config.store?.entertainmentOnly || provider === 'stripe');
+    const pkg = resolvePackage(packageId, customUsd, this.config.purchases.maxUsdCents, { entertainmentOnly: gcOnly });
     const p = this.config.purchases;
     if (pkg.amountUsdCents < p.minUsdCents || pkg.amountUsdCents > p.maxUsdCents) throw bad('INVALID_AMOUNT', 'Amount outside allowed range.');
 
-    return this.db.tx(() => {
+    const created = this.db.tx(() => {
       const dup = this.db.get('SELECT * FROM payment_intents WHERE user_id = ? AND idempotency_key = ?', user.id, idempotencyKey);
       if (dup) {
         if (dup.package_id !== pkg.id || dup.provider !== provider) throw conflict('IDEMPOTENCY_MISMATCH', 'Idempotency key reused with different parameters.');
@@ -86,6 +122,8 @@ export class PaymentService {
       if (provider === 'crypto') {
         if (!this.crypto) throw bad('PROVIDER_DISABLED', 'Crypto payments are not enabled.');
         session = this.crypto.allocate(row, { network, token });
+      } else if (prov.createSessionAsync) {
+        session = { providerRef: null, clientAction: { type: provider, status: 'creating' } };
       } else {
         session = prov.createSession({ intent: row });
       }
@@ -96,18 +134,141 @@ export class PaymentService {
         session.providerRef ?? null, idempotencyKey, JSON.stringify({ clientAction: session.clientAction }), now, now, row.expires_at
       );
       if (provider === 'crypto') this.crypto.persist(row.id, session);
+      if (prov.createSessionAsync) return { _asyncRow: row };
       return { intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', id)), clientAction: session.clientAction, replayed: false };
     });
+
+    if (created._asyncRow) {
+      return this._finalizeAsyncSession(created._asyncRow, prov, { user, method });
+    }
+    return created;
   }
 
-  /** Square: exchange a single-use source token for a server-side charge of OUR stored amount. */
-  async chargeWithSource(user, intentId, sourceId) {
+  /** Completes async provider session creation OUTSIDE db.tx() so SQLite locks never span network I/O. */
+  async _finalizeAsyncSession(row, prov, { user, method }) {
+    try {
+      const session = await prov.createSessionAsync({ intent: row, user, method });
+      const expiresAt = session.expiresAt || row.expires_at;
+      this.db.tx(() => {
+        this.db.run(
+          'UPDATE payment_intents SET provider_ref = ?, metadata = ?, expires_at = ?, updated_at = ? WHERE id = ?',
+          session.providerRef ?? null,
+          JSON.stringify({ clientAction: session.clientAction }),
+          expiresAt,
+          nowIso(),
+          row.id
+        );
+      });
+      return {
+        intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', row.id)),
+        clientAction: session.clientAction,
+        replayed: false,
+      };
+    } catch (e) {
+      this.db.run(
+        "UPDATE payment_intents SET status = 'failed', failure_reason = 'provider_session_error', updated_at = ? WHERE id = ? AND status = 'pending'",
+        nowIso(),
+        row.id
+      );
+      this.audit.record({ action: 'PROVIDER_SESSION_FAILED', targetType: 'payment_intent', targetId: row.id, details: { provider: row.provider, message: e.message } });
+      if (e.code === 'BELOW_CRYPTO_MIN') {
+        throw new AppError(400, 'BELOW_CRYPTO_MIN', e.message);
+      }
+      throw new AppError(502, 'PROVIDER_ERROR', 'Unable to initialize payment with provider. Please try again.');
+    }
+  }
+
+  /**
+   * Staff reconciliation sync for a pending/expired/review NOWPayments deposit:
+   * directly queries GET /v1/payment/:id and atomically credits if verified finished.
+   */
+  async syncNowPaymentsIntent(intentId, { actor = 'system' } = {}) {
+    const intent = this.db.get('SELECT * FROM payment_intents WHERE id = ?', intentId);
+    if (!intent) throw notFound('NOT_FOUND', 'Intent not found.');
+    if (intent.provider !== 'nowpayments') throw bad('INVALID_PROVIDER', 'Intent is not a NOWPayments deposit.');
+    if (!intent.provider_ref) throw conflict('BAD_STATE', 'Intent has no NOWPayments payment id.');
+    if (intent.status === 'succeeded') return { status: 'succeeded', alreadyCredited: true, intent: this.publicIntent(intent) };
+    const prov = this.providers.get('nowpayments');
+    if (!prov?.getPaymentStatus || !prov?.verifyPayment) throw bad('PROVIDER_DISABLED', 'NOWPayments provider is not enabled.');
+
+    const live = await prov.getPaymentStatus(intent.provider_ref);
+    if (live.status === 'finished') {
+      const verified = await prov.verifyPayment({ type: 'payment.succeeded', providerRef: intent.provider_ref });
+      if (!verified.ok) {
+        if (verified.underpaid) {
+          this.db.run("UPDATE payment_intents SET status = 'review', failure_reason = 'underpaid', updated_at = ? WHERE id = ? AND status IN ('created','pending','expired')", nowIso(), intent.id);
+          this.audit.record({ actorId: actor, action: 'PAYMENT_UNDERPAID', targetType: 'payment_intent', targetId: intent.id, details: { source: 'sync', payAmount: verified.payAmount, actuallyPaid: verified.actuallyPaid } });
+          return { status: 'review', providerStatus: live.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
+        }
+        return { status: 'verification_failed', providerStatus: live.status, reason: verified.reason, intent: this.publicIntent(intent) };
+      }
+      if (verified.amountUsdCents !== intent.amount_usd_cents || (verified.intentId && verified.intentId !== intent.id)) {
+        this.db.run("UPDATE payment_intents SET status = 'review', failure_reason = 'amount_mismatch', updated_at = ? WHERE id = ? AND status IN ('created','pending','expired')", nowIso(), intent.id);
+        this.audit.record({ actorId: actor, action: 'PAYMENT_AMOUNT_MISMATCH', targetType: 'payment_intent', targetId: intent.id, details: { source: 'sync', expected: intent.amount_usd_cents, paid: verified.amountUsdCents } });
+        return { status: 'review', providerStatus: live.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
+      }
+      const r = this.db.tx(() => this.creditIntent(intent.id, `sync:nowpayments:${intent.provider_ref}`));
+      this.audit.record({ actorId: actor, action: 'NOWPAYMENTS_DEPOSIT_SYNCED', targetType: 'payment_intent', targetId: intent.id, details: { paymentId: intent.provider_ref, alreadyCredited: r.alreadyCredited } });
+      return { status: 'succeeded', alreadyCredited: r.alreadyCredited, providerStatus: live.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
+    }
+
+    if (live.status === 'partially_paid') {
+      this.db.run("UPDATE payment_intents SET status = 'review', failure_reason = 'underpaid', updated_at = ? WHERE id = ? AND status IN ('created','pending','expired')", nowIso(), intent.id);
+    } else if (live.status === 'failed' || live.status === 'expired') {
+      this.db.run("UPDATE payment_intents SET status = ?, failure_reason = ?, updated_at = ? WHERE id = ? AND status IN ('created','pending')", live.status, `provider_${live.status}`, nowIso(), intent.id);
+    }
+    return { status: this.db.get('SELECT status FROM payment_intents WHERE id = ?', intent.id).status, providerStatus: live.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
+  }
+
+  /**
+   * Staff reconciliation sync for a pending/expired/review Stripe PaymentIntent:
+   * directly queries GET /v1/payment_intents/:id and atomically credits if verified succeeded.
+   */
+  async syncStripeIntent(intentId, { actor = 'system' } = {}) {
+    const intent = this.db.get('SELECT * FROM payment_intents WHERE id = ?', intentId);
+    if (!intent) throw notFound('NOT_FOUND', 'Intent not found.');
+    if (intent.provider !== 'stripe') throw bad('INVALID_PROVIDER', 'Intent is not a Stripe payment.');
+    if (!intent.provider_ref) throw conflict('BAD_STATE', 'Intent has no Stripe PaymentIntent id.');
+    if (intent.status === 'succeeded') return { status: 'succeeded', alreadyCredited: true, intent: this.publicIntent(intent) };
+    const prov = this.providers.get('stripe');
+    if (!prov?.getPaymentStatus || !prov?.verifyPayment) throw bad('PROVIDER_DISABLED', 'Stripe provider is not enabled.');
+
+    const live = await prov.getPaymentStatus(intent.provider_ref);
+    if (live.status === 'succeeded') {
+      const verified = await prov.verifyPayment({ type: 'payment.succeeded', providerRef: intent.provider_ref });
+      if (!verified.ok) {
+        return { status: 'verification_failed', providerStatus: live.status, reason: verified.reason, intent: this.publicIntent(intent) };
+      }
+      if (verified.amountUsdCents !== intent.amount_usd_cents || (verified.intentId && verified.intentId !== intent.id)) {
+        this.db.run("UPDATE payment_intents SET status = 'review', failure_reason = 'amount_mismatch', updated_at = ? WHERE id = ? AND status IN ('created','pending','expired')", nowIso(), intent.id);
+        this.audit.record({ actorId: actor, action: 'PAYMENT_AMOUNT_MISMATCH', targetType: 'payment_intent', targetId: intent.id, details: { source: 'sync', provider: 'stripe', expected: intent.amount_usd_cents, paid: verified.amountUsdCents } });
+        return { status: 'review', providerStatus: live.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
+      }
+      const r = this.db.tx(() => this.creditIntent(intent.id, `sync:stripe:${intent.provider_ref}`));
+      this.audit.record({ actorId: actor, action: 'STRIPE_PAYMENT_SYNCED', targetType: 'payment_intent', targetId: intent.id, details: { paymentIntentId: intent.provider_ref, alreadyCredited: r.alreadyCredited } });
+      return { status: 'succeeded', alreadyCredited: r.alreadyCredited, providerStatus: live.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
+    }
+
+    if (live.status === 'canceled') {
+      this.db.run("UPDATE payment_intents SET status = 'failed', failure_reason = 'provider_canceled', updated_at = ? WHERE id = ? AND status IN ('created','pending')", nowIso(), intent.id);
+    }
+    const updated = this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id);
+    return { status: updated.status, providerStatus: live.status, intent: this.publicIntent(updated) };
+  }
+
+  /** Square: exchange a single-use source token (and optional 3DS verificationToken) for a server-side charge of OUR stored amount. */
+  async chargeWithSource(user, intentId, sourceId, verificationToken = null) {
     const intent = this.getIntentForUser(user.id, intentId);
     const prov = this.providers.get(intent.provider);
     if (!prov?.charge) throw bad('NOT_CHARGEABLE', 'This intent is not chargeable.');
     if (intent.status !== 'pending') throw conflict('BAD_STATE', 'Payment is not pending.');
     if (intent.provider_ref) throw conflict('ALREADY_CHARGED', 'This payment was already submitted to the provider.');
     if (typeof sourceId !== 'string' || sourceId.length < 8 || sourceId.length > 200) throw bad('INVALID_SOURCE', 'Invalid payment source.');
+    if (verificationToken !== null && verificationToken !== undefined) {
+      if (typeof verificationToken !== 'string' || verificationToken.length < 4 || verificationToken.length > 500) {
+        throw bad('INVALID_VERIFICATION_TOKEN', 'Invalid buyer verification token.');
+      }
+    }
 
     // Best-effort enrichment (Square customer + catalog-backed order). Never blocks the charge;
     // never changes the amount, which always comes from our DB intent.
@@ -123,7 +284,7 @@ export class PaymentService {
     }
 
     try {
-      const { providerRef } = await prov.charge({ intent, sourceId, orderId, customerId });
+      const { providerRef } = await prov.charge({ intent, sourceId, verificationToken: verificationToken || null, orderId, customerId });
       this.db.run('UPDATE payment_intents SET provider_ref = ?, updated_at = ? WHERE id = ? AND provider_ref IS NULL', providerRef, nowIso(), intent.id);
       if (orderId || customerId) {
         const meta = JSON.parse(intent.metadata || '{}');
@@ -236,8 +397,18 @@ export class PaymentService {
     if (event.type === 'payment.succeeded' && prov.verifyPayment) {
       verified = await prov.verifyPayment(event);
       if (!verified.ok) {
+        if (verified.underpaid) {
+          const target = (event.providerRef && this.db.get('SELECT * FROM payment_intents WHERE provider = ? AND provider_ref = ?', providerId, event.providerRef))
+            || (event.intentId && this.db.get('SELECT * FROM payment_intents WHERE provider = ? AND id = ?', providerId, event.intentId));
+          if (target) {
+            this.db.run("UPDATE payment_intents SET status = 'review', failure_reason = 'underpaid', updated_at = ? WHERE id = ? AND status IN ('created','pending','expired')", nowIso(), target.id);
+          }
+          this._recordEvent(providerId, event, target?.id ?? null, 'underpaid', rawBody);
+          this.audit.record({ action: 'PAYMENT_UNDERPAID', targetType: 'payment_intent', targetId: target?.id || event.providerRef, details: { provider: providerId, payAmount: verified.payAmount, actuallyPaid: verified.actuallyPaid } });
+          return { status: 'review' };
+        }
         this._recordEvent(providerId, event, null, 'verification_failed', rawBody);
-        this.audit.record({ action: 'PAYMENT_VERIFICATION_FAILED', targetType: 'provider', targetId: providerId, details: { providerRef: event.providerRef } });
+        this.audit.record({ action: 'PAYMENT_VERIFICATION_FAILED', targetType: 'provider', targetId: providerId, details: { providerRef: event.providerRef, reason: verified.reason || null } });
         return { status: 'verification_failed' };
       }
     }
@@ -255,6 +426,12 @@ export class PaymentService {
       const ins = (outcome) => this._recordEvent(providerId, event, intent?.id ?? null, outcome, rawBody);
       if (!intent) { ins('unknown_intent'); return { status: 'unknown_intent' }; }
 
+      if (event.type === 'payment.underpaid') {
+        this.db.run("UPDATE payment_intents SET status = 'review', failure_reason = 'underpaid', updated_at = ? WHERE id = ? AND status IN ('created','pending','expired')", nowIso(), intent.id);
+        this.audit.record({ action: 'PAYMENT_UNDERPAID', targetType: 'payment_intent', targetId: intent.id, details: { provider: providerId, payAmount: event.payAmount, actuallyPaid: event.actuallyPaid } });
+        ins('underpaid');
+        return { status: 'review' };
+      }
       if (event.type === 'payment.succeeded') {
         const paid = verified?.amountUsdCents ?? event.amountUsdCents;
         if (paid !== intent.amount_usd_cents || event.currency !== 'USD') {
@@ -262,6 +439,9 @@ export class PaymentService {
           this.audit.record({ action: 'PAYMENT_AMOUNT_MISMATCH', targetType: 'payment_intent', targetId: intent.id, details: { expected: intent.amount_usd_cents, paid } });
           ins('amount_mismatch');
           return { status: 'review' };
+        }
+        if (verified?.overpaid) {
+          this.audit.record({ action: 'PAYMENT_OVERPAID', targetType: 'payment_intent', targetId: intent.id, details: { provider: providerId, payAmount: verified.payAmount, actuallyPaid: verified.actuallyPaid } });
         }
         const r = this.creditIntent(intent.id, `webhook:${providerId}:${event.eventId}`);
         ins(r.alreadyCredited ? 'already_credited' : 'credited');

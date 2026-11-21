@@ -6,21 +6,169 @@ import { bad, forbidden, notFound, parseScToCents } from './ledger.js';
  * as new rows - historical records can never be edited or deleted (enforced by DB triggers).
  */
 export class AdminService {
-  constructor({ db, ledger, audit, accounts, payments, redemptions, gateway, config }) {
-    Object.assign(this, { db, ledger, audit, accounts, payments, redemptions, gateway, config });
+  constructor({ db, ledger, audit, accounts, payments, redemptions, gateway, config, squareCatalog = null, nowpaymentsPayouts = null }) {
+    Object.assign(this, { db, ledger, audit, accounts, payments, redemptions, gateway, config, squareCatalog, nowpaymentsPayouts });
   }
 
-  purchases({ status, limit = 100 } = {}) {
-    const q = status ? ['SELECT * FROM payment_intents WHERE status = ? ORDER BY created_at DESC LIMIT ?', status, limit] : ['SELECT * FROM payment_intents ORDER BY created_at DESC LIMIT ?', limit];
-    return this.db.all(...q).map((r) => ({ ...r, metadata: undefined }));
+  purchases({ status, q, provider, limit = 100 } = {}) {
+    const where = [];
+    const params = [];
+    if (status) { where.push('status = ?'); params.push(String(status)); }
+    if (provider) { where.push('provider = ?'); params.push(String(provider)); }
+    if (q) {
+      const like = `%${String(q).trim()}%`;
+      where.push('(id LIKE ? OR user_id LIKE ? OR COALESCE(provider_ref, \'\') LIKE ? OR package_id LIKE ?)');
+      params.push(like, like, like, like);
+    }
+    const lim = Math.min(250, Math.max(1, Number(limit) || 100));
+    const sql = `SELECT * FROM payment_intents ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`;
+    return this.db.all(sql, ...params, lim).map((r) => ({ ...r, metadata: undefined }));
   }
 
   redemptionList({ status, limit = 200 } = {}) {
-    return status ? this.redemptions.queue([status]) : this.db.all('SELECT * FROM redemptions ORDER BY created_at DESC LIMIT ?', limit);
+    if (status) return this.redemptions.queue([status]);
+    return this.db.all(
+      `SELECT r.*, u.email, u.kyc_status,
+              np.withdrawal_id np_withdrawal_id, np.batch_withdrawal_id np_batch_id, np.np_status, np.crypto_amount np_crypto_amount, np.verified_at np_verified_at
+       FROM redemptions r
+       LEFT JOIN users u ON u.id = r.user_id
+       LEFT JOIN nowpayments_payouts np ON np.redemption_id = r.id
+       ORDER BY r.created_at DESC LIMIT ?`,
+      limit
+    ).map((r) => ({ ...r, risk_flags: JSON.parse(r.risk_flags || '[]') }));
+  }
+
+  paymentsSummary() {
+    const byStatus = this.db.all(
+      'SELECT status, COUNT(*) count, COALESCE(SUM(amount_usd_cents),0) usd_cents FROM payment_intents GROUP BY status'
+    );
+    const statusMap = Object.fromEntries(byStatus.map((r) => [r.status, { count: r.count, usdCents: r.usd_cents }]));
+    const byMethod = this.db.all(
+      "SELECT provider, method, COUNT(*) count, COALESCE(SUM(CASE WHEN status = 'succeeded' THEN amount_usd_cents ELSE 0 END),0) succeeded_usd_cents, SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) succeeded_count FROM payment_intents GROUP BY provider, method ORDER BY succeeded_usd_cents DESC, count DESC"
+    );
+    const cryptoStatuses = this.db.all(
+      "SELECT provider, method, status, COUNT(*) count, COALESCE(SUM(amount_usd_cents),0) usd_cents FROM payment_intents WHERE provider IN ('nowpayments','crypto') GROUP BY provider, method, status ORDER BY count DESC"
+    );
+    const catalogStats = this.db.get('SELECT COUNT(*) count, MAX(synced_at) last_synced_at FROM square_catalog_items');
+    const webhookErrCount =
+      this.db.get("SELECT COUNT(*) n FROM payment_events WHERE outcome IN ('verification_failed','amount_mismatch','underpaid','unknown_intent')").n +
+      this.db.get("SELECT COUNT(*) n FROM payout_events WHERE outcome IN ('unknown_redemption','address_mismatch','released')").n +
+      this.db.get("SELECT COUNT(*) n FROM audit_log WHERE action IN ('WEBHOOK_REJECTED','PAYOUT_WEBHOOK_REJECTED')").n;
+
+    const grossSalesCents = (statusMap.succeeded?.usdCents || 0) + (statusMap.refunded?.usdCents || 0) + (statusMap.disputed?.usdCents || 0);
+    const refundedCents = statusMap.refunded?.usdCents || 0;
+    const netSalesCents = statusMap.succeeded?.usdCents || 0;
+
+    return {
+      counts: {
+        succeeded: statusMap.succeeded?.count || 0,
+        pending: (statusMap.pending?.count || 0) + (statusMap.created?.count || 0),
+        failed: statusMap.failed?.count || 0,
+        expired: statusMap.expired?.count || 0,
+        review: statusMap.review?.count || 0,
+        refunded: statusMap.refunded?.count || 0,
+        disputed: statusMap.disputed?.count || 0,
+      },
+      sales: {
+        grossUsdCents: grossSalesCents,
+        refundedUsdCents: refundedCents,
+        netUsdCents: netSalesCents,
+      },
+      methodBreakdown: byMethod,
+      cryptoPayments: cryptoStatuses,
+      catalogSync: {
+        syncedCount: catalogStats?.count || 0,
+        lastSyncedAt: catalogStats?.last_synced_at || null,
+      },
+      webhookErrorCount: webhookErrCount,
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
+  /** Safe non-secret provider configuration status for the admin dashboard. NEVER exposes tokens/keys/passwords. */
+  providerStatus() {
+    const st = this.config.providers.stripe || {};
+    const sq = this.config.providers.square || {};
+    const np = this.config.providers.nowpayments || {};
+    const enabled = this.config.providers.enabled || [];
+    const redMethods = this.config.redemptions.enabledMethods || [];
+    const stripeProv = this.payments.providers.get('stripe');
+    return {
+      environment: this.config.nodeEnv,
+      storeMode: this.config.store?.mode || 'sweepstakes',
+      entertainmentOnly: Boolean(this.config.store?.entertainmentOnly),
+      enabledPaymentProviders: enabled,
+      enabledRedemptionMethods: redMethods,
+      stripe: {
+        enabled: enabled.includes('stripe'),
+        configured: Boolean(stripeProv?.configured),
+        mode: stripeProv?.mode || (/^sk_live_/.test(st.secretKey || '') ? 'live' : /^sk_test_/.test(st.secretKey || '') ? 'test' : 'unconfigured'),
+        apiVersion: st.apiVersion || 'account_default',
+        hasSecretKey: Boolean(st.secretKey && /^sk_(live|test)_/.test(st.secretKey)),
+        hasPublishableKey: Boolean(st.publishableKey && /^pk_(live|test)_/.test(st.publishableKey)),
+        hasWebhookSecret: Boolean(st.webhookSecret && /^whsec_/.test(st.webhookSecret)),
+        methods: stripeProv?.methods || [],
+      },
+      square: {
+        enabled: enabled.includes('square'),
+        configured: this.payments.providers.has('square'),
+        catalogConfigured: Boolean(this.squareCatalog?.configured),
+        environment: sq.environment || 'sandbox',
+        apiVersion: sq.apiVersion || '2024-10-17',
+        hasApplicationId: Boolean(sq.applicationId),
+        hasLocationId: Boolean(sq.locationId),
+        hasAccessToken: Boolean(sq.accessToken),
+        hasWebhookSignatureKey: Boolean(sq.webhookSignatureKey),
+        webhookUrlConfigured: Boolean(sq.webhookUrl),
+        methods: this.payments.providers.get('square')?.methods || [],
+      },
+      nowpayments: {
+        enabled: enabled.includes('nowpayments'),
+        configured: this.payments.providers.has('nowpayments'),
+        environment: np.environment || 'production',
+        hasApiKey: Boolean(np.apiKey),
+        hasIpnSecret: Boolean(np.ipnSecret),
+        ipnUrlConfigured: Boolean(np.ipnUrl),
+        payCurrencies: this.payments.providers.get('nowpayments')?.methods || [],
+        payoutsEnabled: Boolean(this.nowpaymentsPayouts?.enabled),
+        payoutsMethodEnabled: redMethods.includes('nowpayments'),
+        hasPayoutCredentials: Boolean(np.email && np.password),
+        payoutIpnUrlConfigured: Boolean(np.payoutIpnUrl),
+        payoutCurrencies: this.nowpaymentsPayouts?.currencies || [],
+      },
+      selfHostedCrypto: {
+        enabled: Boolean(this.gateway?.enabled),
+        networks: Object.keys(this.gateway?.networks || {}),
+        hasTreasuryAddress: Boolean(this.config.crypto?.treasuryAddress),
+      },
+      sandbox: {
+        enabled: this.payments.providers.has('sandbox'),
+        blockedInProduction: true,
+      },
+    };
+  }
+
+  webhookErrors(limit = 100) {
+    const lim = Math.min(200, Math.max(1, Number(limit) || 100));
+    const paymentEvents = this.db.all(
+      "SELECT seq, provider, event_id, intent_id, type, outcome, received_at FROM payment_events WHERE outcome IN ('verification_failed','amount_mismatch','underpaid','unknown_intent') ORDER BY seq DESC LIMIT ?",
+      lim
+    );
+    const payoutEvents = this.db.all(
+      "SELECT seq, provider, event_id, redemption_id, withdrawal_id, status, outcome, received_at FROM payout_events WHERE outcome IN ('unknown_redemption','address_mismatch','released') ORDER BY seq DESC LIMIT ?",
+      lim
+    );
+    const rejected = this.db.all(
+      "SELECT seq, action, target_id provider, details, created_at FROM audit_log WHERE action IN ('WEBHOOK_REJECTED','PAYOUT_WEBHOOK_REJECTED','PAYMENT_VERIFICATION_FAILED','PAYMENT_UNDERPAID','PAYMENT_AMOUNT_MISMATCH','PAYOUT_ADDRESS_MISMATCH') ORDER BY seq DESC LIMIT ?",
+      lim
+    );
+    return { paymentEvents, payoutEvents, rejected };
   }
 
   failedPayments() {
-    return this.db.all("SELECT * FROM payment_intents WHERE status IN ('failed','expired','review','disputed','refunded') ORDER BY updated_at DESC LIMIT 200");
+    return this.db
+      .all("SELECT * FROM payment_intents WHERE status IN ('failed','expired','review','disputed','refunded') ORDER BY updated_at DESC LIMIT 200")
+      .map((r) => ({ ...r, metadata: undefined }));
   }
 
   cryptoTransfers(status) {

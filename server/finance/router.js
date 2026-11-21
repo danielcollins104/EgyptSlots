@@ -1,0 +1,221 @@
+import { AppError, bad } from './ledger.js';
+
+/** Fixed-window in-memory limiter. */
+export class RateLimiter {
+  constructor() { this.buckets = new Map(); }
+  hit(key, limit, windowMs) {
+    const now = Date.now();
+    const b = this.buckets.get(key);
+    if (!b || now > b.reset) { this.buckets.set(key, { n: 1, reset: now + windowMs }); return true; }
+    b.n++;
+    if (this.buckets.size > 50000) this.buckets.clear();
+    return b.n <= limit;
+  }
+}
+
+/**
+ * Paths that MUST stay 404 (closed legacy / client-influenced credit paths).
+ */
+export const LEGACY_BLOCKED = new Set([
+  '/api/wallet',
+  '/api/balance/set',
+  '/api/admin/adjust-balance',
+  '/api/redemptions/update',
+  '/api/orders/update',
+  '/api/provably-fair/rotate',
+  '/api/crypto/verify',
+  '/api/verify-crypto-tx',
+]);
+
+const SECURITY_HEADERS = {
+  'Content-Type': 'application/json; charset=utf-8',
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+};
+
+/**
+ * Runtime-agnostic HTTP API router for the server-authoritative casino back office.
+ * Zero `node:sqlite`, `node:fs`, or legacy SecurityServer imports — runs identically
+ * inside Cloudflare Durable Objects and Node.js.
+ */
+export class FinanceApiRouter {
+  constructor({ finance, fallback = null }) {
+    this.f = finance;
+    this.fallback = fallback;
+    this.limiter = new RateLimiter();
+    this.routes = [];
+    this._define();
+  }
+
+  _r(method, pattern, opts, handler) {
+    const keys = [];
+    const re = new RegExp('^' + pattern.replace(/:([a-zA-Z]+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
+    this.routes.push({ method, re, keys, opts, handler });
+  }
+
+  _cors(headers) {
+    const origin = headers.origin || headers.Origin;
+    const allowed = this.f.config.corsOrigins;
+    const out = { ...SECURITY_HEADERS, Vary: 'Origin' };
+    if (origin && allowed.includes(origin)) {
+      out['Access-Control-Allow-Origin'] = origin;
+      out['Access-Control-Allow-Methods'] = 'GET, POST, DELETE, OPTIONS';
+      out['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, Idempotency-Key';
+      out['Access-Control-Max-Age'] = '600';
+    }
+    return out;
+  }
+
+  async handleRequest(method, rawPath, headers = {}, body = '', _env = {}, ctx = {}) {
+    const qIdx = String(rawPath || '').indexOf('?');
+    const path = qIdx >= 0 ? rawPath.slice(0, qIdx) : String(rawPath || '');
+    const query = qIdx >= 0 ? Object.fromEntries(new URLSearchParams(rawPath.slice(qIdx + 1))) : (ctx.query || {});
+    const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+    const outHeaders = this._cors(h);
+    const ip = ctx.ip || 'unknown';
+    const reply = (status, payload) => ({ status, headers: outHeaders, body: payload });
+    if (method === 'OPTIONS') return { status: 204, headers: outHeaders, body: null };
+
+    try {
+      const route = this.routes.find((r) => r.method === method && r.re.test(path));
+      if (!route) {
+        if (LEGACY_BLOCKED.has(path) || !this.fallback) {
+          return reply(404, { success: false, error: { code: 'NOT_FOUND', message: 'Not found.' } });
+        }
+        return this.fallback(method, rawPath, headers, body, _env, ctx);
+      }
+
+      const cls = route.opts.limit || 'general';
+      const [limit, win] = { auth: [10, 60000], webhook: [300, 60000], spin: [8, 1000], general: [180, 60000] }[cls];
+      if (!this.limiter.hit(`${cls}:${ip}`, limit, win)) throw new AppError(429, 'RATE_LIMITED', 'Too many requests.');
+
+      const rawBody = typeof body === 'string' ? body : JSON.stringify(body || {});
+      let json = {};
+      if (method === 'POST' && !route.opts.raw && rawBody.length > 0) {
+        if (!String(h['content-type'] || '').toLowerCase().startsWith('application/json')) throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE', 'JSON required.');
+        try { json = JSON.parse(rawBody); } catch { throw bad('INVALID_JSON', 'Malformed JSON.'); }
+        if (json === null || typeof json !== 'object' || Array.isArray(json)) throw bad('INVALID_JSON', 'JSON object required.');
+      }
+
+      const m = route.re.exec(path);
+      const params = Object.fromEntries(route.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
+      const authz = String(h.authorization || '');
+      const token = authz.startsWith('Bearer ') ? authz.slice(7).trim() : null;
+
+      const ctxObj = { f: this.f, params, query, body: json, rawBody, headers: h, ip, token, idem: h['idempotency-key'] || json.idempotencyKey };
+      if (route.opts.auth) {
+        const a = this.f.accounts.authenticate(token, route.opts.role || null);
+        ctxObj.user = a.user;
+        ctxObj.session = a.session;
+        if (route.opts.stepUp) this.f.accounts.requireStepUp(a.session);
+      }
+      const data = await route.handler(ctxObj);
+      return reply(200, { success: true, ...data });
+    } catch (e) {
+      if (e instanceof AppError) {
+        return { status: e.status, headers: outHeaders, body: { success: false, error: { code: e.code, message: e.message } } };
+      }
+      console.error(`[API ERROR] ${method} ${path}:`, e?.stack || e);
+      return { status: 500, headers: outHeaders, body: { success: false, error: { code: 'INTERNAL', message: 'Internal error.' } } };
+    }
+  }
+
+  _define() {
+    const P = { auth: true };
+    const S = { auth: true, role: 'SUPPORT' };
+    const F = { auth: true, role: 'FINANCE' };
+    const FS = { auth: true, role: 'FINANCE', stepUp: true };
+    const AS = { auth: true, role: 'ADMIN', stepUp: true };
+
+    this._r('GET', '/api/health', {}, () => ({ status: 'healthy', version: '4.1.0-ledger' }));
+
+    // Auth
+    this._r('POST', '/api/auth/register', { limit: 'auth' }, ({ f, body, ip }) => f.accounts.register(body, ip));
+    this._r('POST', '/api/auth/login', { limit: 'auth' }, ({ f, body, ip }) => f.accounts.login(body, ip));
+    this._r('POST', '/api/auth/logout', P, ({ f, token }) => { f.accounts.logout(token); return {}; });
+    this._r('POST', '/api/auth/step-up', { ...P, limit: 'auth' }, ({ f, token, body }) => f.accounts.stepUp(token, body.password));
+    this._r('GET', '/api/me', P, ({ f, user }) => ({
+      user: f.accounts.publicUser(user),
+      balance: f.accounts.balance(user.id),
+      storeMode: f.config.store.mode,
+      entertainmentOnly: f.config.store.entertainmentOnly,
+    }));
+    this._r('GET', '/api/balance', P, ({ f, user }) => ({ balance: f.accounts.balance(user.id) }));
+    this._r('GET', '/api/ledger', P, ({ f, user }) => ({ history: f.ledger.history(user.id, 100) }));
+    this._r('POST', '/api/promo/daily', P, ({ f, user }) => ({ granted: f.accounts.claimDaily(user), balance: f.accounts.balance(user.id) }));
+    this._r('POST', '/api/account/self-exclude', P, ({ f, user, body }) => f.accounts.selfExclude(user.id, Number(body.days)));
+
+    // Cashier
+    this._r('GET', '/api/payments/packages', {}, ({ f }) => ({
+      packages: f.payments.listPackages(),
+      storeMode: f.config.store.mode,
+      entertainmentOnly: f.config.store.entertainmentOnly,
+    }));
+    this._r('GET', '/api/payments/methods', {}, ({ f }) => ({
+      providers: f.payments.listMethods(),
+      crypto: f.gateway.options(),
+      storeMode: f.config.store.mode,
+      entertainmentOnly: f.config.store.entertainmentOnly,
+    }));
+    this._r('POST', '/api/payments/intents', P, ({ f, user, body, idem }) => f.payments.createIntent(user, { ...body, idempotencyKey: idem }));
+    this._r('GET', '/api/payments/intents', P, ({ f, user }) => ({ payments: f.payments.listForUser(user.id) }));
+    this._r('GET', '/api/payments/intents/:id', P, ({ f, user, params }) => ({ payment: f.payments.publicIntent(f.payments.getIntentForUser(user.id, params.id)) }));
+    this._r('POST', '/api/payments/intents/:id/charge', P, async ({ f, user, params, body }) => f.payments.chargeWithSource(user, params.id, body.sourceId, body.verificationToken ?? null));
+    this._r('POST', '/api/payments/webhook/:provider', { raw: true, limit: 'webhook' }, async ({ f, params, rawBody, headers }) => f.payments.handleWebhook(params.provider, rawBody, headers));
+
+    // Game
+    this._r('POST', '/api/game/spin', { ...P, limit: 'spin' }, ({ f, user, body, idem }) => ({ spin: f.spins.spin(user, { ...body, idempotencyKey: idem }) }));
+    this._r('GET', '/api/game/seed', P, ({ f, user }) => ({ commitment: f.spins.commitment(user.id) }));
+    this._r('POST', '/api/game/seed/rotate', P, ({ f, user }) => f.spins.rotateSeed(user.id));
+    this._r('GET', '/api/game/history', P, ({ f, user }) => ({ spins: f.spins.history(user.id) }));
+    this._r('GET', '/api/game/verify/:id', P, ({ f, user, params }) => ({ verification: f.spins.verifySpin(user.id, params.id) }));
+
+    // Redemption center
+    this._r('GET', '/api/redemptions/methods', {}, ({ f }) => ({ methods: f.redemptions.methods() }));
+    this._r('GET', '/api/redemptions/destinations', P, ({ f, user }) => ({ destinations: f.redemptions.listDestinations(user.id) }));
+    this._r('POST', '/api/redemptions/destinations', { ...P, stepUp: true }, ({ f, user, body }) => f.redemptions.addDestination(user, body));
+    this._r('DELETE', '/api/redemptions/destinations/:id', P, ({ f, user, params }) => f.redemptions.removeDestination(user.id, params.id));
+    this._r('POST', '/api/redemptions', P, ({ f, user, body, idem }) => f.redemptions.request(user, { ...body, idempotencyKey: idem }));
+    this._r('GET', '/api/redemptions', P, ({ f, user }) => ({ redemptions: f.redemptions.listForUser(user.id) }));
+    this._r('POST', '/api/redemptions/:id/cancel', P, ({ f, user, params }) => ({ redemption: f.redemptions.cancel(user, params.id) }));
+    this._r('POST', '/api/redemptions/webhook/nowpayments', { raw: true, limit: 'webhook' }, async ({ f, rawBody, headers }) => f.redemptions.handleNowPaymentsPayoutWebhook(rawBody, headers));
+
+    // Staff / admin
+    this._r('GET', '/api/admin/purchases', S, ({ f, query }) => ({ purchases: f.admin.purchases({ status: query.status, q: query.q, provider: query.provider, limit: query.limit }) }));
+    this._r('GET', '/api/admin/payments/summary', S, ({ f }) => ({ summary: f.admin.paymentsSummary() }));
+    this._r('GET', '/api/admin/providers/status', S, ({ f }) => ({ providers: f.admin.providerStatus() }));
+    this._r('GET', '/api/admin/webhook-errors', S, ({ f }) => f.admin.webhookErrors());
+    this._r('GET', '/api/admin/failed-payments', S, ({ f }) => ({ payments: f.admin.failedPayments() }));
+    this._r('GET', '/api/admin/redemptions', F, ({ f, query }) => ({ redemptions: f.admin.redemptionList({ status: query.status }) }));
+    this._r('GET', '/api/admin/crypto-transfers', F, ({ f }) => ({ transfers: f.admin.cryptoTransfers() }));
+    this._r('GET', '/api/admin/players/:id', S, ({ f, params }) => f.admin.playerOverview(params.id));
+    this._r('GET', '/api/admin/players/:id/ledger', S, ({ f, params }) => ({ ledger: f.admin.playerLedger(params.id) }));
+    this._r('GET', '/api/admin/reconciliation', F, ({ f }) => ({ report: f.admin.reconciliation() }));
+    this._r('POST', '/api/admin/payments/catalog/sync', FS, async ({ f }) => ({ result: await f.squareCatalog.sync(f.db) }));
+    this._r('GET', '/api/admin/payments/catalog', S, ({ f }) => ({ items: f.db.all('SELECT * FROM square_catalog_items ORDER BY price_cents') }));
+    this._r('POST', '/api/admin/payments/:id/refund', FS, async ({ f, user, params, body }) => ({ refund: await f.payments.refundIntent(params.id, { reason: body.reason, actor: user.id }) }));
+    this._r('POST', '/api/admin/payments/:id/stripe/sync', FS, async ({ f, user, params }) => f.payments.syncStripeIntent(params.id, { actor: user.id }));
+    this._r('POST', '/api/admin/payments/:id/nowpayments/sync', FS, async ({ f, user, params }) => f.payments.syncNowPaymentsIntent(params.id, { actor: user.id }));
+    this._r('GET', '/api/admin/nowpayments/balance', F, async ({ f }) => ({ balances: await f.nowpaymentsPayouts.getBalance() }));
+    this._r('GET', '/api/admin/audit', F, ({ f }) => ({ audit: f.admin.auditTrail(200) }));
+    this._r('POST', '/api/admin/redemptions/:id/approve', FS, ({ f, user, params }) => ({ redemption: f.redemptions.approve(user, params.id) }));
+    this._r('POST', '/api/admin/redemptions/:id/reject', FS, ({ f, user, params, body }) => ({ redemption: f.redemptions.reject(user, params.id, body.reason) }));
+    this._r('POST', '/api/admin/redemptions/:id/processing', FS, ({ f, user, params, body }) => ({ redemption: f.redemptions.markProcessing(user, params.id, body.txHash) }));
+    this._r('POST', '/api/admin/redemptions/:id/verify', FS, async ({ f, user, params }) => f.redemptions.verifyAndComplete(user, params.id));
+    this._r('POST', '/api/admin/redemptions/:id/fail', FS, ({ f, user, params, body }) => ({ redemption: f.redemptions.fail(user, params.id, body.reason) }));
+    this._r('POST', '/api/admin/redemptions/:id/nowpayments/dispatch', FS, async ({ f, user, params }) => f.redemptions.dispatchNowPayments(user, params.id));
+    this._r('POST', '/api/admin/redemptions/:id/nowpayments/verify-2fa', FS, async ({ f, user, params, body }) => f.redemptions.verifyNowPayments2fa(user, params.id, body.verificationCode));
+    this._r('POST', '/api/admin/redemptions/:id/nowpayments/sync', FS, async ({ f, user, params }) => f.redemptions.syncNowPaymentsStatus(user, params.id));
+    this._r('POST', '/api/admin/players/:id/kyc', FS, ({ f, user, params, body }) => f.admin.setKyc(user, params.id, body.status, body.note));
+    this._r('POST', '/api/admin/players/:id/status', AS, ({ f, user, params, body }) => f.admin.setAccountStatus(user, params.id, body.status, body.reason));
+    this._r('POST', '/api/admin/players/:id/adjust', AS, ({ f, user, params, body }) => f.admin.adjustBalance(user, { ...body, userId: params.id }));
+    this._r('POST', '/api/admin/crypto-transfers/:id/resolve', FS, ({ f, user, params, body }) => f.admin.resolveCryptoTransfer(user, params.id, body));
+    this._r('POST', '/api/admin/crypto/scan', FS, async ({ f, body }) => {
+      const out = {};
+      for (const n of Object.keys(f.gateway.networks)) if (!body.network || body.network === n) out[n] = await f.gateway.scanNetwork(n);
+      return { scanned: out };
+    });
+  }
+}

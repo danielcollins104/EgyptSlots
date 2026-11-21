@@ -60,7 +60,11 @@ export const api = {
   methods: () => request('GET', '/api/payments/methods'),
   createPayment: (p) => request('POST', '/api/payments/intents', p, { idempotent: true }),
   payment: (id) => request('GET', `/api/payments/intents/${encodeURIComponent(id)}`),
-  chargePayment: (id, sourceId) => request('POST', `/api/payments/intents/${encodeURIComponent(id)}/charge`, { sourceId }),
+  chargePayment: (id, sourceId, verificationToken = null) =>
+    request('POST', `/api/payments/intents/${encodeURIComponent(id)}/charge`, {
+      sourceId,
+      ...(verificationToken ? { verificationToken } : {}),
+    }),
   payments: () => request('GET', '/api/payments/intents'),
 
   redemptionMethods: () => request('GET', '/api/redemptions/methods'),
