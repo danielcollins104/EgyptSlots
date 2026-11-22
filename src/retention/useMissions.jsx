@@ -1,92 +1,141 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from '../audio/soundEngine.js';
-import {
-  MISSIONS_CONFIG,
-  loadMissionsState,
-  saveMissionsState,
-  recordSpin as recordSpinCore,
-  claimMission as claimMissionCore,
-  claimTrio as claimTrioCore,
-  getMissionsView,
-} from './missions.js';
+import { api } from '../services/cashierApi.js';
+import { MISSIONS_CONFIG } from './missions.js';
+
+function emptyView(entertainmentOnly = true) {
+  return {
+    list: MISSIONS_CONFIG.missions.map((m) => ({
+      ...m,
+      reward: { gc: m.reward.gc, sc: entertainmentOnly ? 0 : m.reward.sc },
+      progress: 0,
+      complete: false,
+      claimed: false,
+    })),
+    trioReady: false,
+    trioClaimed: false,
+    trioReward: { gc: MISSIONS_CONFIG.trioReward.gc, sc: entertainmentOnly ? 0 : MISSIONS_CONFIG.trioReward.sc },
+    scRemainingToday: entertainmentOnly ? 0 : MISSIONS_CONFIG.scDailyCap,
+    entertainmentOnly,
+  };
+}
 
 /**
- * useMissions — daily retention hook for App.jsx.
- *
- *   const missions = useMissions({
- *     userId: currentUser?.id,
- *     onAward: ({ gc, sc }) => creditWallet(gc, sc),  // SAME credit path as handleClaimDailyBonus
- *   });
- *   // inside the spin-evaluated effect (near the FLOW MOMENTUM block):
- *   missions.recordSpin({ mode: currencyMode, winAmount: totalCoinsWon, betAmount: currentBet, bonusTriggered });
- *   // in JSX, next to the daily claim button:
- *   <MissionsPanel api={missions} />
+ * Server-authoritative Daily Missions hook.
+ * Progress is tracked in SQLite on every server spin and claims are validated
+ * and credited strictly via POST /api/missions/claim.
  */
-export function useMissions({ userId = null, onAward = null, storage = undefined } = {}) {
-  const userKey = userId || 'guest';
-  const initialLoadRef = useRef(null);
-  if (initialLoadRef.current === null) {
-    initialLoadRef.current = loadMissionsState(userKey, storage);
-  }
-  const [state, setState] = useState(initialLoadRef.current.state);
-  const [comebackDue, setComebackDue] = useState(initialLoadRef.current.comebackDue);
-  const loadedUserRef = useRef(userKey);
+export function useMissions({
+  userId = null,
+  entertainmentOnly = true,
+  onAward = null,
+  onAuthRequired = null,
+} = {}) {
+  const [view, setView] = useState(() => emptyView(entertainmentOnly));
+  const [comebackDue, setComebackDue] = useState(false);
+  const [claiming, setClaiming] = useState(false);
   const onAwardRef = useRef(onAward);
   onAwardRef.current = onAward;
+  const onAuthRequiredRef = useRef(onAuthRequired);
+  onAuthRequiredRef.current = onAuthRequired;
+
+  const refresh = useCallback(async () => {
+    if (!userId || !api.hasSession()) {
+      setView(emptyView(entertainmentOnly));
+      setComebackDue(false);
+      return;
+    }
+    try {
+      const res = await api.missions();
+      if (res?.view) setView(res.view);
+      if (typeof res?.comebackDue === 'boolean') setComebackDue(res.comebackDue);
+    } catch {
+      // Keep last known server view on transient network error
+    }
+  }, [userId, entertainmentOnly]);
 
   useEffect(() => {
-    if (loadedUserRef.current === userKey) return;
-    loadedUserRef.current = userKey;
-    const { state: s, comebackDue: cb } = loadMissionsState(userKey, storage);
-    setState(s);
-    setComebackDue(cb);
-  }, [userKey, storage]);
+    refresh();
+  }, [refresh]);
 
-  const commit = useCallback((next) => {
-    setState(next);
-    saveMissionsState(userKey, next, storage);
-  }, [userKey, storage]);
-
-  const recordSpin = useCallback((result) => {
-    setState((prev) => {
-      const { state: next, events } = recordSpinCore(prev, result);
-      if (events.length > 0) {
-        try { soundEngine.playFlowStreak?.(3); } catch (_) {}
+  /** Applies an authoritative mission view pushed inside a POST /api/game/spin response. */
+  const applyServerView = useCallback((nextView) => {
+    if (!nextView || !Array.isArray(nextView.list)) return;
+    setView((prev) => {
+      const newlyCompleted = nextView.list.some((m, idx) => {
+        const old = prev?.list?.[idx];
+        return m.complete && !m.claimed && (!old || !old.complete);
+      });
+      if (newlyCompleted) {
+        try { soundEngine.playFlowStreak?.(3); } catch {}
       }
-      saveMissionsState(userKey, next, storage);
-      return next;
+      return nextView;
     });
-  }, [userKey, storage]);
-
-  const award = useCallback((reward) => {
-    if (onAwardRef.current) {
-      try { onAwardRef.current(reward); } catch (e) { console.error('[missions] onAward failed:', e); }
-    }
   }, []);
 
-  const claim = useCallback((missionId) => {
-    const res = claimMissionCore(state, missionId);
-    if (res.error) return res;
-    commit(res.state);
-    try { soundEngine.playBonusTrigger?.(); } catch (_) {}
-    award(res.reward);
-    return res;
-  }, [state, commit, award]);
+  /** Kept for compatibility — spin progress is recorded server-side inside POST /api/game/spin. */
+  const recordSpin = useCallback((serverMissionsView) => {
+    if (serverMissionsView && Array.isArray(serverMissionsView.list)) {
+      applyServerView(serverMissionsView);
+    }
+  }, [applyServerView]);
 
-  const claimTrio = useCallback(() => {
-    const res = claimTrioCore(state);
-    if (res.error) return res;
-    commit(res.state);
-    try { soundEngine.playWinCelebration?.('super'); } catch (_) {}
-    award(res.reward);
-    return res;
-  }, [state, commit, award]);
+  const claim = useCallback(async (missionId) => {
+    if (!api.hasSession()) {
+      onAuthRequiredRef.current?.();
+      return { error: 'auth_required' };
+    }
+    if (claiming) return { error: 'busy' };
+    setClaiming(true);
+    try {
+      const res = await api.claimMission({ missionId });
+      if (res?.view) setView(res.view);
+      try { soundEngine.playBonusTrigger?.(); } catch {}
+      onAwardRef.current?.({ gc: res.reward?.gc || 0, sc: res.reward?.sc || 0, balance: res.balance });
+      return res;
+    } catch (e) {
+      return { error: e?.code || 'claim_failed', message: e?.message };
+    } finally {
+      setClaiming(false);
+    }
+  }, [claiming]);
+
+  const claimTrio = useCallback(async () => {
+    if (!api.hasSession()) {
+      onAuthRequiredRef.current?.();
+      return { error: 'auth_required' };
+    }
+    if (claiming) return { error: 'busy' };
+    setClaiming(true);
+    try {
+      const res = await api.claimMission({ trio: true });
+      if (res?.view) setView(res.view);
+      try { soundEngine.playWinCelebration?.('super'); } catch {}
+      onAwardRef.current?.({ gc: res.reward?.gc || 0, sc: res.reward?.sc || 0, balance: res.balance });
+      return res;
+    } catch (e) {
+      return { error: e?.code || 'claim_failed', message: e?.message };
+    } finally {
+      setClaiming(false);
+    }
+  }, [claiming]);
 
   const dismissComeback = useCallback(() => setComebackDue(false), []);
 
-  const view = useMemo(() => getMissionsView(state), [state]);
+  const config = useMemo(() => MISSIONS_CONFIG, []);
 
-  return { view, recordSpin, claim, claimTrio, comebackDue, dismissComeback, config: MISSIONS_CONFIG };
+  return {
+    view,
+    recordSpin,
+    applyServerView,
+    refresh,
+    claim,
+    claimTrio,
+    claiming,
+    comebackDue,
+    dismissComeback,
+    config,
+  };
 }
 
 export default useMissions;

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { FREE_SPINS_CONFIG, PAYLINES, THEME_ASSETS } from '../config/slotConfig';
 import { soundEngine } from '../audio/soundEngine';
+import { api } from '../services/cashierApi';
 import PsdGoldNumber from './PsdGoldNumber';
 import WinCelebrationSplash from './WinCelebrationSplash';
 
@@ -36,6 +37,7 @@ function generateFreeSpinsGrid() {
 
 export default function FreeSpinsScreen({
   isOpen,
+  bonusSessionId = null,
   initialSpins = 10,
   betAmount = 1,
   coinValue = 1.0,
@@ -222,7 +224,16 @@ export default function FreeSpinsScreen({
   const executeAutoSpinRef = useRef();
   const hasStartedRef = useRef(false);
   const spinTimeoutsRef = useRef([]);
+  const serverSpinsRef = useRef([]);
+  const serverSpinIdxRef = useRef(0);
+  const serverBonusMetaRef = useRef(null);
   const MAX_SESSION_SPINS = 35; // Safety cap to prevent runaway loops
+
+  const symbolById = useMemo(() => {
+    const m = new Map();
+    for (const s of FREE_SPINS_CONFIG.symbols) m.set(s.id, s);
+    return m;
+  }, []);
 
   const clearAllSpinTimeouts = useCallback(() => {
     if (autoLoopTimerRef.current) {
@@ -235,12 +246,23 @@ export default function FreeSpinsScreen({
     }
   }, []);
 
-  // Automated Spin Step with Fast Staggered Stops, Winning Payline Laser Highlights,
-  // Explosive Tile Detonation + Cascade, and Occasional "Bonus Within a Bonus"!
+  // Automated Spin Step: animates ONLY server-authoritative Free Spins frames returned by POST /api/game/bonus/:id/resolve.
   const executeAutoSpin = useCallback(() => {
-    if (isCompletedRef.current || isSpinningRef.current || spinsLeftRef.current <= 0) {
+    if (isCompletedRef.current || isSpinningRef.current) {
       return;
     }
+    const serverSpins = serverSpinsRef.current || [];
+    const frameIdx = serverSpinIdxRef.current;
+    if (frameIdx >= serverSpins.length) {
+      isCompletedRef.current = true;
+      setIsSpinning(false);
+      isSpinningRef.current = false;
+      setIsCompleted(true);
+      return;
+    }
+    const frame = serverSpins[frameIdx];
+    serverSpinIdxRef.current = frameIdx + 1;
+
     isSpinningRef.current = true;
     setIsSpinning(true);
     setSpinningCols([true, true, true, true, true]);
@@ -253,82 +275,20 @@ export default function FreeSpinsScreen({
     setCascadedCells(new Set());
     soundEngine.playSpinStart();
 
-    // Deduct exactly 1 spin for this spin execution
-    spinsLeftRef.current -= 1;
+    spinsLeftRef.current = Math.max(0, serverSpins.length - (frameIdx + 1));
     setSpinsRemaining(spinsLeftRef.current);
 
     const isFast = turboBonusRef.current;
-
-    // Generate outcome (with modest consolation 3-of-a-kind floor on the final spin if totalWinRef is 0)
-    const nextGrid = generateFreeSpinsGrid();
-    if (spinsLeftRef.current === 0 && totalWinRef.current <= 0) {
-      const consolationSym =
-        FREE_SPINS_CONFIG.symbols.find((s) => s.id === 'fs_royal_q') ||
-        FREE_SPINS_CONFIG.symbols.find((s) => s.isRoyal) ||
-        FREE_SPINS_CONFIG.symbols[FREE_SPINS_CONFIG.symbols.length - 1];
-      if (consolationSym) {
-        nextGrid[0][1] = consolationSym;
-        nextGrid[1][1] = consolationSym;
-        nextGrid[2][1] = consolationSym;
-      }
+    const fallbackSym = FREE_SPINS_CONFIG.symbols[FREE_SPINS_CONFIG.symbols.length - 1];
+    const nextGrid = (frame.grid || []).map((col) =>
+      col.map((id) => symbolById.get(id) || fallbackSym)
+    );
+    const triggeredSubBonus = frame.subBonus || null;
+    if (frame.multiplier) {
+      sessionMultiplierRef.current = frame.multiplier;
+      setSessionMultiplier(frame.multiplier);
     }
 
-    // Rare & Occasional "Bonus Within a Bonus" (~13% chance, max 1 per Free Spins session)
-    let triggeredSubBonus = null;
-    if (
-      subBonusesTriggeredRef.current < 1 &&
-      spinsLeftRef.current >= 1 &&
-      Math.random() < 0.13
-    ) {
-      subBonusesTriggeredRef.current += 1;
-      const roll = Math.random();
-      const wildSym =
-        FREE_SPINS_CONFIG.symbols.find((s) => s.isWild) || FREE_SPINS_CONFIG.symbols[0];
-      const highSym =
-        FREE_SPINS_CONFIG.symbols.find((s) => s.isHigh) || FREE_SPINS_CONFIG.symbols[2];
-
-      if (roll < 0.45 && wildSym && highSym) {
-        // Sub-Bonus 1: Anubis & Bastet Wild Bomb Drop (Drops 2 Wilds + High Symbol for an explosive win!)
-        nextGrid[0][1] = highSym;
-        nextGrid[1][1] = wildSym;
-        nextGrid[2][1] = wildSym;
-        triggeredSubBonus = {
-          type: 'wild_bomb',
-          title: '💣 BONUS WITHIN A BONUS: PHOENIX WILD BOMB!',
-          subtitle: 'ANUBIS & BASTET BLASTED 2× PHOENIX WILDS ONTO THE REELS!',
-          cells: ['0-1', '1-1', '2-1'],
-        };
-      } else if (roll < 0.80) {
-        // Sub-Bonus 2: Solar Multiplier Surge (+1x Multiplier Upgrade & +1 Free Spin!)
-        const nextM = Math.min(4, sessionMultiplierRef.current + 1);
-        sessionMultiplierRef.current = nextM;
-        setSessionMultiplier(nextM);
-        if (totalAwardedRef.current < MAX_SESSION_SPINS) {
-          spinsLeftRef.current += 1;
-          totalAwardedRef.current += 1;
-          setSpinsRemaining(spinsLeftRef.current);
-          setTotalSpinsAwarded(totalAwardedRef.current);
-        }
-        triggeredSubBonus = {
-          type: 'mult_surge',
-          title: `⚡ BONUS WITHIN A BONUS: ${nextM}× SOLAR OVERDRIVE!`,
-          subtitle: `ALL WINS UPGRADED TO ${nextM}× MULTIPLIER + 1 EXTRA FREE SPIN!`,
-          cells: ['1-1', '2-1', '3-1'],
-        };
-      } else {
-        // Sub-Bonus 3 (Rare!): Golden Chakra Portal Key — Unlocks the 3D Bonus Chamber right after Free Spins!
-        nestedPortalUnlockedRef.current = true;
-        setNestedPortalUnlocked(true);
-        triggeredSubBonus = {
-          type: 'portal_key',
-          title: '👑 BONUS WITHIN A BONUS: 3D ROYAL VAULT PORTAL UNLOCKED!',
-          subtitle: 'GOLDEN PORTAL KEY FOUND — LAUNCHES 3D BONUS CHAMBER AFTER FREE SPINS!',
-          cells: ['2-0', '2-1', '2-2'],
-        };
-      }
-    }
-
-    // Fast, Punchy Sequential Staggered Stops (More than 2× faster so bonus rounds fly!)
     const stopDelays = isFast ? [80, 130, 180, 230, 280] : [160, 240, 320, 400, 480];
     const evalDelay = isFast ? 310 : 520;
 
@@ -353,7 +313,7 @@ export default function FreeSpinsScreen({
           return n;
         });
 
-        const hasSpecial = nextGrid[colIdx].some((s) => s.isWild || s.isScatter);
+        const hasSpecial = nextGrid[colIdx]?.some((s) => s.isWild || s.isScatter);
         try {
           soundEngine.playReelStop(colIdx, hasSpecial);
         } catch (_) {}
@@ -370,7 +330,7 @@ export default function FreeSpinsScreen({
       spinTimeoutsRef.current.push(stopTm);
     });
 
-    // Evaluate wins after all 5 reels have landed
+    // Display the server-verified wins after all 5 reels have landed
     const evalTm = setTimeout(() => {
       if (isCompletedRef.current) return;
 
@@ -383,25 +343,36 @@ export default function FreeSpinsScreen({
         } catch (_) {}
       }
 
-      const {
-        wins,
-        winCoordSet,
-        totalCoinsWon,
-        retriggeredSpins,
-        scatterCount,
-      } = evaluateFreeSpinsWins(nextGrid, sessionMultiplierRef.current);
+      const wins = (frame.wins || []).map((w) => {
+        const paylineObj = PAYLINES.find((p) => p.id === w.lineId) || {
+          id: w.lineId || 'SCATTER',
+          name: w.isScatter ? `${w.matchCount}× Sun God Ra` : `Line ${w.lineId}`,
+          rows: [1, 1, 1, 1, 1],
+          color: '#fbbf24',
+        };
+        return {
+          line: paylineObj,
+          symbol: symbolById.get(w.symbolId) || { id: w.symbolId, name: w.symbolId },
+          matchCount: w.matchCount,
+          lineWin: isSC ? Number(((w.lineWinUnits || 0) / 100).toFixed(2)) : (w.lineWinUnits || 0),
+          hasWild: Boolean(w.hasWild),
+          isScatter: Boolean(w.isScatter),
+          cells: w.cells || [],
+        };
+      });
+      const winCoordSet = new Set();
+      wins.forEach((w) => (w.cells || []).forEach(([c, r]) => winCoordSet.add(`${c}-${r}`)));
 
-      const effectiveLineBet = lineBet != null ? lineBet : betAmount / (linesCount || 15);
-      let wonAmount = 0;
-      let nextStreak = 0;
+      const wonAmount = isSC
+        ? Number(((frame.winUnits || 0) / 100).toFixed(2))
+        : Math.round(frame.winUnits || 0);
+      const retriggeredSpins = frame.retriggeredSpins || 0;
+      const scatterCount = frame.scatterCount || 0;
 
-      if (totalCoinsWon > 0) {
-        nextStreak = winStreakRef.current + 1;
+      if (wonAmount > 0) {
+        const nextStreak = winStreakRef.current + 1;
         winStreakRef.current = nextStreak;
         setWinStreak(nextStreak);
-        wonAmount = isSC
-          ? Number((totalCoinsWon * effectiveLineBet).toFixed(2))
-          : Math.round(totalCoinsWon * effectiveLineBet);
 
         setLastSpinWin(wonAmount);
         setTotalAccumulatedWin((prev) => {
@@ -409,18 +380,14 @@ export default function FreeSpinsScreen({
           totalWinRef.current = next;
           return next;
         });
-        // Step 1: Show the winning payline laser and highlighted winning tiles UNOBSTRUCTED first!
         setSpinWinPop(null);
         setWinningLines(wins);
         setWinningCells(winCoordSet);
         setTotalCardPulse(true);
         triggerStageImpact();
-
-        // Play initial win chime while winning line & tiles are highlighted
         soundEngine.playWin(false);
 
         const popId = Date.now();
-        // Step 2: Reveal the center spin win sum plaque after the player has seen the winning line & tiles
         const winPopRevealTm = setTimeout(() => {
           if (isCompletedRef.current) return;
           setSpinWinPop({
@@ -433,41 +400,23 @@ export default function FreeSpinsScreen({
         }, isFast ? 320 : 480);
         spinTimeoutsRef.current.push(winPopRevealTm);
 
-        // Trigger Explosive Tile Detonation & Candy-Crush Cascade Animation on winning cells!
         const explodeTm = setTimeout(() => {
           if (isCompletedRef.current) return;
           setExplodingCells(new Set(winCoordSet));
           try {
             soundEngine.playSolarFireball?.();
           } catch (_) {}
-
-          // Drop replacement royal tiles into the exploded positions for visual Candy-Crush cascade!
-          const cascadeDropTm = setTimeout(() => {
+          const clearExTm = setTimeout(() => {
             if (isCompletedRef.current) return;
-            const royals = FREE_SPINS_CONFIG.symbols.filter((s) => s.isRoyal);
-            const fallbackPool = royals.length > 0 ? royals : FREE_SPINS_CONFIG.symbols;
-            setCurrentGrid((prev) =>
-              prev.map((col, cIdx) =>
-                col.map((sym, rIdx) =>
-                  winCoordSet.has(`${cIdx}-${rIdx}`) && !sym.isScatter
-                    ? pickWeightedSymbol(fallbackPool)
-                    : sym
-                )
-              )
-            );
             setExplodingCells(new Set());
             setCascadedCells(new Set(winCoordSet));
           }, isFast ? 180 : 260);
-          spinTimeoutsRef.current.push(cascadeDropTm);
+          spinTimeoutsRef.current.push(clearExTm);
         }, isFast ? 220 : 340);
         spinTimeoutsRef.current.push(explodeTm);
 
-        setTimeout(() => {
-          setTotalCardPulse(false);
-        }, 850);
-        setTimeout(() => {
-          setSpinWinPop((curr) => (curr?.id === popId ? null : curr));
-        }, isFast ? 1050 : 1250);
+        setTimeout(() => setTotalCardPulse(false), 850);
+        setTimeout(() => setSpinWinPop((curr) => (curr?.id === popId ? null : curr)), isFast ? 1050 : 1250);
       } else {
         winStreakRef.current = 0;
         setWinStreak(0);
@@ -475,34 +424,19 @@ export default function FreeSpinsScreen({
         setSpinWinPop(null);
       }
 
-      // Retrigger Scatters handler (3+ Scatters) OR 5-Win Solar Frenzy Streak (+1 Extra Spin)
-      const streakBonusSpins = nextStreak > 0 && nextStreak % 5 === 0 ? 1 : 0;
-      const totalExtraRequested = retriggeredSpins + streakBonusSpins;
-      if (totalExtraRequested > 0) {
-        const canAward = Math.min(
-          totalExtraRequested,
-          Math.max(0, MAX_SESSION_SPINS - totalAwardedRef.current)
-        );
-        if (canAward > 0) {
-          spinsLeftRef.current += canAward;
-          totalAwardedRef.current += canAward;
-          setSpinsRemaining(spinsLeftRef.current);
-          setTotalSpinsAwarded(totalAwardedRef.current);
-          soundEngine.playBonusTrigger();
-          if (retriggeredSpins > 0) {
-            setRetriggerBanner(
-              `☀️ ${scatterCount}× SUN GOD RA SCATTERS! +${canAward} EXTRA FREE SPINS!`
-            );
-          } else {
-            setRetriggerBanner(
-              `🔥 ${nextStreak}-WIN SOLAR FRENZY STREAK! +${canAward} BONUS FREE SPIN AWARDED!`
-            );
-          }
-        }
+      if (retriggeredSpins > 0) {
+        totalAwardedRef.current = serverSpins.length;
+        setTotalSpinsAwarded(serverSpins.length);
+        soundEngine.playBonusTrigger();
+        setRetriggerBanner(`☀️ ${scatterCount}× SUN GOD RA SCATTERS! +${retriggeredSpins} EXTRA FREE SPINS!`);
       }
 
-      // Check for completion or schedule next automatic spin rapidly
-      if (spinsLeftRef.current <= 0) {
+      if (serverSpinIdxRef.current >= serverSpins.length) {
+        // Snap displayed total to exact server totalWin
+        if (serverBonusMetaRef.current) {
+          totalWinRef.current = serverBonusMetaRef.current.totalWin;
+          setTotalAccumulatedWin(serverBonusMetaRef.current.totalWin);
+        }
         isCompletedRef.current = true;
         setIsSpinning(false);
         isSpinningRef.current = false;
@@ -513,13 +447,7 @@ export default function FreeSpinsScreen({
       } else {
         setIsSpinning(false);
         isSpinningRef.current = false;
-        const nextSpinWait = isFast
-          ? wonAmount > 0
-            ? 740
-            : 260
-          : wonAmount > 0
-          ? 1120
-          : 440;
+        const nextSpinWait = isFast ? (wonAmount > 0 ? 740 : 260) : (wonAmount > 0 ? 1120 : 440);
         autoLoopTimerRef.current = setTimeout(() => {
           if (!isCompletedRef.current && executeAutoSpinRef.current) {
             executeAutoSpinRef.current();
@@ -528,28 +456,29 @@ export default function FreeSpinsScreen({
       }
     }, evalDelay);
     spinTimeoutsRef.current.push(evalTm);
-  }, [isSC, betAmount, coinValue, evaluateFreeSpinsWins, linesCount, lineBet, triggerStageImpact]);
+  }, [isSC, betAmount, symbolById, triggerStageImpact]);
 
   executeAutoSpinRef.current = executeAutoSpin;
 
   const handleFinishAndCollect = useCallback(() => {
     soundEngine.playWin(true);
-    const finalTotal = totalWinRef.current;
-    const hadPortal = nestedPortalUnlockedRef.current;
-    onCompleteRef.current?.(finalTotal);
-    if (hadPortal && onTriggerNestedBonusRef.current) {
-      setTimeout(() => {
-        onTriggerNestedBonusRef.current();
-      }, 250);
-    }
+    const meta = serverBonusMetaRef.current;
+    onCompleteRef.current?.({
+      totalWin: meta?.totalWin ?? 0,
+      balance: meta?.balance ?? null,
+      mode: 'free_spins',
+    });
   }, []);
 
-  // Initial Countdown & Auto-Start Loop (Snappy 1-second launch)
+  // Resolve server-authoritative Free Spins payload once on open, then animate each server spin frame.
   useEffect(() => {
     if (!isOpen) {
       hasStartedRef.current = false;
       isCompletedRef.current = true;
       isSpinningRef.current = false;
+      serverSpinsRef.current = [];
+      serverSpinIdxRef.current = 0;
+      serverBonusMetaRef.current = null;
       clearAllSpinTimeouts();
       return;
     }
@@ -557,7 +486,7 @@ export default function FreeSpinsScreen({
     if (hasStartedRef.current) return;
     hasStartedRef.current = true;
 
-    // Reset session
+    let cancelled = false;
     spinsLeftRef.current = initialSpins;
     totalAwardedRef.current = initialSpins;
     isSpinningRef.current = false;
@@ -566,6 +495,9 @@ export default function FreeSpinsScreen({
     subBonusesTriggeredRef.current = 0;
     nestedPortalUnlockedRef.current = false;
     sessionMultiplierRef.current = FREE_SPINS_CONFIG.winMultiplier || 2;
+    serverSpinsRef.current = [];
+    serverSpinIdxRef.current = 0;
+    serverBonusMetaRef.current = null;
 
     setSpinsRemaining(initialSpins);
     setTotalSpinsAwarded(initialSpins);
@@ -580,18 +512,43 @@ export default function FreeSpinsScreen({
     setCollectCountdown(2);
     setCountdown(1);
 
-    const launchTm = setTimeout(() => {
-      setCountdown(0);
-      if (executeAutoSpinRef.current) {
-        executeAutoSpinRef.current();
+    let launchTm = null;
+    (async () => {
+      if (!bonusSessionId || !api.hasSession()) {
+        onCompleteRef.current?.({ totalWin: 0, balance: null, error: 'Bonus session requires server verification.' });
+        return;
       }
-    }, 650);
+      try {
+        const res = await api.resolveBonus(bonusSessionId, { mode: 'free_spins' });
+        if (cancelled) return;
+        const b = res?.bonus;
+        const frames = b?.result?.spins || [];
+        serverBonusMetaRef.current = { totalWin: b?.totalWin ?? 0, balance: b?.balance ?? null };
+        serverSpinsRef.current = frames;
+        serverSpinIdxRef.current = 0;
+        spinsLeftRef.current = frames.length;
+        totalAwardedRef.current = frames.length;
+        setSpinsRemaining(frames.length);
+        setTotalSpinsAwarded(frames.length);
+
+        launchTm = setTimeout(() => {
+          if (cancelled) return;
+          setCountdown(0);
+          executeAutoSpinRef.current?.();
+        }, 650);
+      } catch (e) {
+        if (!cancelled) {
+          onCompleteRef.current?.({ totalWin: 0, balance: null, error: e?.message || 'Unable to verify bonus round.' });
+        }
+      }
+    })();
 
     return () => {
-      clearTimeout(launchTm);
+      cancelled = true;
+      if (launchTm) clearTimeout(launchTm);
       if (autoLoopTimerRef.current) clearTimeout(autoLoopTimerRef.current);
     };
-  }, [isOpen, initialSpins, clearAllSpinTimeouts]);
+  }, [isOpen, bonusSessionId, initialSpins, clearAllSpinTimeouts]);
 
   // Automatic Collect Countdown when Free Spins Complete (Snappy 2s countdown)
   useEffect(() => {

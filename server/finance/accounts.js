@@ -184,18 +184,37 @@ export class Accounts {
     return { until };
   }
 
+  /** Whether the user can claim today's UTC free daily entry. */
+  canClaimDaily(userId) {
+    const period = nowIso().slice(0, 10);
+    const existing = this.db.get(
+      'SELECT 1 x FROM promo_claims WHERE user_id = ? AND promo_id = ? AND period_key = ?',
+      userId, 'amoe_daily', period
+    );
+    return !existing;
+  }
+
   /** Free Alternative Method of Entry - daily, no purchase necessary. */
   claimDaily(user) {
     this.assertCanPlay(user);
     const c = this.config.compliance;
-    const period = nowIso().slice(0, 10);
+    const now = nowIso();
+    const period = now.slice(0, 10);
+    const yesterday = new Date(Date.now() - 86400e3).toISOString().slice(0, 10);
     return this.db.tx(() => {
-      const r = this.db.run('INSERT OR IGNORE INTO promo_claims (user_id,promo_id,period_key,created_at) VALUES (?,?,?,?)', user.id, 'amoe_daily', period, nowIso());
+      const r = this.db.run('INSERT OR IGNORE INTO promo_claims (user_id,promo_id,period_key,created_at) VALUES (?,?,?,?)', user.id, 'amoe_daily', period, now);
       if (r.changes !== 1) throw new AppError(409, 'ALREADY_CLAIMED', 'Daily free entry already claimed.');
       const key = `amoe:${user.id}:${period}`;
       if (c.amoeDailyGc > 0) this.ledger.post({ userId: user.id, type: 'AMOE_GC', currency: 'GC', amount: c.amoeDailyGc, idempotencyKey: `${key}:GC`, refType: 'promo', refId: 'amoe_daily' });
       if (c.amoeDailySc > 0) this.ledger.post({ userId: user.id, type: 'AMOE_SC', currency: 'SC', amount: c.amoeDailySc, unplayedDelta: c.amoeDailySc, idempotencyKey: `${key}:SC`, refType: 'promo', refId: 'amoe_daily' });
-      return { gc: c.amoeDailyGc, sc: c.amoeDailySc / 100 };
+      const gs = this.db.get('SELECT daily_streak, last_daily_date FROM player_game_state WHERE user_id = ?', user.id);
+      const nextStreak = gs && gs.last_daily_date === yesterday ? (gs.daily_streak || 0) + 1 : 1;
+      this.db.run(
+        `INSERT INTO player_game_state (user_id, daily_streak, last_daily_date, updated_at) VALUES (?,?,?,?)
+         ON CONFLICT(user_id) DO UPDATE SET daily_streak = excluded.daily_streak, last_daily_date = excluded.last_daily_date, updated_at = excluded.updated_at`,
+        user.id, nextStreak, period, now
+      );
+      return { gc: c.amoeDailyGc, sc: c.amoeDailySc / 100, streakDays: nextStreak };
     });
   }
 

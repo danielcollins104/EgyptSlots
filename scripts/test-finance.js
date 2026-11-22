@@ -600,7 +600,14 @@ test('spin: simultaneous wagers across connections cannot overdraw', async () =>
   // covered structurally by worker-thread race test; here we hammer sequentially-interleaved same-user spins
   const f = fresh({ compliance: { welcomeGc: 100 } }); const u = mkUser(f);
   let ok = 0, rej = 0;
-  for (let i = 0; i < 20; i++) { try { f.spins.spin(user(f, u.id), { currency: 'GC', lines: 1, lineBet: 25, idempotencyKey: `sim-${i}-abcdefgh` }); ok++; } catch (e) { assert.equal(e.code, 'INSUFFICIENT_FUNDS'); rej++; } }
+  for (let i = 0; i < 40; i++) {
+    // Alternate normal 25 GC spins with an oversized 75,000 GC overdraw attempt so rejection is deterministic even on hot RNG/VIP streaks.
+    const overdrawAttempt = i % 5 === 4;
+    const lines = overdrawAttempt ? 15 : 1;
+    const lineBet = overdrawAttempt ? 5000 : 25;
+    try { f.spins.spin(user(f, u.id), { currency: 'GC', lines, lineBet, idempotencyKey: `sim-${i}-abcdefgh` }); ok++; } catch (e) { assert.equal(e.code, 'INSUFFICIENT_FUNDS'); rej++; }
+  }
+  assert.ok(ok >= 4, 'initial funded spins succeed');
   assert.ok(f.accounts.balance(u.id).gc >= 0); assert.ok(rej > 0);
   assert.ok(f.ledger.reconcile().ok);
 });
@@ -1853,6 +1860,144 @@ test('DurableObjectDb + FinanceApiRouter complete end-to-end Stripe GC-only chec
   const recon = f.admin.reconciliation();
   assert.equal(recon.ok, true);
   assert.equal(recon.trialBalance.balanced, true);
+});
+
+console.log('\n--- 24. Phase 6 Security Penetration Suite: Server-Authoritative Game Loop, Bonuses, Missions, Isolation & Secret Hygiene ---');
+
+test('game state, bonus session lifecycle & anti-forgery/anti-replay/cross-user isolation', async () => {
+  const f = fresh({ compliance: { welcomeGc: 50000 } });
+  const router = new ApiRouter({ finance: f });
+  const regA = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json' }, JSON.stringify({ email: 'player-a@example.com', password: PW, dob: '1990-01-01', state: 'TX' }), {}, { ip: '2.2.2.1' });
+  const regB = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json' }, JSON.stringify({ email: 'player-b@example.com', password: PW, dob: '1990-01-01', state: 'TX' }), {}, { ip: '2.2.2.2' });
+  assert.equal(regA.status, 200);
+  assert.equal(regB.status, 200);
+  const authA = { authorization: `Bearer ${regA.body.token}`, 'content-type': 'application/json' };
+  const authB = { authorization: `Bearer ${regB.body.token}`, 'content-type': 'application/json' };
+
+  // Unauthenticated access to protected endpoints must be 401
+  assert.equal((await router.handleRequest('GET', '/api/game/state', {}, '', {}, { ip: '2.2.2.3' })).status, 401);
+  assert.equal((await router.handleRequest('POST', '/api/game/bonus/bon_fake/resolve', { 'content-type': 'application/json' }, '{}', {}, { ip: '2.2.2.3' })).status, 401);
+  assert.equal((await router.handleRequest('GET', '/api/missions', {}, '', {}, { ip: '2.2.2.3' })).status, 401);
+  assert.equal((await router.handleRequest('POST', '/api/missions/claim', { 'content-type': 'application/json' }, '{"missionId":"spin_50"}', {}, { ip: '2.2.2.3' })).status, 401);
+
+  // Forged bonus session ID must return 404 and credit nothing
+  const balBeforeFake = f.accounts.balance(regA.body.user.id).gc;
+  const fakeBon = await router.handleRequest('POST', '/api/game/bonus/bon_does_not_exist/resolve', authA, JSON.stringify({ mode: 'free_spins', totalWin: 99999999 }), {}, { ip: '2.2.2.1' });
+  assert.equal(fakeBon.status, 404);
+  assert.equal(f.accounts.balance(regA.body.user.id).gc, balBeforeFake);
+
+  // Verify HTTP spin route ignores forged client win/balance/forcedMode fields
+  const firstSp = await router.handleRequest('POST', '/api/game/spin', { ...authA, 'idempotency-key': 'bon-spin-http-01' }, JSON.stringify({ currency: 'GC', lines: 15, lineBet: 25, win: 99999999, balance: 99999999, forcedMode: 'ultrawin' }), {}, { ip: '2.2.2.1' });
+  assert.equal(firstSp.status, 200);
+  assert.ok(firstSp.body.spin.win < 99999999, 'Client-supplied win/forcedMode must be ignored');
+
+  // Spin legitimately until a real server bonus session is issued (use direct service for burst speed to avoid tripping 8/s HTTP rate limiter)
+  let triggeredSession = firstSp.body.spin.bonusTrigger || null;
+  const userA = user(f, regA.body.user.id);
+  for (let i = 0; i < 60 && !triggeredSession; i++) {
+    const sp = f.spins.spin(userA, { currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: `bon-spin-${i}-abcdef` });
+    if (sp.bonusTrigger) triggeredSession = sp.bonusTrigger;
+  }
+  const stA = await router.handleRequest('GET', '/api/game/state', authA, '', {}, { ip: '2.2.2.1' });
+  assert.equal(stA.status, 200);
+  assert.ok(stA.body.state.totalSpins > 0);
+
+  if (!triggeredSession) {
+    f.db.run('UPDATE player_game_state SET bonus_meter = 35 WHERE user_id = ?', regA.body.user.id);
+    for (let i = 0; i < 50 && !triggeredSession; i++) {
+      const sp = f.spins.spin(userA, { currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: `bon-meter-${i}-abcdef` });
+      if (sp.bonusTrigger) triggeredSession = sp.bonusTrigger;
+    }
+  }
+  assert.ok(triggeredSession && triggeredSession.sessionId, 'Server must issue a real bonus session on scatter or 36/36 collector');
+
+  // Cross-user theft: Player B attempting to resolve/claim Player A's bonus session must get 404
+  const balBBefore = f.accounts.balance(regB.body.user.id).gc;
+  const stealBon = await router.handleRequest('POST', `/api/game/bonus/${triggeredSession.sessionId}/resolve`, authB, JSON.stringify({ mode: triggeredSession.type }), {}, { ip: '2.2.2.2' });
+  assert.equal(stealBon.status, 404);
+  assert.equal(f.accounts.balance(regB.body.user.id).gc, balBBefore);
+
+  // Legitimate resolution by Player A: credits BONUS_WIN once; client-supplied totalWin is ignored
+  const balABefore = f.accounts.balance(regA.body.user.id).gc;
+  const modeToUse = triggeredSession.type === 'guardian_climax' ? 'celestial_overload' : triggeredSession.type;
+  const res1 = await router.handleRequest('POST', `/api/game/bonus/${triggeredSession.sessionId}/resolve`, authA, JSON.stringify({ mode: modeToUse, totalWin: 999999999 }), {}, { ip: '2.2.2.1' });
+  assert.equal(res1.status, 200);
+  assert.equal(res1.body.bonus.replayed, false);
+  assert.ok(res1.body.bonus.totalWin < 999999999, 'Client-supplied totalWin must be ignored');
+  const balAAfter = f.accounts.balance(regA.body.user.id).gc;
+  assert.equal(balAAfter, balABefore + res1.body.bonus.totalWin);
+
+  // Replay attack: resolving the same bonus session a second time must NOT double-credit
+  const res2 = await router.handleRequest('POST', `/api/game/bonus/${triggeredSession.sessionId}/resolve`, authA, JSON.stringify({ mode: modeToUse }), {}, { ip: '2.2.2.1' });
+  assert.equal(res2.status, 200);
+  assert.equal(res2.body.bonus.replayed, true);
+  assert.equal(f.accounts.balance(regA.body.user.id).gc, balAAfter);
+
+  // Cross-user spin verify & payment intent access must be blocked (404)
+  const histA = await router.handleRequest('GET', '/api/game/history', authA, '', {}, { ip: '2.2.2.1' });
+  const spinIdA = histA.body.spins[0].spinId;
+  assert.equal((await router.handleRequest('GET', `/api/game/verify/${spinIdA}`, authB, '', {}, { ip: '2.2.2.2' })).status, 404);
+
+  const recon = f.admin.reconciliation();
+  assert.equal(recon.ok, true);
+  assert.equal(recon.trialBalance.balanced, true);
+});
+
+test('server-authoritative daily missions: blocks incomplete & double claims, enforces gc_only SC=0, ignores price tampering', async () => {
+  const f = fresh({ compliance: { welcomeGc: 50000 }, store: { entertainmentOnly: true } });
+  const router = new ApiRouter({ finance: f });
+  const reg = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json' }, JSON.stringify({ email: 'missions-sec@example.com', password: PW, dob: '1990-01-01', state: 'TX' }), {}, { ip: '2.2.2.5' });
+  const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
+
+  // Claiming before completing spin_50 must be rejected (400 NOT_COMPLETE)
+  const earlyClaim = await router.handleRequest('POST', '/api/missions/claim', auth, JSON.stringify({ missionId: 'spin_50' }), {}, { ip: '2.2.2.5' });
+  assert.equal(earlyClaim.status, 400);
+  assert.equal(earlyClaim.body.error.code, 'NOT_COMPLETE');
+
+  // Verify HTTP spin rate limiting triggers 429 on rapid burst (>8 spins/sec)
+  let saw429 = false;
+  for (let i = 0; i < 12; i++) {
+    const r = await router.handleRequest('POST', '/api/game/spin', { ...auth, 'idempotency-key': `rl-${i}-abcdef01` }, JSON.stringify({ currency: 'GC', lines: 1, lineBet: 25 }), {}, { ip: '2.2.2.5' });
+    if (r.status === 429) { saw429 = true; break; }
+  }
+  assert.equal(saw429, true, 'Rapid HTTP spin burst must trigger 429 RATE_LIMITED');
+
+  // Complete remaining spins up to 50 via server SpinService
+  const uMission = user(f, reg.body.user.id);
+  for (let i = 0; i < 50; i++) {
+    f.spins.spin(uMission, { currency: 'GC', lines: 1, lineBet: 25, idempotencyKey: `ms-${i}-abcdef01` });
+  }
+  const mState = await router.handleRequest('GET', '/api/missions', auth, '', {}, { ip: '2.2.2.5' });
+  assert.equal(mState.status, 200);
+  const spin50 = mState.body.view.list.find((m) => m.id === 'spin_50');
+  assert.equal(spin50.complete, true);
+  assert.equal(spin50.reward.sc, 0, 'entertainmentOnly mode must zero mission SC');
+
+  const balBeforeClaim = f.accounts.balance(reg.body.user.id).gc;
+  const claim1 = await router.handleRequest('POST', '/api/missions/claim', auth, JSON.stringify({ missionId: 'spin_50' }), {}, { ip: '2.2.2.5' });
+  assert.equal(claim1.status, 200);
+  assert.equal(claim1.body.reward.gc, 2000);
+  assert.equal(claim1.body.reward.sc, 0);
+  assert.equal(f.accounts.balance(reg.body.user.id).gc, balBeforeClaim + 2000);
+
+  // Double-claim replay must fail with 409 ALREADY_CLAIMED
+  const claim2 = await router.handleRequest('POST', '/api/missions/claim', auth, JSON.stringify({ missionId: 'spin_50' }), {}, { ip: '2.2.2.5' });
+  assert.equal(claim2.status, 409);
+  assert.equal(claim2.body.error.code, 'ALREADY_CLAIMED');
+  assert.equal(f.accounts.balance(reg.body.user.id).gc, balBeforeClaim + 2000);
+
+  // Package price manipulation attempt: client submits fake amount/priceUsd/gc/sc -> server ignores all of them
+  const fPay = fresh({ providers: { enabled: ['sandbox'] } });
+  const rPay = new ApiRouter({ finance: fPay });
+  const regP = await rPay.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json' }, JSON.stringify({ email: 'price-tamper@example.com', password: PW, dob: '1990-01-01', state: 'TX' }), {}, { ip: '2.2.2.6' });
+  const authP = { authorization: `Bearer ${regP.body.token}`, 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID() };
+  const tamperIntent = await rPay.handleRequest('POST', '/api/payments/intents', authP, JSON.stringify({ packageId: 'pkg_starter', provider: 'sandbox', method: 'sandbox', priceUsd: 0.01, amountUsdCents: 1, gc: 999999999, sc: 999999 }), {}, { ip: '2.2.2.6' });
+  assert.equal(tamperIntent.status, 200);
+  assert.equal(tamperIntent.body.intent.amountUsd, 4.99);
+  assert.equal(tamperIntent.body.intent.gc, 10000);
+
+  assert.equal(f.admin.reconciliation().ok, true);
+  assert.equal(fPay.admin.reconciliation().ok, true);
 });
 
 await runAll();

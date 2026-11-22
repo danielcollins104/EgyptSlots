@@ -62,6 +62,7 @@ export default function CashierModal({
   initialPackage = null,
   initialIntentId = null,
   onPurchaseSuccess = null,
+  onBalanceSync = null,
 }) {
   const [entertainmentOnly, setEntertainmentOnly] = useState(true);
   const [tab, setTab] = useState(() => (initialTab === 'history' ? 'history' : 'store'));
@@ -72,14 +73,24 @@ export default function CashierModal({
   const flash = (type, text) => setMsg({ type, text });
 
   const refresh = useCallback(async () => {
-    if (!api.hasSession()) { setUser(null); setBalance(null); return; }
+    if (!api.hasSession()) {
+      setUser(null);
+      setBalance(null);
+      onBalanceSync?.(null);
+      return;
+    }
     try {
       const d = await api.me();
       setUser(d.user);
       setBalance(d.balance);
       if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
-    } catch { setUser(null); setBalance(null); }
-  }, []);
+      onBalanceSync?.(d);
+    } catch {
+      setUser(null);
+      setBalance(null);
+      onBalanceSync?.(null);
+    }
+  }, [onBalanceSync]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -121,7 +132,7 @@ export default function CashierModal({
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             {user && (
-              <button className="cx-btn sec" style={{ minHeight: 52 }} onClick={async () => { await api.logout(); setUser(null); setBalance(null); }} title="Sign out"><LogOut size={16} /></button>
+              <button className="cx-btn sec" style={{ minHeight: 52 }} onClick={async () => { await api.logout(); setUser(null); setBalance(null); onBalanceSync?.(null); }} title="Sign out"><LogOut size={16} /></button>
             )}
             <button className="cx-x" onClick={onClose} aria-label="Close"><X size={22} /></button>
           </div>

@@ -1,54 +1,143 @@
 import React, { useState, useEffect } from 'react';
 import { X, Trophy, Grid, Layers, ShieldCheck, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { SYMBOLS, PAYLINES, CASINO_BRAND, THEME_COPY, getSymbols } from '../config/slotConfig';
-import { paymentService } from '../services/paymentService';
-import { getReelHeights } from '../engine/math/ReelStripModel';
+import { api } from '../services/cashierApi';
 import PsdGoldNumber from './PsdGoldNumber';
 import NeonKeyedImage from './NeonKeyedImage';
 import DcLogoPlaque from './DcLogoPlaque';
 
+const CLIENT_SEED_KEY = 'dc_client_seed_v1';
+function loadClientSeed() {
+  try {
+    const v = sessionStorage.getItem(CLIENT_SEED_KEY);
+    if (v && /^[A-Za-z0-9_-]{1,64}$/.test(v)) return v;
+    const fresh = 'pharaoh_' + Math.random().toString(36).slice(2, 10);
+    sessionStorage.setItem(CLIENT_SEED_KEY, fresh);
+    return fresh;
+  } catch {
+    return 'pharaoh_seed';
+  }
+}
+
 export default function PaytableModal({ isOpen, onClose, level = 1, currencyMode = 'GC', initialTab = 'symbols' }) {
   const [tab, setTab] = useState(initialTab);
-  const [pfState, setPfState] = useState(() => paymentService.getProvablyFairState());
-  const [clientSeedInput, setClientSeedInput] = useState(() => paymentService.getProvablyFairState().clientSeed);
-  const [spinReceipts, setSpinReceipts] = useState(() => paymentService.getSpinReceipts());
+  const [pfState, setPfState] = useState({
+    serverSeedHash: 'Sign in to view your committed server seed SHA-256 hash',
+    clientSeed: loadClientSeed(),
+    nonce: 0,
+    epoch: 1,
+    previousServerSeed: null,
+    previousServerSeedHash: null,
+  });
+  const [clientSeedInput, setClientSeedInput] = useState(() => loadClientSeed());
+  const [spinReceipts, setSpinReceipts] = useState([]);
   const [verifiedMap, setVerifiedMap] = useState({});
   const [seedFeedback, setSeedFeedback] = useState('');
   const activeSymbols = getSymbols(currencyMode);
 
   useEffect(() => {
-    if (isOpen) {
-      setTab(initialTab || 'symbols');
-      const freshPf = paymentService.getProvablyFairState();
-      setPfState(freshPf);
-      setClientSeedInput(freshPf.clientSeed);
-      setSpinReceipts(paymentService.getSpinReceipts());
-      setSeedFeedback('');
+    if (!isOpen) return;
+    setTab(initialTab || 'symbols');
+    const cSeed = loadClientSeed();
+    setClientSeedInput(cSeed);
+    setSeedFeedback('');
+    setVerifiedMap({});
+    if (!api.hasSession()) {
+      setPfState({
+        serverSeedHash: 'Sign in to view your server seed SHA-256 commitment',
+        clientSeed: cSeed,
+        nonce: 0,
+        epoch: 1,
+        previousServerSeed: null,
+        previousServerSeedHash: null,
+      });
+      setSpinReceipts([]);
+      return;
     }
+    let alive = true;
+    Promise.all([api.seed(), api.spinHistory()])
+      .then(([seedRes, histRes]) => {
+        if (!alive) return;
+        const c = seedRes?.commitment || {};
+        setPfState((prev) => ({
+          ...prev,
+          serverSeedHash: c.serverSeedHash || prev.serverSeedHash,
+          nonce: Math.max(0, (c.nextNonce || 1) - 1),
+          epoch: c.epoch || 1,
+          clientSeed: cSeed,
+        }));
+        setSpinReceipts(
+          (histRes?.spins || []).map((s) => ({
+            id: s.spinId,
+            nonce: s.nonce,
+            epoch: s.epoch,
+            currencyMode: s.currency,
+            betAmount: s.bet,
+            winAmount: s.win,
+            stops: s.stops || [],
+            clientSeed: s.clientSeed,
+            serverSeedHash: s.serverSeedHash,
+          }))
+        );
+      })
+      .catch(() => {});
+    return () => { alive = false; };
   }, [isOpen, initialTab]);
 
   if (!isOpen) return null;
 
   const handleSaveClientSeed = () => {
-    const updated = paymentService.setClientSeed(clientSeedInput);
-    setPfState(updated);
-    setClientSeedInput(updated.clientSeed);
-    setSeedFeedback('Client seed updated! All subsequent spins will use your custom entropy seed.');
+    const clean = String(clientSeedInput || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'pharaoh_seed';
+    try { sessionStorage.setItem(CLIENT_SEED_KEY, clean); } catch {}
+    setClientSeedInput(clean);
+    setPfState((prev) => ({ ...prev, clientSeed: clean }));
+    setSeedFeedback('Client seed saved! All subsequent server spins will include your custom client seed.');
   };
 
   const handleRotateServerSeed = async () => {
-    const rotated = await paymentService.rotateProvablyFairSeed(clientSeedInput);
-    setPfState(rotated);
-    setSpinReceipts(paymentService.getSpinReceipts());
-    setSeedFeedback(
-      `Server seed rotated! Previous Server Seed revealed (${String(rotated?.revealedServerSeed || '').slice(0, 16)}…) matching SHA-256 commitment ${String(rotated?.revealedServerSeedHash || '').slice(0, 16)}…`
-    );
+    if (!api.hasSession()) {
+      setSeedFeedback('Sign in first to rotate and reveal your committed server seed.');
+      return;
+    }
+    try {
+      const rot = await api.rotateSeed();
+      setPfState((prev) => ({
+        ...prev,
+        serverSeedHash: rot.next?.serverSeedHash || prev.serverSeedHash,
+        epoch: rot.next?.epoch || prev.epoch + 1,
+        nonce: 0,
+        previousServerSeed: rot.revealed?.serverSeed || null,
+        previousServerSeedHash: rot.revealed?.serverSeedHash || null,
+      }));
+      setSeedFeedback(
+        `Server seed rotated! Previous Server Seed revealed (${String(rot?.revealed?.serverSeed || '').slice(0, 16)}…) matching SHA-256 commitment ${String(rot?.revealed?.serverSeedHash || '').slice(0, 16)}…`
+      );
+    } catch (e) {
+      setSeedFeedback(e?.message || 'Unable to rotate server seed.');
+    }
   };
 
-  const handleVerifyReceipt = (receipt) => {
-    const heights = getReelHeights();
-    const res = paymentService.verifySpinReceipt(receipt, heights);
-    setVerifiedMap((prev) => ({ ...prev, [receipt.id]: res }));
+  const handleVerifyReceipt = async (receipt) => {
+    if (!api.hasSession()) return;
+    try {
+      const res = await api.verifySpin(receipt.id);
+      const v = res?.verification || {};
+      setVerifiedMap((prev) => ({
+        ...prev,
+        [receipt.id]: {
+          verified: Boolean(v.verifiable && v.valid),
+          reason: v.reason || null,
+          recomputedStops: v.recomputed?.stops || [],
+          recordedStops: receipt.stops || [],
+          computedHash: v.serverSeedHash || receipt.serverSeedHash,
+        },
+      }));
+    } catch (e) {
+      setVerifiedMap((prev) => ({
+        ...prev,
+        [receipt.id]: { verified: false, reason: e?.message || 'Verification failed.' },
+      }));
+    }
   };
 
   return (
@@ -385,7 +474,7 @@ export default function PaytableModal({ isOpen, onClose, level = 1, currencyMode
                                 <strong>
                                   {vResult.verified
                                     ? '✅ 100% CRYPTOGRAPHIC MATCH VERIFIED'
-                                    : '⚠️ Verification Mismatch'}
+                                    : vResult.reason || '⚠️ Verification Mismatch'}
                                 </strong>
                               </div>
                               <div>

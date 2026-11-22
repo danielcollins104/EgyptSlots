@@ -4,12 +4,27 @@
 const API_BASE = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE) || '';
 const TOKEN_KEY = 'dc_api_session_v1';
 
+const notifyAuthChanged = () => {
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('dc-api-auth-changed', { detail: { hasSession: Boolean(sessionStore.get()) } }));
+    }
+  } catch {}
+};
+
 export const sessionStore = {
   get() {
     try { return sessionStorage.getItem(TOKEN_KEY) || null; } catch { return null; }
   },
   set(token) {
     try { token ? sessionStorage.setItem(TOKEN_KEY, token) : sessionStorage.removeItem(TOKEN_KEY); } catch {}
+    notifyAuthChanged();
+  },
+  subscribe(cb) {
+    if (typeof window === 'undefined') return () => {};
+    const handler = (e) => cb(e.detail);
+    window.addEventListener('dc-api-auth-changed', handler);
+    return () => window.removeEventListener('dc-api-auth-changed', handler);
   },
 };
 
@@ -24,12 +39,13 @@ export class ApiError extends Error {
   }
 }
 
-async function request(method, path, body, { idempotent = false } = {}) {
+async function request(method, path, body, { idempotent = false, idempotencyKey = null } = {}) {
   const headers = { Accept: 'application/json' };
   const token = sessionStore.get();
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (idempotent) headers['Idempotency-Key'] = newKey();
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+  else if (idempotent) headers['Idempotency-Key'] = newKey();
   let res;
   try {
     res = await fetch(`${API_BASE}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -75,7 +91,16 @@ export const api = {
   redemptions: () => request('GET', '/api/redemptions'),
   cancelRedemption: (id) => request('POST', `/api/redemptions/${encodeURIComponent(id)}/cancel`, {}),
 
-  spin: (p) => request('POST', '/api/game/spin', p, { idempotent: true }),
+  spin: (p, idempotencyKey = null) =>
+    request('POST', '/api/game/spin', p, { idempotent: !idempotencyKey, idempotencyKey }),
+  gameState: () => request('GET', '/api/game/state'),
+  resolveBonus: (id, payload = {}) => request('POST', `/api/game/bonus/${encodeURIComponent(id)}/resolve`, payload),
+  seed: () => request('GET', '/api/game/seed'),
+  rotateSeed: () => request('POST', '/api/game/seed/rotate', {}),
+  spinHistory: () => request('GET', '/api/game/history'),
+  verifySpin: (id) => request('GET', `/api/game/verify/${encodeURIComponent(id)}`),
+  missions: () => request('GET', '/api/missions'),
+  claimMission: (payload) => request('POST', '/api/missions/claim', payload),
 
   admin: {
     get: (path) => request('GET', `/api/admin/${path}`),

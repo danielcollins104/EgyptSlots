@@ -1,155 +1,129 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Mail,
-  Smartphone,
   CheckCircle2,
   AlertCircle,
   Crown,
-  Zap,
   Gift,
+  ShieldCheck,
 } from 'lucide-react';
-import { authService } from '../services/authService';
+import { api, ApiError } from '../services/cashierApi';
 import { soundEngine } from '../audio/soundEngine';
 
+const US_STATES =
+  'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(
+    ' '
+  );
+
+/**
+ * Real server-backed Player Authentication Modal.
+ * Authenticates strictly against POST /api/auth/login and POST /api/auth/register.
+ * Never mints localStorage identities, balances, or guest tokens.
+ */
 export default function AuthModal({
   isOpen,
   onClose,
   onLoginSuccess,
-  reason = 'sc_toggle',
+  reason = 'spin_required',
+  entertainmentOnly = true,
 }) {
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register' | 'phone'
+  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
   const [nameInput, setNameInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
-  const [phoneInput, setPhoneInput] = useState('');
-  const [otpInput, setOtpInput] = useState('');
-  const [phoneStep, setPhoneStep] = useState('enter_phone');
+  const [dobInput, setDobInput] = useState('');
+  const [stateInput, setStateInput] = useState('');
+  const [agreeTerms, setAgreeTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successUser, setSuccessUser] = useState(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setErrorMsg('');
+      setSuccessUser(null);
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleClose = () => {
     soundEngine.playButtonClick(480);
     setErrorMsg('');
-    setPhoneStep('enter_phone');
-    onClose();
+    onClose?.();
   };
 
-  const ensureTermsAccepted = () => {
-    try {
-      localStorage.setItem('dc_terms_agreed', 'true');
-    } catch (_) {}
-  };
-
-  const handleAuthComplete = (user) => {
-    setSuccessUser(user);
-    soundEngine.playBigWinCelebration?.('mini');
-    setTimeout(() => {
-      if (onLoginSuccess) onLoginSuccess(user);
-      onClose();
-      setSuccessUser(null);
-    }, 750);
-  };
-
-  const handleGoogleLogin = async () => {
-    ensureTermsAccepted();
-    try {
-      soundEngine.playButtonClick(720);
-      setLoading(true);
-      setErrorMsg('');
-      const user = await authService.loginWithGoogle();
-      handleAuthComplete(user);
-    } catch (err) {
-      setErrorMsg(err.message || 'Google sign-in failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleAppleLogin = async () => {
-    ensureTermsAccepted();
-    try {
-      soundEngine.playButtonClick(740);
-      setLoading(true);
-      setErrorMsg('');
-      const user = await authService.loginWithApple();
-      handleAuthComplete(user);
-    } catch (err) {
-      setErrorMsg(err.message || 'Apple sign-in failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleQuickVipLogin = async () => {
-    ensureTermsAccepted();
-    try {
-      soundEngine.playButtonClick(880);
-      setLoading(true);
-      setErrorMsg('');
-      const user = await authService.loginAsVipGuest();
-      handleAuthComplete(user);
-    } catch (err) {
-      setErrorMsg(err.message || 'Quick login failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleEmailSubmit = async (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    ensureTermsAccepted();
+    soundEngine.playButtonClick(700);
+    setLoading(true);
+    setErrorMsg('');
+
     try {
-      soundEngine.playButtonClick(700);
-      setLoading(true);
-      setErrorMsg('');
-      const user = await authService.loginWithEmail(emailInput, passwordInput, nameInput);
-      handleAuthComplete(user);
+      let authRes;
+      if (authMode === 'register') {
+        if (!agreeTerms) {
+          throw new ApiError(
+            400,
+            'TERMS',
+            entertainmentOnly
+              ? 'Please confirm you are 18+ and accept the Terms of Service and Privacy Policy.'
+              : 'Please confirm you are 18+ and accept the Terms, Privacy Policy, and Official Rules.'
+          );
+        }
+        authRes = await api.register({
+          email: emailInput.trim(),
+          password: passwordInput,
+          name: nameInput.trim() || undefined,
+          dob: dobInput,
+          state: stateInput,
+        });
+      } else {
+        authRes = await api.login({
+          email: emailInput.trim(),
+          password: passwordInput,
+        });
+      }
+
+      // Hydrate authoritative user + server wallet balance immediately
+      const me = await api.me();
+      setSuccessUser(me.user || authRes.user);
+      soundEngine.playBigWinCelebration?.('mini');
+
+      setTimeout(() => {
+        onLoginSuccess?.(me);
+        onClose?.();
+        setSuccessUser(null);
+      }, 650);
     } catch (err) {
-      setErrorMsg(err.message || 'Email sign-in failed.');
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.message
+          : err?.message || 'Unable to authenticate with the server.'
+      );
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSendPhoneOtp = async (e) => {
-    e.preventDefault();
-    ensureTermsAccepted();
-    try {
-      soundEngine.playButtonClick(700);
-      setLoading(true);
-      setErrorMsg('');
-      const res = await authService.sendPhoneOtp(phoneInput);
-      setPhoneStep('enter_otp');
-      setOtpInput(res.demoHint || '777777');
-    } catch (err) {
-      setErrorMsg(err.message || 'Failed to send SMS code.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyPhoneOtp = async (e) => {
-    e.preventDefault();
-    ensureTermsAccepted();
-    try {
-      soundEngine.playButtonClick(760);
-      setLoading(true);
-      setErrorMsg('');
-      const user = await authService.verifyPhoneOtp(phoneInput, otpInput);
-      handleAuthComplete(user);
-    } catch (err) {
-      setErrorMsg(err.message || 'Invalid SMS code.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const subtitle =
+    reason === 'sc_spin' || reason === 'sc_toggle'
+      ? entertainmentOnly
+        ? 'Sign in to access your server-verified Gold Coins wallet'
+        : 'Sign in or create a free account for server-verified play'
+      : reason === 'spin_required'
+      ? 'Sign in or create a free account to spin with your server-verified wallet'
+      : 'Sign in or create your secure server-backed account';
 
   return (
-    <div className="sc-cashier-backdrop" onClick={handleClose} role="dialog" aria-modal="true">
+    <div
+      className="sc-cashier-backdrop"
+      onClick={handleClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Account Sign In"
+    >
       <div className="sc-auth-modal" onClick={(e) => e.stopPropagation()}>
         <header className="sc-cashier-header">
           <div className="sc-cashier-title-wrap">
@@ -157,12 +131,10 @@ export default function AuthModal({
               <Crown size={20} />
             </div>
             <div>
-              <h2 className="sc-cashier-title">VIP PLAYER SIGN IN</h2>
-              <p className="sc-cashier-subtitle">
-                {reason === 'sc_spin'
-                  ? 'Sign in to spin with Sweeps Coins (1 SC = $1.00 USD)'
-                  : 'Sign in or create a free account to unlock Sweeps Coins (SC)'}
-              </p>
+              <h2 className="sc-cashier-title">
+                {authMode === 'register' ? 'CREATE FREE ACCOUNT' : 'PLAYER SIGN IN'}
+              </h2>
+              <p className="sc-cashier-subtitle">{subtitle}</p>
             </div>
           </div>
 
@@ -180,154 +152,165 @@ export default function AuthModal({
           {successUser ? (
             <div className="sc-cashier-success-box">
               <CheckCircle2 size={48} className="sc-success-icon" />
-              <h3>Welcome, {String(successUser.name || 'VIP Player')}!</h3>
-              <p>Sweeps Coins (SC) Mode is now unlocked.</p>
+              <h3>Welcome, {String(successUser.name || successUser.email)}!</h3>
+              <p>Your server-verified wallet and provably fair session are active.</p>
             </div>
           ) : (
             <>
               <div className="sc-auth-bonus-banner">
                 <Gift size={18} className="sc-emerald-icon" />
                 <div>
-                  <strong>FREE WELCOME BONUS INCLUDED</strong>
-                  <span>100,000 Gold Coins + 10.00 FREE Sweeps Coins ($10 Value)</span>
+                  <strong>FREE SERVER-VERIFIED WELCOME BONUS</strong>
+                  <span>
+                    New accounts receive 10,000 Gold Coins in the secure ledger + daily free coins
+                  </span>
                 </div>
               </div>
 
               {errorMsg && (
-                <div className="sc-error-banner">
+                <div className="sc-error-banner" role="alert">
                   <AlertCircle size={16} />
                   <span>{errorMsg}</span>
                 </div>
               )}
 
-              {/* 1-Click Quick Sign-In Options */}
-              <div className="sc-auth-social-stack">
-                <button
-                  type="button"
-                  className="sc-auth-google-btn"
-                  onClick={handleGoogleLogin}
-                  disabled={loading}
-                >
-                  <svg viewBox="0 0 24 24" width="18" height="18">
-                    <path
-                      fill="#4285F4"
-                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.16 0 9.98 0 12s.45 3.84 1.25 5.42l4.03-3.15z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-                    />
-                  </svg>
-                  <span>Continue with Google</span>
-                </button>
-
-                <div className="sc-auth-social-row">
-                  <button
-                    type="button"
-                    className="sc-auth-apple-btn"
-                    onClick={handleAppleLogin}
-                    disabled={loading}
-                  >
-                    <span>Continue with Apple</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="sc-auth-vip-btn"
-                    onClick={handleQuickVipLogin}
-                    disabled={loading}
-                  >
-                    <Zap size={15} />
-                    <span>Instant Play (1-Click)</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="sc-auth-divider">
-                <span>OR SIGN IN WITH EMAIL / PHONE</span>
-              </div>
-
               <div className="sc-auth-mode-tabs">
                 <button
                   type="button"
-                  className={`sc-auth-mode-tab ${authMode !== 'phone' ? 'active' : ''}`}
+                  className={`sc-auth-mode-tab ${authMode === 'login' ? 'active' : ''}`}
                   onClick={() => {
                     setAuthMode('login');
                     setErrorMsg('');
                   }}
                 >
                   <Mail size={14} />
-                  <span>Email</span>
+                  <span>Sign In</span>
                 </button>
                 <button
                   type="button"
-                  className={`sc-auth-mode-tab ${authMode === 'phone' ? 'active' : ''}`}
+                  className={`sc-auth-mode-tab ${authMode === 'register' ? 'active' : ''}`}
                   onClick={() => {
-                    setAuthMode('phone');
+                    setAuthMode('register');
                     setErrorMsg('');
                   }}
                 >
-                  <Smartphone size={14} />
-                  <span>Mobile SMS</span>
+                  <Crown size={14} />
+                  <span>Create Free Account</span>
                 </button>
               </div>
 
-              {authMode !== 'phone' ? (
-                <form onSubmit={handleEmailSubmit} className="sc-auth-form">
-                  <input
-                    type="email"
-                    value={emailInput}
-                    onChange={(e) => setEmailInput(e.target.value)}
-                    placeholder="Email address (e.g. player@email.com)"
-                    className="sc-input"
-                  />
-                  <input
-                    type="password"
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="Password"
-                    className="sc-input"
-                  />
-                  <button type="submit" className="sc-submit-redeem-btn" disabled={loading}>
-                    {loading ? 'Signing In...' : 'Sign In & Unlock Sweeps Coins'}
-                  </button>
-                </form>
-              ) : phoneStep === 'enter_phone' ? (
-                <form onSubmit={handleSendPhoneOtp} className="sc-auth-form">
-                  <input
-                    type="tel"
-                    value={phoneInput}
-                    onChange={(e) => setPhoneInput(e.target.value)}
-                    placeholder="Mobile number (e.g. 555-234-5678)"
-                    className="sc-input"
-                  />
-                  <button type="submit" className="sc-submit-redeem-btn" disabled={loading}>
-                    Send Verification Code
-                  </button>
-                </form>
-              ) : (
-                <form onSubmit={handleVerifyPhoneOtp} className="sc-auth-form">
+              <form onSubmit={handleSubmit} className="sc-auth-form">
+                {authMode === 'register' && (
                   <input
                     type="text"
-                    maxLength={6}
-                    value={otpInput}
-                    onChange={(e) => setOtpInput(e.target.value)}
-                    placeholder="6-digit SMS code"
+                    value={nameInput}
+                    onChange={(e) => setNameInput(e.target.value)}
+                    placeholder="Display Name (optional)"
+                    maxLength={60}
+                    autoComplete="name"
                     className="sc-input"
                   />
-                  <button type="submit" className="sc-submit-redeem-btn" disabled={loading}>
-                    Verify &amp; Play Now
-                  </button>
-                </form>
-              )}
+                )}
+                <input
+                  type="email"
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder="Email address"
+                  autoComplete="email"
+                  required
+                  className="sc-input"
+                />
+                <input
+                  type="password"
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder={
+                    authMode === 'register' ? 'Password (10+ characters)' : 'Password'
+                  }
+                  autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                  minLength={authMode === 'register' ? 10 : 1}
+                  required
+                  className="sc-input"
+                />
+
+                {authMode === 'register' && (
+                  <>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <input
+                        type="date"
+                        aria-label="Date of birth"
+                        value={dobInput}
+                        onChange={(e) => setDobInput(e.target.value)}
+                        required
+                        className="sc-input"
+                        style={{ flex: '1 1 150px' }}
+                      />
+                      <select
+                        aria-label="State of residence"
+                        value={stateInput}
+                        onChange={(e) => setStateInput(e.target.value)}
+                        required
+                        className="sc-input"
+                        style={{ flex: '1 1 150px' }}
+                      >
+                        <option value="">State of residence</option>
+                        {US_STATES.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <label
+                      style={{
+                        display: 'flex',
+                        gap: 8,
+                        alignItems: 'flex-start',
+                        fontSize: '0.78rem',
+                        color: '#e8ddc4',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={agreeTerms}
+                        onChange={(e) => setAgreeTerms(e.target.checked)}
+                        style={{ width: 18, height: 18, flexShrink: 0, marginTop: 2 }}
+                      />
+                      <span>
+                        I am at least 18, I reside in the selected US state, and I accept the Terms
+                        of Service and Privacy Policy.
+                      </span>
+                    </label>
+                  </>
+                )}
+
+                <button type="submit" className="sc-submit-redeem-btn" disabled={loading}>
+                  {loading
+                    ? 'Verifying with server…'
+                    : authMode === 'register'
+                    ? 'Create Account & Play'
+                    : 'Sign In & Sync Wallet'}
+                </button>
+              </form>
+
+              <p
+                style={{
+                  marginTop: 12,
+                  fontSize: '0.74rem',
+                  color: '#c9bfa8',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <ShieldCheck size={14} color="#34d399" />
+                <span>
+                  All spins, balances, bonuses, and purchases are verified and recorded on our
+                  server ledger.
+                </span>
+              </p>
             </>
           )}
         </div>

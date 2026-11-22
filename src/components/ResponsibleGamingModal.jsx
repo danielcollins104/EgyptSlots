@@ -2,6 +2,7 @@ import Readable from './Readable';
 import React, { useState, useEffect } from 'react';
 import { X, ShieldAlert, Clock, DollarSign, CheckCircle2, AlertTriangle, HeartHandshake } from 'lucide-react';
 import { paymentService } from '../services/paymentService';
+import { api } from '../services/cashierApi';
 import { CASINO_BRAND } from '../config/slotConfig';
 
 export default function ResponsibleGamingModal({
@@ -50,11 +51,24 @@ export default function ResponsibleGamingModal({
     );
   };
 
-  const handleActivateCoolOff = (hours) => {
+  const handleActivateCoolOff = async (hours) => {
     const updated = paymentService.activateCoolOff(hours);
     setRgState(updated);
+    const days = Math.max(1, Math.ceil((Number(hours) || 24) / 24));
+    if (api.hasSession()) {
+      try {
+        const srv = await api.selfExclude(days);
+        setFeedbackMsg(
+          `Server-enforced Cool-Off / Self-Exclusion activated (${days} day${days > 1 ? 's' : ''}, until ${new Date(srv.until).toLocaleString()}). Spins and purchases are blocked on the server.`
+        );
+        return;
+      } catch (e) {
+        setFeedbackMsg(e?.message || 'Unable to save server self-exclusion.');
+        return;
+      }
+    }
     setFeedbackMsg(
-      `Voluntary Cool-Off activated for ${hours} hours (until ${new Date(updated.coolOffUntil).toLocaleString()}). Spins and deposits are paused.`
+      `Voluntary Cool-Off activated for ${hours} hours (until ${new Date(updated.coolOffUntil).toLocaleString()}). Sign in to enforce server-side self-exclusion.`
     );
   };
 

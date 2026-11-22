@@ -5,6 +5,7 @@ import { PaymentService } from './payments.js';
 import { CryptoGateway } from './crypto.js';
 import { RedemptionService } from './redemptions.js';
 import { SpinService } from './spin.js';
+import { MissionsService } from './missionsService.js';
 import { AdminService } from './admin.js';
 import { createSquareCatalog } from './squareCatalog.js';
 import { createNowPaymentsPayouts } from './nowpayments.js';
@@ -23,8 +24,9 @@ export function createFinanceWithDb({ db, env = {}, config: configOverrides = {}
   const gateway = new CryptoGateway({ db, payments, audit, config, rpcFactory });
   const nowpaymentsPayouts = createNowPaymentsPayouts({ config, fetchImpl });
   const redemptions = new RedemptionService({ db, ledger, audit, accounts, config, gateway, nowpaymentsPayouts });
-  const spins = new SpinService({ db, ledger, accounts, config });
+  const missions = new MissionsService({ db, ledger, accounts, audit, config });
+  const spins = new SpinService({ db, ledger, accounts, audit, missions, config });
   const squareCatalog = createSquareCatalog({ config, fetchImpl, audit });
   const admin = new AdminService({ db, ledger, audit, accounts, payments, redemptions, gateway, config, squareCatalog, nowpaymentsPayouts });
-  return { config, db, ledger, audit, accounts, payments, gateway, redemptions, spins, admin, squareCatalog, nowpaymentsPayouts };
+  return { config, db, ledger, audit, accounts, payments, gateway, redemptions, missions, spins, admin, squareCatalog, nowpaymentsPayouts };
 }

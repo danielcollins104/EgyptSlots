@@ -1,21 +1,25 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Zap, Flame, Sparkles, Trophy, Gem, ShieldAlert, Award, RotateCw } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
+import { api } from '../services/cashierApi';
 import PsdGoldNumber from './PsdGoldNumber';
 
 /**
  * WRATH OF THE GODS: CELESTIAL OVERLOAD BONUS ROUND
- * An electrifying, high-impact bonus round unlocked when Anubis & Bastet
- * reach Apex Overcharge and strike the winning combination with lightning and cosmic fire!
+ * Server-authoritative: resolves altar outcomes strictly via POST /api/game/bonus/:id/resolve.
  */
 export default function CelestialOverloadBonusModal({
   isOpen,
+  bonusSessionId = null,
   currentBet = 15,
   currencyMode = 'GC',
   onComplete,
 }) {
   const canvasRef = useRef(null);
   const animFrameRef = useRef(null);
+  const serverMetaRef = useRef(null);
+  const serverPicksRef = useRef([]);
+  const pickIdxRef = useRef(0);
 
   // 6 Celestial Altars
   const [altars, setAltars] = useState([]);
@@ -47,30 +51,15 @@ export default function CelestialOverloadBonusModal({
     [isSC]
   );
 
-  // Initialize or reset bonus round
+  // Initialize from server-authoritative bonus session
   useEffect(() => {
     if (!isOpen) return;
+    let cancelled = false;
+    serverMetaRef.current = null;
+    serverPicksRef.current = [];
+    pickIdxRef.current = 0;
 
-    const baseBet = Math.max(isSC ? 0.15 : 1, currentBet);
-    const altarTemplates = [
-      { id: 0, name: 'Eye of Ra', element: 'solar', mult: 1, bonusMult: 1, icon: '🔥', title: 'Solar Flare Altar' },
-      { id: 1, name: 'Anubis Scepter', element: 'lightning', mult: 1.5, bonusMult: 1, icon: '⚡', title: 'Thunderbolt Altar' },
-      { id: 2, name: 'Scarab of Eternity', element: 'solar', mult: 2, bonusMult: 1, icon: '🌟', title: 'Sunfire Scarab Altar' },
-      { id: 3, name: 'Bastet Claws', element: 'lightning', mult: 2.5, bonusMult: 1, icon: '⚡', title: 'Plasma Claw Altar' },
-      { id: 4, name: 'Ankh of Horus', element: 'solar', mult: 3, bonusMult: 1, icon: '✨', title: 'Celestial Ankh Altar' },
-      { id: 5, name: 'Apex Zenith Orb', element: 'cosmic', mult: 5, bonusMult: 2, icon: '👑', title: 'Zenith Grand Altar' },
-    ];
-
-    // Shuffle templates
-    const shuffled = [...altarTemplates].sort(() => Math.random() - 0.5).map((item, idx) => ({
-      ...item,
-      id: idx,
-      isRevealed: false,
-      winAmount: roundPrize(item.mult * baseBet),
-      isStriking: false,
-    }));
-
-    setAltars(shuffled);
+    setAltars([]);
     setPicksRemaining(3);
     setTotalPicksGranted(3);
     setTotalWinCoins(0);
@@ -83,12 +72,48 @@ export default function CelestialOverloadBonusModal({
     setFloatingCoinToasts([]);
     setAutoStrike(true);
     setCollectCountdown(4);
-    setBannerMessage(
-      '🎉 FREE MONEY CELEBRATION! ANUBIS & BASTET ARE AUTO-STRIKING SACRED ALTARS FOR GUARANTEED COINS & MULTIPLIERS!'
-    );
+    setBannerMessage('⚡ CONNECTING TO SERVER LEDGER TO UNSEAL SACRED ALTARS...');
 
     soundEngine.playBonusTrigger();
-  }, [isOpen, currentBet]);
+
+    (async () => {
+      if (!bonusSessionId || !api.hasSession()) {
+        onComplete?.({ totalWin: 0, balance: null, error: 'Bonus session requires server verification.' });
+        return;
+      }
+      try {
+        const res = await api.resolveBonus(bonusSessionId, { mode: 'celestial_overload' });
+        if (cancelled) return;
+        const b = res?.bonus;
+        const board = b?.result?.board || [];
+        const picks = b?.result?.picks || [];
+        serverMetaRef.current = { totalWin: b?.totalWin ?? 0, balance: b?.balance ?? null };
+        serverPicksRef.current = picks;
+        pickIdxRef.current = 0;
+
+        setAltars(
+          board.map((item, idx) => ({
+            ...item,
+            id: idx,
+            isRevealed: false,
+            winAmount: isSC ? Number(((item.winUnits || 0) / 100).toFixed(2)) : Math.round(item.winUnits || 0),
+            isStriking: false,
+          }))
+        );
+        setPicksRemaining(picks.length);
+        setTotalPicksGranted(picks.length);
+        setBannerMessage('⚡ SACRED ALTARS UNSEALED! ANUBIS & BASTET ARE STRIKING FOR SERVER-VERIFIED REWARDS!');
+      } catch (e) {
+        if (!cancelled) {
+          onComplete?.({ totalWin: 0, balance: null, error: e?.message || 'Unable to verify bonus round.' });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, bonusSessionId, isSC]);
 
   // Live Canvas Lightning & Fire Storm Particle System
   useEffect(() => {
@@ -244,54 +269,45 @@ export default function CelestialOverloadBonusModal({
     };
   }, [isOpen]);
 
-  // Altar Pick Handler
+  // Altar Pick Handler — reveals the next server-determined altar outcome
   const handleAltarPick = useCallback(
     (altarId, e) => {
       if (isCompleted || picksRemaining <= 0) return;
+      const serverPicks = serverPicksRef.current || [];
+      const pIdx = pickIdxRef.current;
+      if (pIdx >= serverPicks.length) return;
       const target = altars.find((a) => a.id === altarId);
       if (!target || target.isRevealed) return;
 
-      // Trigger Divine Lightning & Solar Fire Strike Animation
+      const sPick = serverPicks[pIdx];
+      pickIdxRef.current = pIdx + 1;
+
       soundEngine.playThunderStrike?.();
       setTimeout(() => soundEngine.playSolarFireball?.(), 140);
-
-      // Trigger visual strike (snappy 420ms explosion)
       setActiveStrikeEffect(altarId);
       setTimeout(() => setActiveStrikeEffect(null), 420);
 
-      // Elemental Resonance combo calculation
-      let isResonance = false;
-      let comboAddPicks = 0;
-      let comboAddMult = 0;
-
-      if (lastElement && (lastElement === target.element || target.element === 'cosmic' || lastElement === 'cosmic')) {
-        isResonance = true;
-        comboAddPicks = totalPicksGranted < 8 ? 1 : 0;
-        comboAddMult = 1;
-        if (comboAddPicks > 0) {
-          setTotalPicksGranted((prev) => prev + comboAddPicks);
-        }
+      const isResonance = Boolean(sPick.resonance);
+      if (isResonance) {
         setComboStreak((prev) => prev + 1);
         soundEngine.playBonusTrigger();
         setResonanceAlert(
-          comboAddPicks > 0
-            ? `⚡ ELEMENTAL RESONANCE! ${String(target.element).toUpperCase()} HARMONY AWARDS +1 EXTRA PICK & +1× MULTIPLIER SURGE!`
-            : `⚡ ELEMENTAL RESONANCE! ${String(target.element).toUpperCase()} HARMONY AWARDS +1× MULTIPLIER SURGE!`
+          `⚡ ELEMENTAL RESONANCE! ${String(sPick.element).toUpperCase()} HARMONY AWARDS +1× MULTIPLIER SURGE!`
         );
         setTimeout(() => setResonanceAlert(null), 3500);
       } else {
         setComboStreak(1);
       }
-      setLastElement(target.element);
+      setLastElement(sPick.element);
 
-      const nextPicks = picksRemaining - 1 + comboAddPicks;
+      const nextPicks = Math.max(0, serverPicks.length - (pIdx + 1));
       setPicksRemaining(nextPicks);
 
-      // Update altar state (cap multiplier at 5x to prevent runaway inflation)
-      const winWithMultiplier = roundPrize(target.winAmount * activeMultiplier);
-      const nextMultiplier = Math.min(5, activeMultiplier + (target.bonusMult || 1) + comboAddMult);
+      const winWithMultiplier = isSC
+        ? Number(((sPick.awardedUnits || 0) / 100).toFixed(2))
+        : Math.round(sPick.awardedUnits || 0);
+      const nextMultiplier = sPick.multiplier || activeMultiplier;
 
-      // Calculate spawn coordinates for floating toast
       const rect = e?.currentTarget?.getBoundingClientRect();
       const spawnX = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
       const spawnY = rect ? rect.top + rect.height / 2 : window.innerHeight / 2;
@@ -304,85 +320,54 @@ export default function CelestialOverloadBonusModal({
           text: `+${formatPrize(winWithMultiplier)}`,
           subtitle: isResonance
             ? '⚡ ELEMENTAL HARMONY SURGE!'
-            : `${String(target.name || 'ALTAR').toUpperCase()} WIN!`,
+            : `${String(sPick.name || target.name || 'ALTAR').toUpperCase()} WIN!`,
           x: spawnX,
           y: spawnY,
           isResonance,
         },
       ]);
-      setHudWinPulse({
-        id: toastId,
-        delta: winWithMultiplier,
-        multBoost: (target.bonusMult || 1) + comboAddMult,
-      });
-      setTimeout(() => {
-        setFloatingCoinToasts((prev) => prev.filter((item) => item.id !== toastId));
-      }, 1850);
-      setTimeout(() => {
-        setHudWinPulse((curr) => (curr?.id === toastId ? null : curr));
-      }, 1500);
+      setHudWinPulse({ id: toastId, delta: winWithMultiplier, multBoost: 1 });
+      setTimeout(() => setFloatingCoinToasts((prev) => prev.filter((item) => item.id !== toastId)), 1850);
+      setTimeout(() => setHudWinPulse((curr) => (curr?.id === toastId ? null : curr)), 1500);
 
       setAltars((prev) =>
         prev.map((a) =>
           a.id === altarId
-            ? { ...a, isRevealed: true, winAmount: winWithMultiplier }
+            ? { ...a, name: sPick.name || a.name, element: sPick.element || a.element, isRevealed: true, winAmount: winWithMultiplier }
             : a
         )
       );
 
-      setTotalWinCoins((prev) => roundPrize(prev + winWithMultiplier));
+      setTotalWinCoins((prev) =>
+        nextPicks <= 0 && serverMetaRef.current
+          ? serverMetaRef.current.totalWin
+          : roundPrize(prev + winWithMultiplier)
+      );
       setActiveMultiplier(nextMultiplier);
-
-      if (isResonance) {
-        setBannerMessage(
-          `🌟 ELEMENTAL HARMONY! ${String(target?.title || 'ALTAR').toUpperCase()} STRUCK: +${formatPrize(winWithMultiplier)} ${isSC ? 'SC' : 'COINS'}, +1 PICK & MULT BOOSTED TO ${nextMultiplier}×!`
-        );
-      } else {
-        setBannerMessage(
-          `⚡ ${String(target?.title || 'DIVINE ALTAR').toUpperCase()} STRUCK! +${formatPrize(winWithMultiplier)} ${isSC ? 'SC' : 'COINS'} AWARDED • MULTIPLIER BOOSTED TO ${nextMultiplier}×!`
-        );
-      }
-
-      // Play coin tick
+      setBannerMessage(
+        `⚡ ${String(sPick.name || target?.title || 'DIVINE ALTAR').toUpperCase()} STRUCK! +${formatPrize(winWithMultiplier)} ${isSC ? 'SC' : 'COINS'} • ${nextMultiplier}× MULTIPLIER!`
+      );
       soundEngine.playCoinTick(1);
 
-      const revealedCountAfter = altars.filter((a) => a.isRevealed || a.id === altarId).length;
       if (nextPicks <= 0) {
         setTimeout(() => {
           setIsCompleted(true);
           soundEngine.playWinCelebration('epic');
-          setBannerMessage(
-            '👑 CELESTIAL OVERLOAD COMPLETED! THE GODS BESTOW THEIR ULTIMATE BLESSINGS!'
-          );
+          setBannerMessage('👑 CELESTIAL OVERLOAD COMPLETED! SERVER-VERIFIED REWARD CREDITED!');
         }, 520);
-      } else if (revealedCountAfter >= altars.length) {
-        // Wave 2 Temple Awakening: unseal 6 fresh Celestial Altars when picks remain!
-        setTimeout(() => {
-          const baseBet = Math.max(isSC ? 0.15 : 1, currentBet);
-          setAltars((prev) =>
-            [...prev]
-              .sort(() => Math.random() - 0.5)
-              .map((item, idx) => ({
-                ...item,
-                id: idx,
-                isRevealed: false,
-                winAmount: roundPrize(item.mult * baseBet),
-                isStriking: false,
-              }))
-          );
-          soundEngine.playBonusTrigger();
-          setBannerMessage(
-            `🔥 BONUS WITHIN A BONUS: WAVE 2 TEMPLE AWAKENING! 6 FRESH ALTARS AT ${nextMultiplier}× MULTIPLIER!`
-          );
-        }, 450);
       }
     },
-    [altars, isCompleted, picksRemaining, totalPicksGranted, activeMultiplier, lastElement, currentBet, isSC, roundPrize, formatPrize]
+    [altars, isCompleted, picksRemaining, activeMultiplier, isSC, roundPrize, formatPrize]
   );
 
   const handleCollectPrize = () => {
     soundEngine.playButtonClick(660);
-    onComplete?.(totalWinCoins);
+    const meta = serverMetaRef.current;
+    onComplete?.({
+      totalWin: meta?.totalWin ?? 0,
+      balance: meta?.balance ?? null,
+      mode: 'celestial_overload',
+    });
   };
   collectFnRef.current = handleCollectPrize;
 

@@ -51,8 +51,8 @@ import {
   getTopHighSymbol,
   getRegularSymbols,
 } from './config/slotConfig';
-import { SWEEPSTAKES_CONFIG, calculateCustomPackage } from './config/sweepstakesConfig';
-import { paymentService } from './services/paymentService';
+import { SWEEPSTAKES_CONFIG } from './config/sweepstakesConfig';
+import { api, ApiError, sessionStore } from './services/cashierApi';
 import { soundEngine } from './audio/soundEngine';
 import SplashScreen from './components/SplashScreen';
 import WinCelebrationSplash from './components/WinCelebrationSplash';
@@ -60,7 +60,6 @@ import MajorIlluminationEffect from './components/MajorIlluminationEffect';
 import PsdGoldNumber from './components/PsdGoldNumber';
 import NeonKeyedImage from './components/NeonKeyedImage';
 import DcLogoPlaque from './components/DcLogoPlaque';
-import { authService } from './services/authService';
 import AmbientMusicBar from './components/AmbientMusicBar';
 import { ambientMusicEngine } from './audio/ambientMusicEngine';
 import AmbientAtmosphere from './components/AmbientAtmosphere';
@@ -72,9 +71,6 @@ import GuardianElementalFx from './components/GuardianElementalFx';
 import MissionsPanel from './components/MissionsPanel';
 import { useMissions } from './retention/useMissions';
 import PhaserReelEngine from './engine/PhaserReelEngine';
-import { slotMathEngine } from './engine/math/SlotMathEngine.js';
-import { spinPhysicalReels } from './engine/math/ReelStripModel.js';
-import { slotEventBus } from './engine/math/EventBus.js';
 import { assetPreloader } from './services/assetPreloader';
 import { smoothPerformance } from './plugins/smoothPerformancePlugin';
 import './App.css';
@@ -114,15 +110,86 @@ function setLowFetchPriorityRef(el) {
   }
 }
 
-function pickWeightedSymbol(pool, excludeExpanding = false) {
-  const filtered = excludeExpanding ? pool.filter((s) => !s.isExpanding) : pool;
-  const totalWeight = filtered.reduce((acc, s) => acc + s.weight, 0);
-  let r = Math.random() * totalWeight;
-  for (const sym of filtered) {
-    r -= sym.weight;
-    if (r <= 0) return sym;
+function buildSymbolLookup(currencyMode) {
+  const activeSymbols = getSymbols(currencyMode);
+  const symbolMap = new Map();
+  activeSymbols.forEach((s) => {
+    symbolMap.set(s.id, s);
+    if (s.isBonus) {
+      symbolMap.set('bonus_chest', s);
+      symbolMap.set('bonus_crest', s);
+    }
+    if (s.isExpanding) {
+      symbolMap.set('anubis', s);
+      symbolMap.set('wild_expand', s);
+    }
+  });
+  return { symbolMap, fallback: symbolMap.get('neon_10') || activeSymbols[0] };
+}
+
+function mapServerGridToSymbols(gridIds, currencyMode) {
+  const { symbolMap, fallback } = buildSymbolLookup(currencyMode);
+  return (gridIds || []).map((col) => col.map((id) => symbolMap.get(id) || fallback));
+}
+
+function mapServerWinsToUi(serverWins, currencyMode, scatterCount = 0, scatterWin = 0, scatterCells = []) {
+  const { symbolMap } = buildSymbolLookup(currencyMode);
+  const isSC = currencyMode === 'SC';
+  const wins = (serverWins || []).map((w) => {
+    const lineObj = PAYLINES.find((p) => p.id === w.lineId) || {
+      id: w.lineId || 1,
+      name: w.lineName || `Line ${w.lineId || 1}`,
+      rows: w.rows || [1, 1, 1, 1, 1],
+      color: '#ffd700',
+    };
+    const symObj = symbolMap.get(w.symbolId) || { id: w.symbolId, name: w.symbolName || w.symbolId };
+    const winAmt = w.win ?? 0;
+    return {
+      line: lineObj,
+      symbol: symObj,
+      matchCount: w.matchCount,
+      lineWin: winAmt,
+      lineWinSC: isSC ? winAmt : 0,
+      lineWinGC: isSC ? 0 : winAmt,
+      wildMultiplier: w.multiplier || 1,
+      isScatter: Boolean(w.isScatter),
+      cells: w.cells || [],
+    };
+  });
+  if (scatterCount >= 3 && scatterWin > 0) {
+    const bonusSym = getBonusSymbol(currencyMode);
+    wins.unshift({
+      line: {
+        id: 'BONUS',
+        name: `${scatterCount}× ${bonusSym?.name || 'Solar Scarab Scatters'}`,
+        rows: [1, 1, 1, 1, 1],
+        color: '#fbbf24',
+      },
+      symbol: bonusSym || { id: 'bonus_crest', name: '3D Solar Scarab Relic' },
+      matchCount: scatterCount,
+      lineWin: scatterWin,
+      lineWinSC: isSC ? scatterWin : 0,
+      lineWinGC: isSC ? 0 : scatterWin,
+      wildMultiplier: 1,
+      isScatter: true,
+      cells: scatterCells || [],
+    });
   }
-  return filtered[filtered.length - 1];
+  const winCoordSet = new Set();
+  wins.forEach((w) => (w.cells || []).forEach(([c, r]) => winCoordSet.add(`${c},${r}`)));
+  return { wins, winCoordSet };
+}
+
+function getActiveClientSeed() {
+  try {
+    const v = sessionStorage.getItem('dc_client_seed_v1');
+    if (v && /^[A-Za-z0-9_-]{1,64}$/.test(v)) return v;
+    const fresh = 'pharaoh_' + Math.random().toString(36).slice(2, 10);
+    sessionStorage.setItem('dc_client_seed_v1', fresh);
+    return fresh;
+  } catch {
+    return 'pharaoh_seed';
+  }
 }
 
 function generateInitialGrid() {
@@ -238,85 +305,20 @@ export default function App() {
     };
   }, [showSplash]);
 
-  // Player Authentication & VIP Verification for Sweeps Coins (SC)
-  const [currentUser, setCurrentUser] = useState(() => authService.getCurrentUser());
+  // Server-Authoritative Player Session, Wallet Balances & Store Mode
+  // Balances are NEVER read from or written to localStorage; the backend SQLite ledger is the sole authority.
+  const [currentUser, setCurrentUser] = useState(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authModalReason, setAuthModalReason] = useState('sc_toggle'); // 'sc_toggle' | 'sc_spin' | 'header_click'
-
-  // Sweepstakes Dual-Currency Economy Model (GC vs SC)
-  // Playing for SC requires VIP player login
-  const [currencyMode, setCurrencyMode] = useState(() => {
-    try {
-      const user = authService.getCurrentUser();
-      const userAcc = authService.getUserData(user?.id);
-      if (userAcc?.currencyMode === 'SC' && user) return 'SC';
-      const saved = localStorage.getItem('dc_casino_currency_mode');
-      if (saved === 'SC' && user) return 'SC';
-      return 'GC';
-    } catch {
-      return 'GC';
-    }
-  });
-
-  const [goldCoins, setGoldCoins] = useState(() => {
-    try {
-      const user = authService.getCurrentUser();
-      const userAcc = authService.getUserData(user?.id);
-      if (userAcc && typeof userAcc.goldCoins === 'number') {
-        return userAcc.goldCoins;
-      }
-      const saved = localStorage.getItem('dc_casino_gold_coins');
-      return saved !== null ? parseInt(saved, 10) : SWEEPSTAKES_CONFIG.defaultGoldCoins;
-    } catch {
-      return SWEEPSTAKES_CONFIG.defaultGoldCoins;
-    }
-  });
-
-  const [sweepsCoins, setSweepsCoins] = useState(() => {
-    try {
-      const user = authService.getCurrentUser();
-      const userAcc = authService.getUserData(user?.id);
-      let initialSC =
-        userAcc && typeof userAcc.sweepsCoins === 'number'
-          ? userAcc.sweepsCoins
-          : (() => {
-              const saved = localStorage.getItem('dc_casino_sweeps_coins');
-              return saved !== null ? parseFloat(saved) : SWEEPSTAKES_CONFIG.defaultSweepsCoins;
-            })();
-
-      // One-time repair for Guest -> VIP checkout race condition where sweepsCoins jumped to ~2000 SC
-      // after buying a $4.99 / $5.00 starter package
-      if (!localStorage.getItem('dc_sc_checkout_2000_fix_v1')) {
-        localStorage.setItem('dc_sc_checkout_2000_fix_v1', 'true');
-        const txHistory = paymentService.getTransactionHistory();
-        const purchases = (txHistory || []).filter((t) =>
-          String(t.type || '').toUpperCase().includes('PURCHASE')
-        );
-        const totalPurchasedSC = purchases.reduce(
-          (sum, t) => sum + Math.max(0, Number(t.sweepsCoins) || 0),
-          0
-        );
-        if (initialSC >= 500 && totalPurchasedSC < 500) {
-          const latestPurchaseSC = Number(purchases[0]?.sweepsCoins) || 0;
-          initialSC =
-            latestPurchaseSC > 0 && latestPurchaseSC < 500
-              ? Number(latestPurchaseSC.toFixed(2))
-              : totalPurchasedSC > 0
-              ? Number(totalPurchasedSC.toFixed(2))
-              : 5.0;
-          localStorage.setItem('dc_casino_sweeps_coins', initialSC.toFixed(2));
-          authService.saveUserData('usr_vip_high_roller', { sweepsCoins: initialSC });
-          authService.saveUserData(null, { sweepsCoins: initialSC });
-          if (user?.id) {
-            authService.saveUserData(user.id, { sweepsCoins: initialSC });
-          }
-        }
-      }
-      return initialSC;
-    } catch {
-      return SWEEPSTAKES_CONFIG.defaultSweepsCoins;
-    }
-  });
+  const [authModalReason, setAuthModalReason] = useState('spin_required');
+  const [entertainmentOnly, setEntertainmentOnly] = useState(true);
+  const [scPlayEnabled, setScPlayEnabled] = useState(false);
+  const [currencyMode, setCurrencyMode] = useState('GC');
+  const [goldCoins, setGoldCoins] = useState(0);
+  const [sweepsCoins, setSweepsCoins] = useState(0);
+  const [pendingBonusTrigger, setPendingBonusTrigger] = useState(null);
+  const [freeSpinsSessionId, setFreeSpinsSessionId] = useState(null);
+  const [celestialSessionId, setCelestialSessionId] = useState(null);
+  const isSpinRequestInFlightRef = useRef(false);
 
   const goldCoinsRef = useRef(goldCoins);
   const sweepsCoinsRef = useRef(sweepsCoins);
@@ -326,6 +328,19 @@ export default function App() {
   useEffect(() => {
     sweepsCoinsRef.current = sweepsCoins;
   }, [sweepsCoins]);
+
+  const applyServerBalance = useCallback((bal) => {
+    if (!bal) return;
+    if (typeof bal.gc === 'number') {
+      setGoldCoins(bal.gc);
+      goldCoinsRef.current = bal.gc;
+    }
+    if (typeof bal.sc === 'number') {
+      const cleanSc = Number(bal.sc.toFixed(2));
+      setSweepsCoins(cleanSc);
+      sweepsCoinsRef.current = cleanSc;
+    }
+  }, []);
 
   // Payment Modal State
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -347,79 +362,81 @@ export default function App() {
   const sessionSpinCountRef = useRef(0);
   const hasShownHotStreakPromoRef = useRef(false);
 
-  // Daily Login Reward, Streak & VIP Loyalty Progression State
-  const [canClaimDaily, setCanClaimDaily] = useState(() => authService.canClaimDailyReward(currentUser?.id));
-  const [vipProg, setVipProg] = useState(() => authService.getVipProgression(currentUser?.id));
+  // Server-authoritative Daily Reward, Streak & VIP Loyalty Progression
+  const [canClaimDaily, setCanClaimDaily] = useState(false);
+  const [vipProg, setVipProg] = useState({
+    level: 1,
+    tierName: 'BRONZE INITIATE',
+    xp: 0,
+    progressPct: 0,
+    dailyStreak: 0,
+  });
 
-  useEffect(() => {
-    setCanClaimDaily(authService.canClaimDailyReward(currentUser?.id));
-    setVipProg(authService.getVipProgression(currentUser?.id));
-  }, [currentUser]);
-
-  const handleClaimDailyBonus = () => {
-    const res = authService.claimDailyReward(currentUser?.id);
-    if (res.success) {
-      const nextGC = Math.max(res.goldCoins, (goldCoinsRef.current || 0) + (res.addedGC || 5000));
-      const nextSC = Number(Math.max(res.sweepsCoins, (sweepsCoinsRef.current || 0) + (res.addedSC || 0.5)).toFixed(2));
-      setGoldCoins(nextGC);
-      setSweepsCoins(nextSC);
-      goldCoinsRef.current = nextGC;
-      sweepsCoinsRef.current = nextSC;
-      authService.saveUserData(currentUser?.id, { goldCoins: nextGC, sweepsCoins: nextSC });
-      if (res.addedSC > 0) {
-        paymentService.recordBonusScGranted(res.addedSC);
-      }
+  const handleClaimDailyBonus = async () => {
+    if (!api.hasSession()) {
+      setAuthModalReason('header_click');
+      setAuthModalOpen(true);
+      return;
+    }
+    try {
+      const res = await api.dailyFree();
+      applyServerBalance(res.balance);
       setCanClaimDaily(false);
-      setVipProg(authService.getVipProgression(currentUser?.id));
-      const streakLabel = res.streakDays > 1 ? ` (🔥 DAY ${res.streakDays} STREAK!)` : '';
-      setFloatingWinText(`🎁 +${(res.addedGC || 5000).toLocaleString()} GC & +$${(res.addedSC || 0.5).toFixed(2)} SC!`);
+      const addedGC = res.granted?.gc || 0;
+      const addedSC = res.granted?.sc || 0;
+      const streakDays = res.granted?.streakDays || 1;
+      setVipProg((prev) => ({ ...prev, dailyStreak: streakDays }));
+      const streakLabel = streakDays > 1 ? ` (🔥 DAY ${streakDays} STREAK!)` : '';
+      const parts = [];
+      if (addedGC > 0) parts.push(`+${addedGC.toLocaleString()} GC`);
+      if (addedSC > 0) parts.push(`+$${addedSC.toFixed(2)} SC`);
+      setFloatingWinText(`🎁 ${parts.join(' & ')}!`);
       setFloatingWinKey((k) => k + 1);
-      setStatusMessage(
-        `DAILY BONUS CLAIMED${streakLabel}! +${(res.addedGC || 5000).toLocaleString()} GC & +$${(res.addedSC || 0.5).toFixed(2)} FREE SC ADDED TO YOUR VAULT!`
-      );
+      setStatusMessage(`DAILY BONUS CLAIMED${streakLabel}! ${parts.join(' & ')} CREDITED TO YOUR SERVER LEDGER!`);
       soundEngine.playWinCelebration(false);
-    } else {
-      setStatusMessage('DAILY BONUS ALREADY CLAIMED TODAY. PLEASE CHECK BACK TOMORROW!');
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'ALREADY_CLAIMED') {
+        setCanClaimDaily(false);
+        setStatusMessage('DAILY BONUS ALREADY CLAIMED TODAY. PLEASE CHECK BACK TOMORROW!');
+      } else if (err instanceof ApiError && err.status === 401) {
+        setAuthModalReason('header_click');
+        setAuthModalOpen(true);
+      } else {
+        setStatusMessage(err?.message || 'Unable to claim daily bonus right now.');
+      }
     }
   };
 
-  // Daily Missions & Retention Engine (uses the same wallet credit path as handleClaimDailyBonus)
+  // Server-authoritative Daily Missions & Retention Engine
   const [missionsModalOpen, setMissionsModalOpen] = useState(false);
   const handleMissionAward = useCallback(
-    ({ gc = 0, sc = 0 } = {}) => {
+    ({ gc = 0, sc = 0, balance = null } = {}) => {
+      if (balance) applyServerBalance(balance);
       const addedGC = Math.max(0, Math.round(Number(gc) || 0));
       const addedSC = Number(Math.max(0, Number(sc) || 0).toFixed(2));
-      const nextGC = (goldCoinsRef.current || 0) + addedGC;
-      const nextSC = Number(((sweepsCoinsRef.current || 0) + addedSC).toFixed(2));
-      if (addedGC > 0) {
-        setGoldCoins(nextGC);
-        goldCoinsRef.current = nextGC;
-        try { localStorage.setItem('dc_casino_gold_coins', String(nextGC)); } catch {}
-      }
-      if (addedSC > 0) {
-        setSweepsCoins(nextSC);
-        sweepsCoinsRef.current = nextSC;
-        try { localStorage.setItem('dc_casino_sweeps_coins', nextSC.toFixed(2)); } catch {}
-        paymentService.recordBonusScGranted(addedSC);
-      }
-      authService.saveUserData(currentUser?.id, { goldCoins: nextGC, sweepsCoins: nextSC });
       const parts = [];
       if (addedGC > 0) parts.push(`+${addedGC.toLocaleString()} GC`);
       if (addedSC > 0) parts.push(`+$${addedSC.toFixed(2)} SC`);
       if (parts.length > 0) {
         setFloatingWinText(`📜 DECREE CLAIMED ${parts.join(' & ')}!`);
         setFloatingWinKey((k) => k + 1);
-        setStatusMessage(`📜 DAILY ROYAL DECREE CLAIMED! ${parts.join(' & ')} ADDED TO YOUR VAULT!`);
+        setStatusMessage(`📜 DAILY ROYAL DECREE CLAIMED! ${parts.join(' & ')} CREDITED TO YOUR SERVER LEDGER!`);
       }
     },
-    [currentUser?.id]
+    [applyServerBalance]
   );
   const missions = useMissions({
     userId: currentUser?.id,
+    entertainmentOnly,
     onAward: handleMissionAward,
+    onAuthRequired: () => {
+      setMissionsModalOpen(false);
+      setAuthModalReason('header_click');
+      setAuthModalOpen(true);
+    },
   });
-  const missionsRecordSpinRef = useRef(missions.recordSpin);
-  missionsRecordSpinRef.current = missions.recordSpin;
+  const missionsRecordSpinRef = useRef(missions.applyServerView);
+  missionsRecordSpinRef.current = missions.applyServerView;
   const claimableMissionsCount =
     missions.view.list.filter((m) => m.complete && !m.claimed).length +
     (missions.view.trioReady ? 1 : 0);
@@ -841,40 +858,30 @@ export default function App() {
   const handleStartFreeSpinsFromGuardians = useCallback(() => {
     setGuardianBonusCelebrationOpen(false);
     setMajorIlluminationActive(false);
-    // Reset guardian charges to 0 so the player can build them up again
-    triggerAnubisPowerUp(0);
-    triggerBastetPowerUp(0);
-    nextPowerUpGuardianRef.current = 'anubis';
-    setNextPowerUpGuardian('anubis');
-
-    // Launch 6 calibrated celestial free spins from Guardian Overcharge
+    if (!pendingBonusTrigger?.sessionId) return;
     setAutoPlayCount(0);
-    setFreeSpinsCount(6);
+    setFreeSpinsSessionId(pendingBonusTrigger.sessionId);
+    setFreeSpinsCount(pendingBonusTrigger.initialSpins || 6);
     setFreeSpinsOpen(true);
     soundEngine.playBonusTrigger?.();
-  }, [triggerAnubisPowerUp, triggerBastetPowerUp]);
+  }, [pendingBonusTrigger]);
 
   const handleEnterBonusVaultFromGuardians = useCallback(() => {
     setGuardianBonusCelebrationOpen(false);
     setMajorIlluminationActive(false);
-    // Reset guardian charges
-    triggerAnubisPowerUp(0);
-    triggerBastetPowerUp(0);
-    nextPowerUpGuardianRef.current = 'anubis';
-    setNextPowerUpGuardian('anubis');
-
-    // Launch 3D Treasure Vault with balanced picks and 1x starting multiplier
+    if (!pendingBonusTrigger?.sessionId) return;
     setAutoPlayCount(0);
     setBonusSession({
-      triggerReason: 'Guardian Apex Overcharge 3D Vault',
-      initialPicks: 5,
-      wheelSpins: 3,
-      startingMultiplier: 2,
+      sessionId: pendingBonusTrigger.sessionId,
+      triggerReason: pendingBonusTrigger.triggerReason || 'Guardian Apex Overcharge 3D Vault',
+      initialPicks: pendingBonusTrigger.initialPicks || 5,
+      wheelSpins: pendingBonusTrigger.wheelSpins || 3,
+      startingMultiplier: pendingBonusTrigger.startingMultiplier || 2,
       scatterWinCoins: 0,
-      defaultGame: 'doors',
+      defaultGame: pendingBonusTrigger.defaultGame || 'doors',
     });
     soundEngine.playBonusTrigger?.();
-  }, [triggerAnubisPowerUp, triggerBastetPowerUp]);
+  }, [pendingBonusTrigger]);
 
   const [guardianMartialMove, setGuardianMartialMove] = useState(null);
   const [guardianStrikeEvent, setGuardianStrikeEvent] = useState(null);
@@ -979,64 +986,86 @@ export default function App() {
   const coinValue = currencyMode === 'SC' ? lineBetSC : 1.0;
   const currentTheme = COLOR_PALETTES[neonThemeIdx % COLOR_PALETTES.length];
 
-  const handleLaunchCelestialOverload = useCallback((existingBonusCoins = 0) => {
-    if (existingBonusCoins > 0) {
-      if (currencyMode === 'SC') {
-        setSweepsCoins((prev) => {
-          const next = Number((prev + existingBonusCoins).toFixed(2));
-          sweepsCoinsRef.current = next;
-          try {
-            localStorage.setItem('dc_casino_sweeps_coins', next.toFixed(2));
-          } catch {}
-          return next;
-        });
-      } else {
-        setGoldCoins((prev) => {
-          const next = prev + existingBonusCoins;
-          goldCoinsRef.current = next;
-          try {
-            localStorage.setItem('dc_casino_gold_coins', String(next));
-          } catch {}
-          return next;
-        });
-      }
-      setLastWinCoins(existingBonusCoins);
-    }
+  const handleLaunchCelestialOverload = useCallback(() => {
+    if (!pendingBonusTrigger?.sessionId) return;
     setBonusSession(null);
     setGuardianBonusCelebrationOpen(false);
     setMajorIlluminationActive(false);
     setAutoPlayCount(0);
-    setCelestialBonusBet(currentBet || 15);
+    setCelestialSessionId(pendingBonusTrigger.sessionId);
+    setCelestialBonusBet(pendingBonusTrigger.bet || currentBet || 15);
     setCelestialBonusOpen(true);
     soundEngine.playBonusTrigger?.();
-  }, [currencyMode, currentBet]);
+  }, [pendingBonusTrigger, currentBet]);
 
-  // Sync balances and currencyMode to localStorage
-  useEffect(() => {
+  // Authoritative Server Synchronization: loads user, wallet balance, progression, VIP & active bonus session.
+  // Zero localStorage trust — server SQLite ledger is the single source of truth.
+  const syncFromServer = useCallback(async () => {
+    if (!api.hasSession()) {
+      setCurrentUser(null);
+      setGoldCoins(0);
+      goldCoinsRef.current = 0;
+      setSweepsCoins(0);
+      sweepsCoinsRef.current = 0;
+      setCanClaimDaily(false);
+      setPendingBonusTrigger(null);
+      setCurrencyMode('GC');
+      return null;
+    }
     try {
-      localStorage.setItem('dc_casino_currency_mode', currencyMode);
-    } catch {}
-  }, [currencyMode]);
+      const [meRes, stateRes] = await Promise.all([api.me(), api.gameState()]);
+      const u = meRes?.user || null;
+      const st = stateRes?.state || null;
+      setCurrentUser(u);
+      applyServerBalance(st?.balance || meRes?.balance);
+      if (typeof meRes?.entertainmentOnly === 'boolean') setEntertainmentOnly(meRes.entertainmentOnly);
+      if (typeof meRes?.scPlayEnabled === 'boolean') {
+        setScPlayEnabled(meRes.scPlayEnabled);
+        if (!meRes.scPlayEnabled) setCurrencyMode('GC');
+      }
+      if (st) {
+        setBonusMeter(st.bonusMeter ?? 0);
+        setAnubisCharge(st.anubisCharge ?? 1);
+        anubisChargeRef.current = st.anubisCharge ?? 1;
+        setBastetCharge(st.bastetCharge ?? 1);
+        bastetChargeRef.current = st.bastetCharge ?? 1;
+        setNextPowerUpGuardian(st.nextGuardian || 'anubis');
+        nextPowerUpGuardianRef.current = st.nextGuardian || 'anubis';
+        setCanClaimDaily(Boolean(st.canClaimDaily));
+        if (st.vip) {
+          setVipProg({ ...st.vip, dailyStreak: st.dailyStreak || 0 });
+        }
+        setPendingBonusTrigger(st.activeBonusSession || null);
+      }
+      return meRes;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setCurrentUser(null);
+        setGoldCoins(0);
+        goldCoinsRef.current = 0;
+        setSweepsCoins(0);
+        sweepsCoinsRef.current = 0;
+        setCurrencyMode('GC');
+      }
+      return null;
+    }
+  }, [applyServerBalance]);
 
+  // Boot: fetch public store mode and hydrate active authenticated session if present
   useEffect(() => {
-    const timer = setTimeout(() => {
-      try {
-        localStorage.setItem('dc_casino_gold_coins', String(goldCoins));
-        authService.saveUserData(currentUser?.id, { goldCoins });
-      } catch {}
-    }, 220);
-    return () => clearTimeout(timer);
-  }, [goldCoins, currentUser]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      try {
-        localStorage.setItem('dc_casino_sweeps_coins', sweepsCoins.toFixed(2));
-        authService.saveUserData(currentUser?.id, { sweepsCoins });
-      } catch {}
-    }, 220);
-    return () => clearTimeout(timer);
-  }, [sweepsCoins, currentUser]);
+    api.packages()
+      .then((d) => {
+        if (typeof d?.entertainmentOnly === 'boolean') {
+          setEntertainmentOnly(d.entertainmentOnly);
+          if (d.entertainmentOnly) setCurrencyMode('GC');
+        }
+      })
+      .catch(() => {});
+    syncFromServer();
+    return sessionStore.subscribe(() => {
+      syncFromServer();
+    });
+  }, [syncFromServer]);
 
   // Dynamically sync browser document title to the active theme
   useEffect(() => {
@@ -1044,53 +1073,6 @@ export default function App() {
       document.title = CASINO_BRAND.pageTitle;
     }
   }, []);
-
-  // Strip legacy '?payment=...' param only (preserve '?payment_success=true&pkg=...' for the return handler below)
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.has('payment') && !params.has('payment_success')) {
-        window.history.replaceState({}, document.title, window.location.pathname);
-      }
-    } catch (_) {}
-  }, []);
-
-  // VIP Player Authentication Listener: auto-react to login/logout events & preserve any higher Guest session winnings
-  useEffect(() => {
-    const unsubscribe = authService.onAuthStateChanged((user) => {
-      setCurrentUser(user);
-      const acc = authService.getUserData(user?.id);
-      if (acc) {
-        const mergedGC = user
-          ? Math.max(Number(acc.goldCoins) || 0, Number(goldCoinsRef.current) || 0)
-          : Number(acc.goldCoins) || 0;
-        const mergedSC = user
-          ? Number(Math.max(Number(acc.sweepsCoins) || 0, Number(sweepsCoinsRef.current) || 0).toFixed(2))
-          : Number(acc.sweepsCoins) || 0;
-        setGoldCoins(mergedGC);
-        goldCoinsRef.current = mergedGC;
-        setSweepsCoins(mergedSC);
-        sweepsCoinsRef.current = mergedSC;
-        if (user && (mergedGC !== acc.goldCoins || mergedSC !== acc.sweepsCoins)) {
-          authService.saveUserData(user.id, { goldCoins: mergedGC, sweepsCoins: mergedSC });
-        }
-        if (user && acc.currencyMode) {
-          setCurrencyMode(acc.currencyMode);
-        } else if (!user) {
-          setCurrencyMode('GC');
-        }
-      }
-      setVipProg(authService.getVipProgression(user?.id));
-      if (!user && currencyMode === 'SC') {
-        setCurrencyMode('GC');
-        setStatusMessage('GUEST SESSION • SWITCHED TO SOCIAL GOLD COINS (GC).');
-      } else if (user) {
-        setStatusMessage(`WELCOME BACK, ${String(user?.name || 'VIP Player').toUpperCase()}! VIP ACCOUNT DATA RESTORED.`);
-      }
-    });
-    return unsubscribe;
-  }, [currencyMode]);
 
   // Ambient Flow Music: Auto-start on first interaction & sync with master mute
   useEffect(() => {
@@ -1127,193 +1109,6 @@ export default function App() {
     setMuted(next);
     soundEngine.setMuted(next);
   };
-
-  /**
-   * Hardened, 100% Authentic Slot Win Evaluator:
-   *  1. Evaluates all 15 paylines strictly left-to-right starting at Reel 1 (c = 0).
-   *  2. Bonus Scatter symbols (`sym.isBonus`) NEVER pay on paylines and Wilds NEVER substitute for Scatters.
-   *  3. On each payline, evaluates both:
-   *     - Any pure-wild prefix starting at Reel 1 (`pureWildCount >= 3`), AND
-   *     - The first non-wild regular symbol chain starting at Reel 1 (`regMatchCount >= 3`),
-   *     awarding whichever valid combination pays higher.
-   *  4. Evaluates 3+ `isBonus` Scatter symbols anywhere on the 5×3 grid (awards Scatter payout + Bonus Game).
-   */
-  const evaluateGridWins = useCallback(
-    (
-      finalGrid,
-      betLevel = 1,
-      stripMetadata = {},
-      activeLinesCount = selectedLines,
-      effectiveLineBet = (currencyMode === 'SC' ? lineBetSC : lineBetGC)
-    ) => {
-      const numLines = activeLinesCount || selectedLines || 15;
-      const isSC = currencyMode === 'SC';
-      const effSC =
-        isSC && typeof effectiveLineBet === 'number' && effectiveLineBet > 0
-          ? effectiveLineBet
-          : lineBetSC;
-      const effGC =
-        !isSC && typeof effectiveLineBet === 'number' && effectiveLineBet > 0
-          ? effectiveLineBet
-          : lineBetGC;
-      const outcome = slotMathEngine.evaluateGrid(finalGrid, 1, stripMetadata, numLines);
-
-      // Map outcome to UI-compatible format with explicit cell coordinates and dual-currency figures
-      const wins = outcome.winningLines.map((wl) => {
-        // Find original symbol object from grid for UI rendering
-        let symObj = null;
-        for (let c = 0; c < COLS; c++) {
-          for (let r = 0; r < ROWS; r++) {
-            if (finalGrid[c][r]?.id === wl.symbolId) {
-              symObj = finalGrid[c][r];
-              break;
-            }
-          }
-          if (symObj) break;
-        }
-        const winCells =
-          wl.cells ||
-          Array.from({ length: wl.matchCount }, (_, c) => [c, wl.line.rows[c]]);
-
-        // Each line win pays base payout * wild multiplier * per-line bet
-        const lineWinSC = Number((wl.lineWin * effSC).toFixed(2));
-        const lineWinGC = Math.round(wl.lineWin * effGC);
-
-        return {
-          line: wl.line,
-          symbol: symObj || { id: wl.symbolId, name: wl.symbolName },
-          matchCount: wl.matchCount,
-          lineWin: isSC ? lineWinSC : lineWinGC,
-          lineWinSC,
-          lineWinGC,
-          wildMultiplier: wl.multiplier,
-          isScatter: false,
-          cells: winCells,
-        };
-      });
-
-      if (outcome.scatterCount >= 3) {
-        let bonusSym = null;
-        for (let c = 0; c < COLS; c++) {
-          for (let r = 0; r < ROWS; r++) {
-            if (finalGrid[c][r]?.isBonus) {
-              bonusSym = finalGrid[c][r];
-              break;
-            }
-          }
-          if (bonusSym) break;
-        }
-        const scatterCells =
-          outcome.scatterPositions && outcome.scatterPositions.length > 0
-            ? outcome.scatterPositions.map((p) => [p.col, p.row])
-            : [];
-        if (scatterCells.length === 0) {
-          for (let c = 0; c < COLS; c++) {
-            for (let r = 0; r < ROWS; r++) {
-              if (finalGrid[c][r]?.isBonus) scatterCells.push([c, r]);
-            }
-          }
-        }
-        const scatterWinSC = Number((outcome.scatterWin * effSC).toFixed(2));
-        const scatterWinGC = Math.round(outcome.scatterWin * effGC);
-        wins.unshift({
-          line: {
-            id: 'BONUS',
-            name: `${outcome.scatterCount}× ${bonusSym?.name || 'Solar Scarab Scatters'}`,
-            rows: [1, 1, 1, 1, 1],
-            color: '#fbbf24',
-          },
-          symbol: bonusSym || { id: 'bonus_crest', name: '3D Solar Scarab Relic' },
-          matchCount: outcome.scatterCount,
-          lineWin: isSC ? scatterWinSC : scatterWinGC,
-          lineWinSC: scatterWinSC,
-          lineWinGC: scatterWinGC,
-          wildMultiplier: 1,
-          isScatter: true,
-          cells: scatterCells,
-        });
-      }
-
-      // Exact sum of rounded line wins + scatter win guarantees displayed paylines always sum to totalWinCoins
-      const totalWinCoins = isSC
-        ? Number(wins.reduce((acc, w) => acc + (w.lineWinSC || 0), 0).toFixed(2))
-        : wins.reduce((acc, w) => acc + (w.lineWinGC || 0), 0);
-
-      const scatterWinCoins = isSC
-        ? Number((outcome.scatterWin * effSC).toFixed(2))
-        : Math.round(outcome.scatterWin * effGC);
-
-      return {
-        wins,
-        winCoordSet: new Set(outcome.winningCells),
-        totalCoinsWon: totalWinCoins,
-        bonusCount: outcome.scatterCount,
-        scatterWinCoins,
-        meterChargesEarned: outcome.meterChargesEarned,
-        winCategory: outcome.winCategory,
-        isLDW: outcome.isLDW,
-        nearMiss: outcome.nearMiss,
-        outcome,
-      };
-    },
-    [currencyMode, lineBetSC, lineBetGC, selectedLines]
-  );
-
-  const computeCandyCrushCascade = useCallback(
-    (currentGrid, cellsToExplode, expandedCols = [], activeCurrencyMode = currencyMode) => {
-      const explodeSet = new Set((cellsToExplode || []).map(([c, r]) => `${c},${r}`));
-      const regs = getRegularSymbols(activeCurrencyMode);
-      const topHigh = getTopHighSymbol(activeCurrencyMode);
-      // Exclude Wilds and Guardian Awakeners from cascade drop pool so cascades drop standard symbols
-      const dropPool = regs.filter(
-        (s) => s && !s.isExpanding && !s.isBonus && !s.isWild && !s.isGuardianAwakener
-      );
-
-      const cascadedGrid = [];
-      const rowDropFromByCol = [];
-
-      for (let c = 0; c < COLS; c++) {
-        const colSyms = currentGrid?.[c] || [topHigh, topHigh, topHigh];
-        if (expandedCols && expandedCols[c]) {
-          cascadedGrid[c] = [...colSyms];
-          rowDropFromByCol[c] = [0, 1, 2];
-          continue;
-        }
-
-        const survivors = [];
-        let explodedCount = 0;
-        for (let r = 0; r < ROWS; r++) {
-          if (explodeSet.has(`${c},${r}`)) {
-            explodedCount++;
-          } else {
-            survivors.push({ sym: colSyms[r], origRow: r });
-          }
-        }
-
-        if (explodedCount === 0) {
-          cascadedGrid[c] = [...colSyms];
-          rowDropFromByCol[c] = [0, 1, 2];
-          continue;
-        }
-
-        const newTopCells = [];
-        for (let i = 0; i < explodedCount; i++) {
-          const picked = pickWeightedSymbol(dropPool, true) || regs[0] || topHigh;
-          newTopCells.push({
-            sym: picked,
-            origRow: -explodedCount + i,
-          });
-        }
-
-        const combined = [...newTopCells, ...survivors];
-        cascadedGrid[c] = combined.map((item) => item.sym);
-        rowDropFromByCol[c] = combined.map((item) => item.origRow);
-      }
-
-      return { cascadedGrid, rowDropFromByCol };
-    },
-    [currencyMode]
-  );
 
   const handleColumnStop = useCallback(
     (colIdx, didExpand, targetSymbols, rareTileHit = null, hasSpecialSlam = false) => {
@@ -1464,110 +1259,59 @@ export default function App() {
     setIsSpinning(false);
 
     const pending = pendingSpinRef.current;
-    if (!pending) {
+    if (!pending || !pending.serverSpin) {
       return;
     }
 
-    const { nextGrid, activeLevel, spinBet, lineBet, linesCount, forcedMode, stripMetadata } = pending;
-    const {
-      wins,
-      winCoordSet,
-      totalCoinsWon,
-      bonusCount,
-      scatterWinCoins,
-      meterChargesEarned,
-      winCategory,
-      isLDW,
-      nearMiss,
-    } = evaluateGridWins(nextGrid, activeLevel, stripMetadata || {}, linesCount || selectedLines, lineBet);
-
-    // Update the 3D Bonus Collector Meter
-    let meterTriggeredBonus = false;
-    setBonusMeter((prev) => {
-      const nextVal = prev + meterChargesEarned;
-      if (nextVal >= BONUS_METER_GOAL && bonusCount < 3) {
-        meterTriggeredBonus = true;
-        return BONUS_METER_GOAL;
-      }
-      return Math.min(BONUS_METER_GOAL, nextVal);
-    });
-
-    const isSC = currencyMode === 'SC';
-    const finalWin = totalCoinsWon;
-    const finalScatterWin = scatterWinCoins;
-
-    // Record Provably Fair Cryptographic Spin Receipt & Session Reality Check Metrics
-    if (stripMetadata?.pfSpin && Array.isArray(stripMetadata.stops)) {
-      paymentService.recordVerifiedSpin({
-        currencyMode,
-        betAmount: spinBet,
-        winAmount: finalWin,
-        selectedLines: linesCount || selectedLines,
-        betLevel: activeLevel,
-        stops: stripMetadata.stops,
-        serverSeed: stripMetadata.pfSpin.serverSeed,
-        serverSeedHash: stripMetadata.pfSpin.serverSeedHash,
-        clientSeed: stripMetadata.pfSpin.clientSeed,
-        nonce: stripMetadata.pfSpin.nonce,
-        scatterCount: bonusCount,
-      });
-    }
-    const sessionCheck = paymentService.recordSessionSpin({
-      currencyMode,
-      betAmount: spinBet,
-      winAmount: finalWin,
-    });
-    if (sessionCheck.shouldTriggerRealityCheck) {
-      setAutoPlayCount(0);
-      setResponsibleGamingOpen(true);
-    }
-
-    // Scan 5x3 grid for illuminated rare/awakener/scatter cells that Guardians zap on the board
-    const gridAwakenerCells = [];
-    const expandedCols = pending?.nextExpanded || [false, false, false, false, false];
-    for (let c = 0; c < COLS; c++) {
-      if (expandedCols[c]) continue;
-      for (let r = 0; r < ROWS; r++) {
-        const sym = nextGrid?.[c]?.[r];
-        if (
-          sym?.id === 'anubis_scepter' ||
-          sym?.id === 'bastet_lotus' ||
-          sym?.isGuardianAwakener
-        ) {
-          gridAwakenerCells.push([c, r]);
-        }
-      }
-    }
-
-    const illuminatedDuringSpin = [...(spinIlluminatedCellsRef.current || [])].filter(
-      ([c]) => !expandedCols[c]
+    const s = pending.serverSpin;
+    const isSC = s.currency === 'SC';
+    const { wins, winCoordSet } = mapServerWinsToUi(
+      s.wins,
+      s.currency,
+      s.scatterCount,
+      s.scatterWin,
+      s.scatterCells
     );
+    const baseWin = Number(s.baseWin ?? s.win ?? 0);
+    const finalTotalWin = Number(s.win ?? 0);
+    const bonusCount = Number(s.scatterCount ?? 0);
+    const meterTriggeredBonus = Boolean(s.meterTriggered);
+    const spinBet = Number(s.bet ?? pending.spinBet ?? 0);
+    const lineBet = Number(s.lineBet ?? pending.lineBet ?? 0);
+    const nearMiss = s.nearMiss || null;
+    const cascade = s.cascade || null;
+    const bonusTrigger = s.bonusTrigger || null;
+    const serverBalance = s.balance || null;
+
+    // Sync server-authoritative progression (Collector Meter, Missions, VIP)
+    if (s.gameState) {
+      setBonusMeter(s.gameState.bonusMeter ?? 0);
+      if (!cascade) {
+        setAnubisCharge(s.gameState.anubisCharge ?? 1);
+        anubisChargeRef.current = s.gameState.anubisCharge ?? 1;
+        setBastetCharge(s.gameState.bastetCharge ?? 1);
+        bastetChargeRef.current = s.gameState.bastetCharge ?? 1;
+        setNextPowerUpGuardian(s.gameState.nextGuardian || 'anubis');
+        nextPowerUpGuardianRef.current = s.gameState.nextGuardian || 'anubis';
+      }
+    }
+    if (s.missions) {
+      missionsRecordSpinRef.current?.(s.missions);
+    }
+    if (s.vip) {
+      setVipProg((prev) => ({ ...prev, ...s.vip }));
+    }
+    if (bonusTrigger) {
+      setPendingBonusTrigger(bonusTrigger);
+    }
+
     spinIlluminatedCellsRef.current = [];
-
     const allWinCells = Array.from(winCoordSet).map((k) => k.split(',').map(Number));
-    const hasExpandingWild = expandedCols.some((e) => e === true);
-    const hasLotusMatch = wins.some((w) => w.symbol?.id === 'bastet_lotus');
-    const hasScepterMatch = wins.some((w) => w.symbol?.id === 'anubis_scepter');
-    const hasGuardianAwakener = hasLotusMatch || hasScepterMatch;
-    const hasFiveOfAKind = wins.some((w) => w.matchCount >= 5);
     const effectiveWinBaselineBet = Math.max(spinBet, (lineBet || currentLineBet) * 15);
-    const isBig =
-      finalWin >= effectiveWinBaselineBet * 15 ||
-      forcedMode === 'bigwin' ||
-      forcedMode === 'megawin' ||
-      forcedMode === 'ultrawin';
-    const isSelectCombination =
-      isBig || hasExpandingWild || hasFiveOfAKind || hasGuardianAwakener;
+    const isBigBase = baseWin >= effectiveWinBaselineBet * 15;
+    const isBigTotal = finalTotalWin >= effectiveWinBaselineBet * 15;
+    const shouldTriggerGuardianPowerUpSequence = Boolean(cascade && bonusCount < 3);
 
-    // Determine if a Guardian Power-Up + Board Zap + Tile Explosion + Candy-Crush Cascade should occur!
-    const shouldTriggerGuardianPowerUpSequence =
-      bonusCount < 3 &&
-      (isSelectCombination ||
-        illuminatedDuringSpin.length >= 2 ||
-        gridAwakenerCells.length >= 2);
-
-    // Helper to display the spin's total win plaque & floating text ONLY after
-    // the winning payline(s) and highlighted tiles have been shown unobstructed.
     const revealSpinWinTotal = (amountToDisplay, isBigHit, customFloatingText = null) => {
       if (!amountToDisplay || amountToDisplay <= 0) return;
       setFloatingWinText(
@@ -1577,93 +1321,57 @@ export default function App() {
       setFloatingWinKey((k) => k + 1);
       if (isBigHit) {
         setBigWinAmount(amountToDisplay);
-        setWinSplashAmount(0); // Big/Mega Win modal handles display and sound
+        setWinSplashAmount(0);
       } else {
         setBigWinAmount(0);
-        setWinSplashAmount(amountToDisplay); // WinCelebrationSplash handles display and sound once
+        setWinSplashAmount(amountToDisplay);
       }
     };
 
-    if (totalCoinsWon > 0) {
-      if (isSC) {
-        paymentService.recordScWon(finalWin);
-        setSweepsCoins((prev) => {
-          const next = Number((prev + finalWin).toFixed(2));
-          sweepsCoinsRef.current = next;
-          return next;
-        });
-      } else {
-        setGoldCoins((prev) => {
-          const next = prev + finalWin;
-          goldCoinsRef.current = next;
-          return next;
-        });
+    const commitAuthoritativeBalance = () => {
+      if (serverBalance) applyServerBalance(serverBalance);
+    };
+
+    if (baseWin > 0) {
+      if (!shouldTriggerGuardianPowerUpSequence) {
+        commitAuthoritativeBalance();
       }
-      setLastWinCoins(finalWin);
+      setLastWinCoins(baseWin);
       setWinningLines(wins);
       setWinningCells(winCoordSet);
-
-      // Step 1: Show the winning payline(s) and highlighted winning tiles UNOBSTRUCTED first!
-      // Do NOT block the center of the reels with the win celebration plaque until the player sees the winning line & tiles.
       setWinSplashAmount(0);
       setBigWinAmount(0);
       setFloatingWinText(null);
-      triggerCabinetImpact(isBig ? 'mega' : 'win');
+      triggerCabinetImpact(isBigBase ? 'mega' : 'win');
       soundEngine.playWin(false);
 
       if (bonusCount >= 3) {
-        // =========================================================================
-        // 3+ SACRED SCATTERS: GRAND CELESTIAL STRIKE + WRATH OF THE GODS BONUS ROUND!
-        // =========================================================================
         setGuardianAction(true);
         const leftTargets = allWinCells.filter((c) => c[0] <= 2);
         const rightTargets = allWinCells.filter((c) => c[0] >= 2);
-
         setGuardianStrikeEvent({
           strikes: [
-            {
-              from: 'left',
-              type: 'lightning',
-              targetCells: leftTargets.length > 0 ? leftTargets : allWinCells,
-              delay: 0,
-            },
-            {
-              from: 'right',
-              type: 'fire',
-              targetCells: rightTargets.length > 0 ? rightTargets : allWinCells,
-              delay: 150,
-            },
+            { from: 'left', type: 'lightning', targetCells: leftTargets.length > 0 ? leftTargets : allWinCells, delay: 0 },
+            { from: 'right', type: 'fire', targetCells: rightTargets.length > 0 ? rightTargets : allWinCells, delay: 150 },
           ],
         });
-
         soundEngine.playThunderStrike();
         setTimeout(() => soundEngine.playSolarFireball(), 160);
         setTimeout(() => soundEngine.playBonusTrigger(), 450);
+        setStatusMessage(`⚡ GRAND CELESTIAL STRIKE UNLEASHED! ${bonusCount} SCATTERS TRIGGER CELESTIAL SOLAR FREE SPINS!`);
 
-        setStatusMessage(
-          `⚡ GRAND CELESTIAL STRIKE UNLEASHED! ${bonusCount} SCATTERS TRIGGER CELESTIAL SOLAR FREE SPINS!`
-        );
-
-        // Show winning tiles & scatter strike unobstructed first, then reveal win sum before bonus opens
         if (winRevealTimerRef.current) clearTimeout(winRevealTimerRef.current);
         winRevealTimerRef.current = setTimeout(() => {
           winRevealTimerRef.current = null;
-          revealSpinWinTotal(finalWin, isBig);
+          revealSpinWinTotal(finalTotalWin, isBigTotal);
         }, 700);
-
-        setTimeout(() => {
-          setGuardianAction(false);
-        }, 1600);
+        setTimeout(() => setGuardianAction(false), 1600);
       } else if (!shouldTriggerGuardianPowerUpSequence) {
-        // =========================================================================
-        // REGULAR WIN: Highlight winning line(s) & tiles unobstructed first, then
-        // display the sum of that spin's winnings. Pressing Spin fast-forwards immediately!
-        // =========================================================================
         setGuardianAction(false);
         const firstWin = wins[0];
         setStatusMessage(
-          `VERIFIED WIN! ${wins.length} PAYLINE${wins.length > 1 ? 'S' : ''} (${firstWin.matchCount}× ${firstWin.symbol.name}) PAID ${
-            isSC ? `${formatCoinValue(finalWin)} SC ($${formatCoinValue(finalWin)} USD)` : `${finalWin.toLocaleString()} GC`
+          `VERIFIED WIN! ${wins.length} PAYLINE${wins.length > 1 ? 'S' : ''} (${firstWin?.matchCount || 3}× ${firstWin?.symbol?.name || 'Relic'}) PAID ${
+            isSC ? `${formatCoinValue(finalTotalWin)} SC` : `${finalTotalWin.toLocaleString()} GC`
           }!`
         );
 
@@ -1682,22 +1390,11 @@ export default function App() {
           fastForwardGuardianSequenceRef.current = null;
           isGuardianSequenceActiveRef.current = false;
           setIsGuardianSequenceActive(false);
+          revealSpinWinTotal(finalTotalWin, isBigTotal);
 
-          revealSpinWinTotal(finalWin, isBig);
-
-          if (
-            isHoldingSpinRef.current &&
-            bonusCount < 3 &&
-            !meterTriggeredBonus &&
-            !freeSpinsOpen &&
-            !bonusSession
-          ) {
+          if (isHoldingSpinRef.current && !bonusTrigger && !freeSpinsOpen && !bonusSession) {
             setTimeout(() => {
-              if (
-                isHoldingSpinRef.current &&
-                !isSpinningRef.current &&
-                !isGuardianSequenceActiveRef.current
-              ) {
+              if (isHoldingSpinRef.current && !isSpinningRef.current && !isGuardianSequenceActiveRef.current) {
                 triggerSpinRef.current?.();
               }
             }, turboFlow ? 140 : 260);
@@ -1709,7 +1406,7 @@ export default function App() {
         winRevealTimerRef.current = setTimeout(finishWinHighlightAndShowSum, lineHighlightDelayMs);
       }
     } else if (!shouldTriggerGuardianPowerUpSequence) {
-      // Losses without Guardian Zap: Bet subtracted at spin start
+      commitAuthoritativeBalance();
       setWinSplashAmount(0);
       if (nearMiss?.isNearMiss) {
         soundEngine.playAnticipationRiser();
@@ -1719,96 +1416,37 @@ export default function App() {
       }
     }
 
-    // =========================================================================
-    // 2026 GUARDIAN POWER-UP + BOARD ZAP PAUSE + TILE EXPLOSION + CANDY-CRUSH CASCADE
-    //  1. Locks reels (`isGuardianSequenceActive = true`) until the sequence finishes.
-    //  2. Pressing SPIN during the sequence fast-forwards immediately to the end!
-    //  3. Advances Anubis or Bastet's state (Stage 0 -> 1 -> 2 -> 3 -> 4) visibly.
-    //  4. Pauses while the board gets zapped, explodes the lit-up tiles, drops
-    //     surviving & new tiles down into the empty spaces, evaluates a
-    //     second-chance win from the new combination, highlights the winning line
-    //     & tiles unobstructed, and THEN displays the spin's total win plaque!
-    // =========================================================================
+    // Server-Authoritative Guardian Power-Up + Board Zap + Candy-Crush Cascade Animation
     if (shouldTriggerGuardianPowerUpSequence) {
       isGuardianSequenceActiveRef.current = true;
       setIsGuardianSequenceActive(true);
       setGuardianAction(true);
 
-      // Collect unique board cells to zap & explode (excluding 1x3 expanded columns)
-      const zapMap = new Map();
-      const addZapCell = ([c, r]) => {
-        if (c >= 0 && c < COLS && r >= 0 && r < ROWS && !expandedCols[c]) {
-          zapMap.set(`${c},${r}`, [c, r]);
-        }
-      };
-      illuminatedDuringSpin.forEach(addZapCell);
-      gridAwakenerCells.forEach(addZapCell);
-      if (isSelectCombination || zapMap.size === 0) {
-        allWinCells.forEach(addZapCell);
-      }
-      if (zapMap.size === 0) {
-        addZapCell([1, 1]);
-        addZapCell([2, 1]);
-        addZapCell([3, 1]);
-      }
-      const cellsToZap = Array.from(zapMap.values());
+      const cellsToZap = cascade.cellsToZap || [[1, 1], [2, 1], [3, 1]];
+      const wasClimaxStrike = Boolean(cascade.wasClimaxStrike);
+      const activeGuardianSide = cascade.guardianSide || 'left';
+      const nextA = s.gameState?.anubisCharge ?? anubisChargeRef.current;
+      const nextB = s.gameState?.bastetCharge ?? bastetChargeRef.current;
 
-      // Advance the appropriate Guardian's Stage (0 -> 1 -> 2 -> 3 -> 4)
-      const areBothFullyPowered =
-        anubisChargeRef.current >= 4 && bastetChargeRef.current >= 4;
-      let wasClimaxStrike = false;
-      let activeGuardianSide = 'left';
       let statusPrefix = '';
-
-      if (areBothFullyPowered) {
-        wasClimaxStrike = true;
-        activeGuardianSide = 'both';
+      if (wasClimaxStrike) {
         triggerAnubisPowerUp(4);
         triggerBastetPowerUp(4);
-        statusPrefix =
-          '⚡🔥 DUAL GUARDIANS APEX STRIKE (4/4)! ZAPPING & EXPLODING TILES FOR BONUS CASCADE!';
+        statusPrefix = '⚡🔥 DUAL GUARDIANS APEX STRIKE (4/4)! ZAPPING & EXPLODING TILES FOR BONUS CASCADE!';
+      } else if (activeGuardianSide === 'left') {
+        triggerAnubisPowerUp(nextA);
+        setNextPowerUpGuardian(s.gameState?.nextGuardian || 'bastet');
+        nextPowerUpGuardianRef.current = s.gameState?.nextGuardian || 'bastet';
+        statusPrefix = `⚡ LORD ANUBIS TRANSFORMS TO STAGE ${nextA}/4 & ZAPS ${cellsToZap.length} LIT TILE${cellsToZap.length > 1 ? 'S' : ''}!`;
       } else {
-        // Choose guardian based on symbol affinity or alternating turn
-        const hasAnubisRelic =
-          hasScepterMatch ||
-          cellsToZap.some(([c, r]) => nextGrid?.[c]?.[r]?.id === 'anubis_scepter');
-        const hasBastetRelic =
-          hasLotusMatch ||
-          cellsToZap.some(([c, r]) => nextGrid?.[c]?.[r]?.id === 'bastet_lotus');
-
-        let chosenGuardian = nextPowerUpGuardianRef.current;
-        if (hasAnubisRelic && !hasBastetRelic && anubisChargeRef.current < 4) {
-          chosenGuardian = 'anubis';
-        } else if (hasBastetRelic && !hasAnubisRelic && bastetChargeRef.current < 4) {
-          chosenGuardian = 'bastet';
-        } else if (chosenGuardian === 'anubis' && anubisChargeRef.current >= 4) {
-          chosenGuardian = 'bastet';
-        } else if (chosenGuardian === 'bastet' && bastetChargeRef.current >= 4) {
-          chosenGuardian = 'anubis';
-        }
-
-        if (chosenGuardian === 'anubis') {
-          activeGuardianSide = 'left';
-          const nextA = Math.min(4, anubisChargeRef.current + 1);
-          triggerAnubisPowerUp(nextA);
-          nextPowerUpGuardianRef.current = 'bastet';
-          setNextPowerUpGuardian('bastet');
-          statusPrefix = `⚡ LORD ANUBIS TRANSFORMS TO STAGE ${nextA}/4 & ZAPS ${cellsToZap.length} LIT TILE${cellsToZap.length > 1 ? 'S' : ''}!`;
-        } else {
-          activeGuardianSide = 'right';
-          const nextB = Math.min(4, bastetChargeRef.current + 1);
-          triggerBastetPowerUp(nextB);
-          nextPowerUpGuardianRef.current = 'anubis';
-          setNextPowerUpGuardian('anubis');
-          statusPrefix = `🌸 QUEEN BASTET TRANSFORMS TO STAGE ${nextB}/4 & ZAPS ${cellsToZap.length} LIT TILE${cellsToZap.length > 1 ? 'S' : ''}!`;
-        }
+        triggerBastetPowerUp(nextB);
+        setNextPowerUpGuardian(s.gameState?.nextGuardian || 'anubis');
+        nextPowerUpGuardianRef.current = s.gameState?.nextGuardian || 'anubis';
+        statusPrefix = `🌸 QUEEN BASTET TRANSFORMS TO STAGE ${nextB}/4 & ZAPS ${cellsToZap.length} LIT TILE${cellsToZap.length > 1 ? 'S' : ''}!`;
       }
 
-      setStatusMessage(
-        `${statusPrefix} WATCH TILES EXPLODE & CASCADE FOR A SECOND-CHANCE WIN! (PRESS SPIN TO SKIP)`
-      );
+      setStatusMessage(`${statusPrefix} WATCH TILES EXPLODE & CASCADE! (PRESS SPIN TO SKIP)`);
 
-      // Fire projectile beams from the powered-up Guardian(s) at the lit-up tiles
       if (activeGuardianSide === 'both') {
         setGuardianStrikeEvent({
           id: `zap_both_${Date.now()}`,
@@ -1822,28 +1460,21 @@ export default function App() {
       } else if (activeGuardianSide === 'left') {
         setGuardianStrikeEvent({
           id: `zap_left_${Date.now()}`,
-          strikes: [
-            { from: 'left', type: 'lightning', targetCells: cellsToZap, delay: 0, duration: 520 },
-          ],
+          strikes: [{ from: 'left', type: 'lightning', targetCells: cellsToZap, delay: 0, duration: 520 }],
         });
         soundEngine.playThunderStrike?.();
       } else {
         setGuardianStrikeEvent({
           id: `zap_right_${Date.now()}`,
-          strikes: [
-            { from: 'right', type: 'fire', targetCells: cellsToZap, delay: 0, duration: 520 },
-          ],
+          strikes: [{ from: 'right', type: 'fire', targetCells: cellsToZap, delay: 0, duration: 520 }],
         });
         soundEngine.playSolarFireball?.();
       }
 
-      // Compute the new Candy-Crush cascaded 5x3 grid after `cellsToZap` explode
-      const { cascadedGrid, rowDropFromByCol } = computeCandyCrushCascade(
-        nextGrid,
-        cellsToZap,
-        expandedCols,
-        currencyMode
-      );
+      const cascadedGrid = mapServerGridToSymbols(cascade.cascadedGrid, s.currency);
+      const rowDropFromByCol = cascade.rowDropFromByCol || Array.from({ length: COLS }, () => [0, 1, 2]);
+      const extraWin = Number(cascade.win || 0);
+      const { wins: newCascadeWins, winCoordSet: newWinCoordSet } = mapServerWinsToUi(cascade.wins, s.currency);
 
       let sequenceCompleted = false;
       const finishGuardianCascadeSequence = (wasSkipped = false) => {
@@ -1852,44 +1483,14 @@ export default function App() {
         fastForwardGuardianSequenceRef.current = null;
         setGuardianAction(false);
         setGuardianStrikeEvent(null);
+        commitAuthoritativeBalance();
 
-        // Evaluate the new cascaded 5x3 board for a second-chance win!
-        // Only award incremental wins from paylines that were newly formed by the cascaded columns
-        // so paylines already paid on the initial spin are never double-paid.
-        const cascadedColsSet = new Set(cellsToZap.map(([c]) => c));
-        const initialPaidByLineId = new Map(
-          (wins || []).map((w) => [
-            w.line?.id,
-            {
-              lineWin: w.lineWin || 0,
-              symbolId: w.symbol?.id,
-              matchCount: w.matchCount,
-            },
-          ])
-        );
-        const cascadeEval = evaluateGridWins(
-          cascadedGrid,
-          activeLevel,
-          {},
-          linesCount || selectedLines,
-          lineBet
-        );
-
-        const newCascadeWins = (cascadeEval.wins || []).filter((cw) => {
-          const prev = initialPaidByLineId.get(cw.line?.id);
-          const touchesCascadedCol = (cw.cells || []).some(([c]) => cascadedColsSet.has(c));
-          if (!touchesCascadedCol) return false;
-          if (!prev) return true;
-          return cw.symbol?.id !== prev.symbolId || cw.matchCount > prev.matchCount;
-        });
-
-        const rawExtraWin = newCascadeWins.reduce((sum, cw) => {
-          const prev = initialPaidByLineId.get(cw.line?.id);
-          // If same symbol extended from e.g. 3-of-a-kind to 4-of-a-kind, pay only the difference
-          const deduct = prev && prev.symbolId === cw.symbol?.id ? prev.lineWin : 0;
-          return sum + Math.max(0, (cw.lineWin || 0) - deduct);
-        }, 0);
-        const extraWin = isSC ? Number(rawExtraWin.toFixed(2)) : Math.round(rawExtraWin);
+        if (wasClimaxStrike && s.gameState) {
+          setAnubisCharge(s.gameState.anubisCharge ?? 0);
+          anubisChargeRef.current = s.gameState.anubisCharge ?? 0;
+          setBastetCharge(s.gameState.bastetCharge ?? 0);
+          bastetChargeRef.current = s.gameState.bastetCharge ?? 0;
+        }
 
         const concludeCascadeAndShowTotal = (totalToDisplay, isTotalBig, customText = null) => {
           if (winRevealTimerRef.current) {
@@ -1904,21 +1505,11 @@ export default function App() {
             revealSpinWinTotal(totalToDisplay, isTotalBig, customText);
           }
 
-          if (wasClimaxStrike) {
+          if (wasClimaxStrike && bonusTrigger?.type === 'guardian_climax') {
             setGuardianBonusCelebrationOpen(true);
-          } else if (
-            isHoldingSpinRef.current &&
-            bonusCount < 3 &&
-            !meterTriggeredBonus &&
-            !freeSpinsOpen &&
-            !bonusSession
-          ) {
+          } else if (isHoldingSpinRef.current && !bonusTrigger && !freeSpinsOpen && !bonusSession) {
             setTimeout(() => {
-              if (
-                isHoldingSpinRef.current &&
-                !isSpinningRef.current &&
-                !isGuardianSequenceActiveRef.current
-              ) {
+              if (isHoldingSpinRef.current && !isSpinningRef.current && !isGuardianSequenceActiveRef.current) {
                 triggerSpinRef.current?.();
               }
             }, turboFlow ? 140 : 260);
@@ -1926,139 +1517,86 @@ export default function App() {
         };
 
         if (extraWin > 0) {
-          const combinedWin = Number((finalWin + extraWin).toFixed(isSC ? 2 : 0));
-
-          if (isSC) {
-            paymentService.recordScWon(extraWin);
-            setSweepsCoins((prev) => {
-              const next = Number((prev + extraWin).toFixed(2));
-              sweepsCoinsRef.current = next;
-              return next;
-            });
-          } else {
-            setGoldCoins((prev) => {
-              const next = prev + extraWin;
-              goldCoinsRef.current = next;
-              return next;
-            });
-          }
-
-          const newWinCoordSet = new Set();
-          newCascadeWins.forEach((cw) => {
-            (cw.cells || []).forEach(([c, r]) => newWinCoordSet.add(`${c},${r}`));
-          });
-
-          const isCombinedBig = isBig || combinedWin >= effectiveWinBaselineBet * 15;
-          setLastWinCoins(combinedWin);
+          setLastWinCoins(finalTotalWin);
           setWinningLines(newCascadeWins);
           setWinningCells(newWinCoordSet);
-          triggerCabinetImpact(isCombinedBig ? 'mega' : 'win');
+          triggerCabinetImpact(isBigTotal ? 'mega' : 'win');
           soundEngine.playWin(false);
 
-          const firstCascadeWin = newCascadeWins[0] || cascadeEval.wins[0];
+          const firstCascadeWin = newCascadeWins[0];
           setStatusMessage(
-            `💥 CANDY-CRUSH CASCADE WIN! NEW COMBINATION (${firstCascadeWin.matchCount}× ${
-              firstCascadeWin.symbol.name
+            `💥 SERVER-VERIFIED CASCADE WIN! (${firstCascadeWin?.matchCount || 3}× ${
+              firstCascadeWin?.symbol?.name || 'Relic'
             }) PAID +${
               isSC ? `${formatCoinValue(extraWin)} SC` : `${extraWin.toLocaleString()} GC`
             } (TOTAL: ${
-              isSC ? `${formatCoinValue(combinedWin)} SC` : `${combinedWin.toLocaleString()} GC`
+              isSC ? `${formatCoinValue(finalTotalWin)} SC` : `${finalTotalWin.toLocaleString()} GC`
             })!`
           );
 
           const cascadeFloatText = isSC
-            ? `💥 TOTAL +${formatCoinValue(combinedWin)} SC!`
-            : `💥 TOTAL +${combinedWin.toLocaleString()} GC!`;
+            ? `💥 TOTAL +${formatCoinValue(finalTotalWin)} SC!`
+            : `💥 TOTAL +${finalTotalWin.toLocaleString()} GC!`;
 
-          // If the user already pressed Spin to fast-forward, show the total immediately;
-          // otherwise let them see the newly cascaded winning line & highlighted tiles first!
           if (wasSkipped) {
-            concludeCascadeAndShowTotal(combinedWin, isCombinedBig, cascadeFloatText);
+            concludeCascadeAndShowTotal(finalTotalWin, isBigTotal, cascadeFloatText);
           } else {
             let cascadeRevealDone = false;
             const finishCascadeHighlight = () => {
               if (cascadeRevealDone) return;
               cascadeRevealDone = true;
-              concludeCascadeAndShowTotal(combinedWin, isCombinedBig, cascadeFloatText);
+              concludeCascadeAndShowTotal(finalTotalWin, isBigTotal, cascadeFloatText);
             };
             fastForwardGuardianSequenceRef.current = finishCascadeHighlight;
             if (winRevealTimerRef.current) clearTimeout(winRevealTimerRef.current);
-            winRevealTimerRef.current = setTimeout(
-              finishCascadeHighlight,
-              turboFlow ? 750 : 1100
-            );
+            winRevealTimerRef.current = setTimeout(finishCascadeHighlight, turboFlow ? 750 : 1100);
           }
-        } else if (finalWin > 0) {
+        } else if (finalTotalWin > 0) {
           const firstWin = wins[0];
           setStatusMessage(
             `${statusPrefix} PAID ${
-              isSC ? `${formatCoinValue(finalWin)} SC` : `${finalWin.toLocaleString()} GC`
-            } (${firstWin.matchCount}× ${firstWin.symbol.name})!`
+              isSC ? `${formatCoinValue(finalTotalWin)} SC` : `${finalTotalWin.toLocaleString()} GC`
+            } (${firstWin?.matchCount || 3}× ${firstWin?.symbol?.name || 'Relic'})!`
           );
-          concludeCascadeAndShowTotal(finalWin, isBig);
+          concludeCascadeAndShowTotal(finalTotalWin, isBigTotal);
         } else {
-          setStatusMessage(
-            `${statusPrefix} TILES DETONATED & CASCADED — READY FOR NEXT SPIN!`
-          );
+          setStatusMessage(`${statusPrefix} TILES DETONATED & CASCADED — READY FOR NEXT SPIN!`);
           concludeCascadeAndShowTotal(0, false);
         }
       };
 
-      // Register fast-forward handler so pressing SPIN snaps animations to their end state
       fastForwardGuardianSequenceRef.current = () => {
-        if (anubisTimerRef.current) {
-          clearTimeout(anubisTimerRef.current);
-          anubisTimerRef.current = null;
-        }
-        if (bastetTimerRef.current) {
-          clearTimeout(bastetTimerRef.current);
-          bastetTimerRef.current = null;
-        }
-        if (anubisMartialTimerRef.current) {
-          clearTimeout(anubisMartialTimerRef.current);
-          anubisMartialTimerRef.current = null;
-        }
-        if (bastetMartialTimerRef.current) {
-          clearTimeout(bastetMartialTimerRef.current);
-          bastetMartialTimerRef.current = null;
-        }
+        if (anubisTimerRef.current) { clearTimeout(anubisTimerRef.current); anubisTimerRef.current = null; }
+        if (bastetTimerRef.current) { clearTimeout(bastetTimerRef.current); bastetTimerRef.current = null; }
+        if (anubisMartialTimerRef.current) { clearTimeout(anubisMartialTimerRef.current); anubisMartialTimerRef.current = null; }
+        if (bastetMartialTimerRef.current) { clearTimeout(bastetMartialTimerRef.current); bastetMartialTimerRef.current = null; }
         setAnubisPowerUp(null);
         setBastetPowerUp(null);
         setAnubisMartialMove(null);
         setBastetMartialMove(null);
         setGuardianStrikeEvent(null);
         triggerCabinetImpact('slam');
-
-        if (phaserEngineRef.current?.fastForwardCascade) {
-          phaserEngineRef.current.fastForwardCascade();
-        }
+        if (phaserEngineRef.current?.fastForwardCascade) phaserEngineRef.current.fastForwardCascade();
         finishGuardianCascadeSequence(true);
       };
 
-      // Launch the 3-phase Zap Pause -> Explode -> Gravity Cascade on the Phaser 5x3 board
       if (phaserEngineRef.current?.triggerTileCascade) {
-        phaserEngineRef.current.triggerTileCascade(
-          cellsToZap,
-          cascadedGrid,
-          rowDropFromByCol,
-          () => finishGuardianCascadeSequence(false)
-        );
+        phaserEngineRef.current.triggerTileCascade(cellsToZap, cascadedGrid, rowDropFromByCol, () => finishGuardianCascadeSequence(false));
       } else {
         setTimeout(() => finishGuardianCascadeSequence(false), 1100);
       }
     }
 
-    // Psychological Flow State Momentum Tracking & Music Synchronization
+    // Flow State Momentum Tracking
     const nowMs = performance.now();
     const intervalSinceLastSpin = nowMs - lastSpinEndTimeRef.current;
     lastSpinEndTimeRef.current = nowMs;
-
     let nextStreak = 1;
     if (intervalSinceLastSpin < (turboFlow ? 3500 : 5500)) {
       nextStreak = flowStreak + 1;
       setFlowStreak(nextStreak);
       ambientMusicEngine.setFlowMomentum?.(nextStreak);
-      if (nextStreak >= 3 && totalCoinsWon === 0) {
+      if (nextStreak >= 3 && finalTotalWin === 0) {
         soundEngine.playFlowStreak(nextStreak);
         setStatusMessage(`⚡ FLOW MOMENTUM ACTIVE (${nextStreak}X RHYTHM CHAIN) • IN THE ZONE!`);
       }
@@ -2067,101 +1605,55 @@ export default function App() {
       ambientMusicEngine.setFlowMomentum?.(1);
     }
 
-    // Continuous Hold-to-Spin Flow Loop (waits until any Guardian power-up/cascade sequence completes)
     if (
       isHoldingSpinRef.current &&
       !shouldTriggerGuardianPowerUpSequence &&
       !isGuardianSequenceActiveRef.current &&
-      bonusCount < 3 &&
-      !meterTriggeredBonus &&
+      !bonusTrigger &&
       !freeSpinsOpen &&
       !bonusSession
     ) {
       setTimeout(() => {
-        if (
-          isHoldingSpinRef.current &&
-          !isSpinningRef.current &&
-          !isGuardianSequenceActiveRef.current
-        ) {
+        if (isHoldingSpinRef.current && !isSpinningRef.current && !isGuardianSequenceActiveRef.current) {
           triggerSpinRef.current?.();
         }
       }, turboFlow ? 140 : 280);
     }
 
-    // Daily Missions Retention Engine: track spins, bonuses, 10x+ wins, and GC/SC dual-currency play
-    missionsRecordSpinRef.current?.({
-      mode: currencyMode,
-      winAmount: finalWin,
-      betAmount: spinBet,
-      bonusTriggered: bonusCount >= 3 || meterTriggeredBonus,
-    });
-
-    // Award VIP Loyalty XP on every spin & trigger Milestone Level-Up Cashback Drop every 250 XP!
-    const vipUpdate = authService.recordVipSpinXp(
-      currentUser?.id,
-      totalCoinsWon > 0 ? 25 : 10,
-      totalCoinsWon > 0
-    );
-    setVipProg(vipUpdate);
-    if (vipUpdate.leveledUp) {
-      if (isSC && vipUpdate.rewardSC > 0) {
-        paymentService.recordBonusScGranted(vipUpdate.rewardSC);
-        setSweepsCoins((prev) => {
-          const next = Number((prev + vipUpdate.rewardSC).toFixed(2));
-          sweepsCoinsRef.current = next;
-          return next;
-        });
-        if (totalCoinsWon === 0) {
-          setFloatingWinText(`👑 VIP LV.${vipUpdate.level} BONUS +$${vipUpdate.rewardSC.toFixed(2)} SC!`);
-          setFloatingWinKey((k) => k + 1);
-          setStatusMessage(
-            `👑 VIP LEVEL ${vipUpdate.level} (${vipUpdate.tierName}) REACHED! INSTANT +$${vipUpdate.rewardSC.toFixed(2)} FREE BONUS SC CREDITED!`
-          );
-        }
-      } else if (!isSC && vipUpdate.rewardGC > 0) {
-        setGoldCoins((prev) => {
-          const next = prev + vipUpdate.rewardGC;
-          goldCoinsRef.current = next;
-          return next;
-        });
-        if (totalCoinsWon === 0) {
-          setFloatingWinText(`👑 VIP LV.${vipUpdate.level} BONUS +${vipUpdate.rewardGC.toLocaleString()} GC!`);
-          setFloatingWinKey((k) => k + 1);
-          setStatusMessage(
-            `👑 VIP LEVEL ${vipUpdate.level} (${vipUpdate.tierName}) REACHED! INSTANT +${vipUpdate.rewardGC.toLocaleString()} BONUS GC CREDITED!`
-          );
-        }
+    // Server VIP Level-Up Announcement
+    if (s.vip?.leveledUp && finalTotalWin === 0) {
+      const parts = [];
+      if (s.vip.rewardGc > 0) parts.push(`+${s.vip.rewardGc.toLocaleString()} GC`);
+      if (s.vip.rewardSc > 0) parts.push(`+$${s.vip.rewardSc.toFixed(2)} SC`);
+      if (parts.length > 0) {
+        setFloatingWinText(`👑 VIP LV.${s.vip.level} BONUS ${parts.join(' & ')}!`);
+        setFloatingWinKey((k) => k + 1);
+        setStatusMessage(`👑 VIP LEVEL ${s.vip.level} (${s.vip.tierName}) REACHED! ${parts.join(' & ')} CREDITED!`);
       }
     }
 
-    // Launch the Celestial Free Spins Feature if 3+ Scatters landed!
-    if (bonusCount >= 3) {
+    // Server-Issued Bonus Round Launchers (only triggered by server bonus_sessions rows)
+    if (bonusTrigger?.type === 'free_spins') {
       setAutoPlayCount(0);
-      const awardedSpins = bonusCount >= 5 ? 15 : bonusCount === 4 ? 12 : 10;
       setTimeout(() => {
         soundEngine.playBonusTrigger();
-        setFreeSpinsCount(awardedSpins);
+        setFreeSpinsSessionId(bonusTrigger.sessionId);
+        setFreeSpinsCount(bonusTrigger.initialSpins || 10);
         setFreeSpinsOpen(true);
       }, 900);
-    } else if (meterTriggeredBonus) {
+    } else if (meterTriggeredBonus && bonusTrigger?.type === 'bonus_chamber') {
       setAutoPlayCount(0);
       setTimeout(() => {
         setCollectorCelebrationOpen(true);
-        setStatusMessage(
-          `⚡ 36/36 ROYAL CHAKRA COLLECTOR FULL! 2× MULTIPLIER UNLOCKED! SOVEREIGN PHARAOH UNLEASHED!`
-        );
+        setStatusMessage('⚡ 36/36 ROYAL CHAKRA COLLECTOR FULL! SERVER-VERIFIED BONUS CHAMBER UNLOCKED!');
       }, 700);
     } else {
-      // Flow-Safe Low-Balance / Rescue Refill Check:
-      // Triggered if player's SC or GC runs critically low/out after a spin completes.
       const nowTimestamp = Date.now();
-      const isSC = currencyMode === 'SC';
-      const bal = isSC ? (sweepsCoinsRef.current ?? sweepsCoins) : (goldCoinsRef.current ?? goldCoins);
-      const isDepleted = isSC ? bal < 0.15 : bal < 15;
-      const isCriticallyLow = isSC ? bal <= 0.50 : bal <= 50;
-
-      // When depleted, prompt after 1200ms with a 30s cooldown; when low, 60s cooldown
+      const bal = isSC ? (serverBalance?.sc ?? sweepsCoinsRef.current) : (serverBalance?.gc ?? goldCoinsRef.current);
+      const isDepleted = isSC ? bal < 0.25 : bal < 25;
+      const isCriticallyLow = isSC ? bal <= 0.5 : bal <= 50;
       const cooldownMs = isDepleted ? 30000 : 60000;
+
       if (
         (isDepleted || isCriticallyLow) &&
         nowTimestamp - lastLowBalanceOfferTimeRef.current > cooldownMs &&
@@ -2176,15 +1668,14 @@ export default function App() {
             bigWinAmountRef.current === 0 &&
             !isHoldingSpinRef.current
           ) {
-            const currentLiveBal = isSC ? (sweepsCoinsRef.current ?? sweepsCoins) : (goldCoinsRef.current ?? goldCoins);
-            if (currentLiveBal <= (isSC ? 0.50 : 50)) {
+            const liveBal = isSC ? sweepsCoinsRef.current : goldCoinsRef.current;
+            if (liveBal <= (isSC ? 0.5 : 50)) {
               setLowBalanceOfferOpen(true);
               lastLowBalanceOfferTimeRef.current = Date.now();
             }
           }
         }, 1200);
       } else {
-        // Respectful Mid-Session Milestone VIP Flash Drop (only after 18+ spins when idle, never during a flow streak chain)
         sessionSpinCountRef.current += 1;
         if (
           !hasShownHotStreakPromoRef.current &&
@@ -2210,135 +1701,104 @@ export default function App() {
         }
       }
     }
-  }, [evaluateGridWins, currencyMode, turboFlow, flowStreak, sweepsCoins, goldCoins, freeSpinsOpen, bonusSession, currentUser]);
+  }, [
+    applyServerBalance,
+    currentLineBet,
+    turboFlow,
+    flowStreak,
+    freeSpinsOpen,
+    bonusSession,
+    triggerAnubisPowerUp,
+    triggerBastetPowerUp,
+    triggerCabinetImpact,
+  ]);
 
   const handleEnterBonusFromCollector = () => {
     setCollectorCelebrationOpen(false);
-    setBonusMeter(0);
+    if (!pendingBonusTrigger?.sessionId) return;
     setBonusSession({
-      triggerReason: BONUS_CONFIG.meterTriggerName,
-      initialPicks: 5,
-      wheelSpins: 3,
-      startingMultiplier: 1,
+      sessionId: pendingBonusTrigger.sessionId,
+      triggerReason: pendingBonusTrigger.triggerReason || BONUS_CONFIG.meterTriggerName,
+      initialPicks: pendingBonusTrigger.initialPicks || 5,
+      wheelSpins: pendingBonusTrigger.wheelSpins || 3,
+      startingMultiplier: pendingBonusTrigger.startingMultiplier || 1,
       scatterWinCoins: 0,
-      defaultGame: 'doors',
+      defaultGame: pendingBonusTrigger.defaultGame || 'doors',
     });
   };
 
   const handleCollectorClick = () => {
     if (isSpinning) return;
-    if (bonusMeter >= BONUS_METER_GOAL) {
+    if (pendingBonusTrigger?.type === 'bonus_chamber') {
       setCollectorCelebrationOpen(true);
+    } else if (pendingBonusTrigger?.type === 'free_spins') {
+      setFreeSpinsSessionId(pendingBonusTrigger.sessionId);
+      setFreeSpinsCount(pendingBonusTrigger.initialSpins || 10);
+      setFreeSpinsOpen(true);
+    } else if (pendingBonusTrigger?.type === 'guardian_climax') {
+      setGuardianBonusCelebrationOpen(true);
     } else {
-      openBonusGamesManually('doors');
+      setStatusMessage(
+        `⚡ ROYAL CHAKRA COLLECTOR: ${bonusMeter}/${BONUS_METER_GOAL} PIPS — SPIN TO CHARGE AND UNLOCK THE SERVER-VERIFIED BONUS CHAMBER!`
+      );
     }
   };
 
-  const openBonusGamesManually = (defaultGame = 'doors') => {
-    if (isSpinning) return;
-    soundEngine.playBonusTrigger();
-    setAutoPlayCount(0);
-    setBonusSession({
-      triggerReason: BONUS_CONFIG.vipDirectTriggerName,
-      initialPicks: 5,
-      wheelSpins: 3,
-      startingMultiplier: 1,
-      scatterWinCoins: 0,
-      defaultGame,
-    });
-    if (bonusMeter >= BONUS_METER_GOAL) {
-      setBonusMeter(0);
-    }
-  };
+  const handleCompleteBonus = (payload) => {
+    const totalBonusCoins = typeof payload === 'object' && payload !== null ? Number(payload.totalWin || 0) : 0;
+    const srvBalance = typeof payload === 'object' && payload !== null ? payload.balance : null;
+    if (srvBalance) applyServerBalance(srvBalance);
+    else syncFromServer();
 
-  const handleCompleteBonus = (totalBonusCoins) => {
+    setBonusSession(null);
+    setPendingBonusTrigger(null);
+
+    if (payload?.error) {
+      setStatusMessage(payload.error);
+      return;
+    }
+
     const isSC = currencyMode === 'SC';
-    const extraCoinsBeyondScatter =
-      totalBonusCoins - (bonusSession?.scatterWinCoins || 0);
     const bigWinThreshold = Math.max(currentBet, currentLineBet * 15) * 15;
+    const cleanWon = isSC ? Number(totalBonusCoins.toFixed(2)) : Math.round(totalBonusCoins);
+    setLastWinCoins(cleanWon);
 
-    if (isSC) {
-      const extraSC = Number(extraCoinsBeyondScatter.toFixed(2));
-      const totalSC = Number(totalBonusCoins.toFixed(2));
-      if (extraSC > 0) {
-        paymentService.recordScWon(extraSC);
-        setSweepsCoins((prev) => {
-          const next = Number((prev + extraSC).toFixed(2));
-          sweepsCoinsRef.current = next;
-          return next;
-        });
+    if (cleanWon > 0) {
+      if (cleanWon >= bigWinThreshold) {
+        setBigWinAmount(cleanWon);
+        setWinSplashAmount(0);
+      } else {
+        setBigWinAmount(0);
+        setWinSplashAmount(cleanWon);
       }
-      setLastWinCoins(totalSC);
-      setBonusSession(null);
-      if (totalSC > 0) {
-        if (totalSC >= bigWinThreshold) {
-          setBigWinAmount(totalSC);
-          setWinSplashAmount(0);
-        } else {
-          setBigWinAmount(0);
-          setWinSplashAmount(totalSC);
-        }
-        setStatusMessage(
-          `3D BONUS COMPLETED! ${String(CASINO_BRAND?.creatorName || 'DC Enterprises').toUpperCase()} WON ${totalSC.toFixed(2)} SC ($${totalSC.toFixed(2)} USD PRIZE)!`
-        );
-      }
-    } else {
-      const extraGC = Math.round(extraCoinsBeyondScatter);
-      const totalGC = Math.round(totalBonusCoins);
-      if (extraGC > 0) {
-        setGoldCoins((prev) => {
-          const next = prev + extraGC;
-          goldCoinsRef.current = next;
-          return next;
-        });
-      }
-      setLastWinCoins(totalGC);
-      setBonusSession(null);
-      if (totalGC > 0) {
-        if (totalGC >= bigWinThreshold) {
-          setBigWinAmount(totalGC);
-          setWinSplashAmount(0);
-        } else {
-          setBigWinAmount(0);
-          setWinSplashAmount(totalGC);
-        }
-        setStatusMessage(
-          `3D BONUS COMPLETED! ${String(CASINO_BRAND?.creatorName || 'DC Enterprises').toUpperCase()} WON ${totalGC.toLocaleString()} TOTAL BONUS GOLD COINS!`
-        );
-      }
+      setStatusMessage(
+        isSC
+          ? `3D BONUS COMPLETED! SERVER LEDGER CREDITED +${cleanWon.toFixed(2)} SC!`
+          : `3D BONUS COMPLETED! SERVER LEDGER CREDITED +${cleanWon.toLocaleString()} GOLD COINS!`
+      );
     }
   };
 
-  const triggerFreeSpinsManually = (spins = 10) => {
-    if (isSpinning || freeSpinsOpen) return;
-    setAutoPlayCount(0);
-    setFreeSpinsCount(spins);
-    setFreeSpinsOpen(true);
-    soundEngine.playBonusTrigger();
-  };
-
-  const handleCompleteFreeSpins = (totalBonusWon) => {
+  const handleCompleteFreeSpins = (payload) => {
     setFreeSpinsOpen(false);
+    setFreeSpinsSessionId(null);
+    setPendingBonusTrigger(null);
+
+    const totalBonusWon = typeof payload === 'object' && payload !== null ? Number(payload.totalWin || 0) : 0;
+    const srvBalance = typeof payload === 'object' && payload !== null ? payload.balance : null;
+    if (srvBalance) applyServerBalance(srvBalance);
+    else syncFromServer();
+
+    if (payload?.error) {
+      setStatusMessage(payload.error);
+      return;
+    }
+
+    const isSC = currencyMode === 'SC';
     const bigWinThreshold = Math.max(currentBet, currentLineBet * 15) * 15;
-    if (totalBonusWon > 0) {
-      const cleanWon =
-        currencyMode === 'SC'
-          ? Number(Number(totalBonusWon).toFixed(2))
-          : Math.round(totalBonusWon);
-      if (currencyMode === 'SC') {
-        paymentService.recordScWon(cleanWon);
-        setSweepsCoins((prev) => {
-          const next = Number((prev + cleanWon).toFixed(2));
-          sweepsCoinsRef.current = next;
-          return next;
-        });
-      } else {
-        setGoldCoins((prev) => {
-          const next = prev + cleanWon;
-          goldCoinsRef.current = next;
-          return next;
-        });
-      }
+    const cleanWon = isSC ? Number(totalBonusWon.toFixed(2)) : Math.round(totalBonusWon);
+
+    if (cleanWon > 0) {
       setLastWinCoins(cleanWon);
       if (cleanWon >= bigWinThreshold) {
         setBigWinAmount(cleanWon);
@@ -2348,67 +1808,43 @@ export default function App() {
         setWinSplashAmount(cleanWon);
       }
       setStatusMessage(
-        `CELESTIAL FREE SPINS COMPLETED! WON +${
-          currencyMode === 'SC'
-            ? `$${cleanWon.toFixed(2)} USD`
-            : `${cleanWon.toLocaleString()} GC`
-        } TOTAL BONUS!`
+        `CELESTIAL FREE SPINS COMPLETED! SERVER LEDGER CREDITED +${
+          isSC ? `${cleanWon.toFixed(2)} SC` : `${cleanWon.toLocaleString()} GC`
+        }!`
       );
     }
   };
 
   const handlePurchaseSuccess = (data) => {
-    // The cashier invokes this only after the server confirms a succeeded payment.
-    // GC has no cash value, so mirror the verified credit into the local GC game balance.
     const addedGC = Math.max(0, Math.round(Number(data?.goldCoins ?? data?.goldCoinsAdded ?? 0)));
     const creditedSC = Math.max(0, Number(data?.sweepsCoins ?? data?.freeSweepsCoins ?? 0));
-    if (addedGC <= 0) return;
 
-    const baseGC = Number(goldCoinsRef.current ?? goldCoins) || 0;
-    const nextGC = Math.round(baseGC + addedGC);
-    setGoldCoins(nextGC);
-    goldCoinsRef.current = nextGC;
-    try { localStorage.setItem('dc_casino_gold_coins', String(nextGC)); } catch {}
-
-    // Do not mint a local VIP identity or copy server SC into browser-controlled play state.
-    // SC stays in the authenticated cashier ledger until server-authoritative SC play is ready.
-    const activeUser = authService.getCurrentUser();
-    authService.saveUserData(activeUser?.id, { goldCoins: nextGC });
-    authService.saveUserData(null, { goldCoins: nextGC });
+    // Re-hydrate authoritative balances straight from the server SQLite ledger
+    syncFromServer();
 
     setLowBalanceOfferOpen(false);
     setSelectedStorePackage(null);
     setStripeReturnIntentId(null);
     lastLowBalanceOfferTimeRef.current = Date.now();
 
-    if (BET_TIERS_GC[betIndexGC] > nextGC && nextGC >= BET_TIERS_GC[0]) {
-      let fitIdx = BET_TIERS_GC.length - 1;
-      while (fitIdx > 0 && BET_TIERS_GC[fitIdx] > nextGC) fitIdx--;
-      setBetIndexGC(fitIdx);
+    if (addedGC > 0) {
+      soundEngine.playWin(true);
+      setFloatingWinText('+' + addedGC.toLocaleString() + ' GC!');
+      setFloatingWinKey((k) => k + 1);
+      triggerCabinetImpact('win');
+      setStatusMessage(
+        creditedSC > 0
+          ? 'PAYMENT VERIFIED! +' + addedGC.toLocaleString() + ' GC & +' + creditedSC.toFixed(2) + ' SC credited in your server ledger.'
+          : 'PAYMENT VERIFIED! +' + addedGC.toLocaleString() + ' Gold Coins credited in your server ledger.'
+      );
     }
-
-    soundEngine.playWin(true);
-    setFloatingWinText('+' + addedGC.toLocaleString() + ' GC!');
-    setFloatingWinKey((k) => k + 1);
-    triggerCabinetImpact('win');
-    setStatusMessage(creditedSC > 0
-      ? 'PAYMENT VERIFIED! +' + addedGC.toLocaleString() + ' GC added. Free SC was credited to your cashier wallet and is not playable from this client yet.'
-      : 'PAYMENT VERIFIED! +' + addedGC.toLocaleString() + ' Gold Coins added to your game balance.'
-    );
   };
 
   const handleRedeemSuccess = (amountSC) => {
-    setSweepsCoins((prev) => {
-      const next = Math.max(0, Number((prev - amountSC).toFixed(2)));
-      sweepsCoinsRef.current = next;
-      try {
-        localStorage.setItem('dc_casino_sweeps_coins', next.toFixed(2));
-      } catch {}
-      return next;
-    });
+    syncFromServer();
     soundEngine.playWin(false);
     setStatusMessage(
-      `PRIZE REDEMPTION SUBMITTED! $${amountSC.toFixed(2)} USD SENT TO YOUR ACCOUNT.`
+      `PRIZE REDEMPTION SUBMITTED! $${Number(amountSC || 0).toFixed(2)} SC RESERVED IN YOUR SERVER LEDGER.`
     );
   };
 
@@ -2447,21 +1883,14 @@ export default function App() {
   }, []);
 
   const triggerSpin = useCallback(
-    (forcedMode = null, overrideBet = null) => {
-      // SECURITY: demo "forced outcome" spins (bigwin/megawin/bonus/...) are a GC-mode showcase only. They are
-      // disabled in SC (prize-eligible) mode and in production builds unless explicitly enabled, so they can
-      // never mint value that could later be redeemed.
-      if (forcedMode && !(DEMO_FORCED_OUTCOMES_ENABLED && currencyMode === 'GC')) forcedMode = null;
-
+    async (_ignoredForcedMode = null, overrideBet = null) => {
       // PRELOAD GUARD: Player cannot spin until 100% of game assets are pre-cached
       if (!isAssetsLoaded) {
         setStatusMessage('PRE-CACHING 3D RELICS & ASSETS... PLEASE WAIT.');
         return;
       }
 
-      // GUARDIAN POWER-UP / ZAP / CASCADE SPIN LOCK & FAST-FORWARD:
-      // While Anubis or Bastet's power-up animation & Candy-Crush cascade are playing out,
-      // the reels do not spin — hitting Spin again cycles quickly to the end of their animation!
+      // GUARDIAN POWER-UP / ZAP / CASCADE SPIN LOCK & FAST-FORWARD
       if (isGuardianSequenceActiveRef.current) {
         if (fastForwardGuardianSequenceRef.current) {
           fastForwardGuardianSequenceRef.current();
@@ -2472,297 +1901,217 @@ export default function App() {
         return;
       }
 
-      // QUICK STOP / SLAM STOP: If reels are already spinning, immediately complete the spin
+      // QUICK STOP / SLAM STOP: If reels are already spinning, immediately land on the server grid
       if (isSpinningRef.current) {
         triggerCabinetImpact('slam');
         phaserEngineRef.current?.instantStop();
         return;
       }
-      if (bonusSession || freeSpinsOpen) return;
+      if (bonusSession || freeSpinsOpen || celestialBonusOpen) return;
+      if (isSpinRequestInFlightRef.current) return;
 
-      let effectiveCurrency = currencyMode;
-      let isSC = effectiveCurrency === 'SC';
-      const liveSC = sweepsCoinsRef.current ?? sweepsCoins;
-      const liveGC = goldCoinsRef.current ?? goldCoins;
-
-      // VIP login enforcement for SC
-      if (isSC && !currentUser) {
-        setCurrencyMode('GC');
-        effectiveCurrency = 'GC';
-        isSC = false;
-        setStatusMessage('GUEST SESSION • PLAYING FOR SOCIAL GOLD COINS (GC).');
-      }
-
-      let activeSpinBet = overrideBet;
-      let activeLineBet = isSC ? lineBetSC : lineBetGC;
-      let activeLinesCount = selectedLines;
-
-      if (activeSpinBet == null) {
-        activeSpinBet = isSC ? totalBetSC : totalBetGC;
-      }
-
-      // Smart Balance Evaluation & Dynamic Bet Adjuster:
-      // If the player has coins, NEVER block them from spinning!
-      if (isSC) {
-        const minSCBet = LINE_BET_TIERS_SC[0]; // 0.25 SC min
-        if (liveSC >= activeSpinBet) {
-          // Normal: Player has sufficient SC for this bet
-        } else if (liveSC >= minSCBet) {
-          // Player has SC, but current total bet is higher than balance
-          // 1. Try lowering the per-line bet tier at current selectedLines
-          let fitIdx = lineBetIndexSC;
-          while (fitIdx > 0 && Number((LINE_BET_TIERS_SC[fitIdx] * activeLinesCount).toFixed(2)) > liveSC) {
-            fitIdx--;
-          }
-          if (Number((LINE_BET_TIERS_SC[fitIdx] * activeLinesCount).toFixed(2)) <= liveSC) {
-            setLineBetIndexSC(fitIdx);
-            activeLineBet = LINE_BET_TIERS_SC[fitIdx];
-            activeSpinBet = Number((activeLineBet * activeLinesCount).toFixed(2));
-            setStatusMessage(`BET AUTO-ADJUSTED TO $${activeSpinBet.toFixed(2)} SC ($${formatCoinValue(activeLineBet)} × ${activeLinesCount}L) TO MATCH YOUR BALANCE!`);
-          } else {
-            // Even at lowest line bet (0.25), reduce active lines to fit
-            let fitLinesIdx = LINE_OPTIONS.length - 1;
-            while (fitLinesIdx > 0 && Number((LINE_BET_TIERS_SC[0] * LINE_OPTIONS[fitLinesIdx]).toFixed(2)) > liveSC) {
-              fitLinesIdx--;
-            }
-            setSelectedLines(LINE_OPTIONS[fitLinesIdx]);
-            setLineBetIndexSC(0);
-            activeLinesCount = LINE_OPTIONS[fitLinesIdx];
-            activeLineBet = LINE_BET_TIERS_SC[0];
-            activeSpinBet = Number((activeLineBet * activeLinesCount).toFixed(2));
-            setStatusMessage(`LINES & BET AUTO-ADJUSTED TO $${activeSpinBet.toFixed(2)} SC ($0.25 × ${activeLinesCount}L) TO MATCH YOUR BALANCE!`);
-          }
-        } else {
-          // Player is OUT of Sweeps Coins (< 0.25 SC)
-          // Open the Refill modal immediately with 1-click Gold Coin bundles (+ Free SC)
-          setAutoPlayCount(0);
-          soundEngine.playButtonClick(420);
-          setStatusMessage('OUT OF SWEEPS COINS! REFILL GOLD COINS TO CLAIM FREE BONUS SC, OR SWITCH TO SOCIAL PLAY.');
-          setLowBalanceOfferOpen(true);
-          lastLowBalanceOfferTimeRef.current = Date.now();
-          return;
-        }
-      }
-
-      if (!isSC) {
-        const minGCBet = LINE_BET_TIERS_GC[0]; // 25 GC min
-        if (liveGC >= activeSpinBet) {
-          // Normal: Player has sufficient GC for this bet
-        } else if (liveGC >= minGCBet) {
-          let fitIdx = lineBetIndexGC;
-          while (fitIdx > 0 && Math.round(LINE_BET_TIERS_GC[fitIdx] * activeLinesCount) > liveGC) {
-            fitIdx--;
-          }
-          if (Math.round(LINE_BET_TIERS_GC[fitIdx] * activeLinesCount) <= liveGC) {
-            setLineBetIndexGC(fitIdx);
-            activeLineBet = LINE_BET_TIERS_GC[fitIdx];
-            activeSpinBet = Math.round(activeLineBet * activeLinesCount);
-            setStatusMessage(`BET AUTO-ADJUSTED TO ${activeSpinBet.toLocaleString()} GC (${activeLineBet.toLocaleString()} × ${activeLinesCount}L) TO MATCH YOUR BALANCE!`);
-          } else {
-            let fitLinesIdx = LINE_OPTIONS.length - 1;
-            while (fitLinesIdx > 0 && Math.round(LINE_BET_TIERS_GC[0] * LINE_OPTIONS[fitLinesIdx]) > liveGC) {
-              fitLinesIdx--;
-            }
-            setSelectedLines(LINE_OPTIONS[fitLinesIdx]);
-            setLineBetIndexGC(0);
-            activeLinesCount = LINE_OPTIONS[fitLinesIdx];
-            activeLineBet = LINE_BET_TIERS_GC[0];
-            activeSpinBet = Math.round(activeLineBet * activeLinesCount);
-            setStatusMessage(`LINES & BET AUTO-ADJUSTED TO ${activeSpinBet.toLocaleString()} GC (25 × ${activeLinesCount}L) TO MATCH YOUR BALANCE!`);
-          }
-        } else {
-          // Out of Gold Coins (< 25 GC)
-          setAutoPlayCount(0);
-          soundEngine.playButtonClick(420);
-          setStatusMessage('OUT OF GOLD COINS! REFILL IN STORE TO KEEP PLAYING OR SWITCH TO SWEEPS COINS.');
-          setLowBalanceOfferOpen(true);
-          lastLowBalanceOfferTimeRef.current = Date.now();
-          return;
-        }
-      }
-
-      const activeLevel = Math.max(1, Math.round(isSC ? activeSpinBet / 0.15 : activeSpinBet / 15));
-
-      // Responsible Gaming (RG) & Player Protection Check (Cool-Off & Max Wager Limit)
-      const rgSpinCheck = paymentService.checkSpinAllowed({
-        currencyMode: effectiveCurrency,
-        betAmount: activeSpinBet,
-      });
-      if (!rgSpinCheck.allowed) {
+      // SERVER-AUTHORITATIVE AUTH GATE: Spins always execute on the backend against an authenticated account
+      if (!api.hasSession() || !currentUser) {
         setAutoPlayCount(0);
-        soundEngine.playButtonClick(400);
-        setStatusMessage(`🛡️ ${rgSpinCheck.reason}`);
-        setResponsibleGamingOpen(true);
+        isHoldingSpinRef.current = false;
+        setAuthModalReason('spin_required');
+        setAuthModalOpen(true);
+        setStatusMessage('SIGN IN OR CREATE A FREE ACCOUNT TO SPIN WITH YOUR SERVER-VERIFIED WALLET!');
         return;
       }
 
+      let effectiveCurrency = currencyMode;
+      if (effectiveCurrency === 'SC' && (entertainmentOnly || !scPlayEnabled)) {
+        setCurrencyMode('GC');
+        effectiveCurrency = 'GC';
+        setStatusMessage('PLAYING WITH SOCIAL GOLD COINS (GC) — SWEEPS COIN PLAY IS NOT ENABLED YET.');
+      }
+      const isSC = effectiveCurrency === 'SC';
+      const liveSC = sweepsCoinsRef.current ?? sweepsCoins;
+      const liveGC = goldCoinsRef.current ?? goldCoins;
+
+      let activeLineBet = isSC ? lineBetSC : lineBetGC;
+      let activeLinesCount = selectedLines;
+      let activeSpinBet = overrideBet != null ? overrideBet : (isSC ? totalBetSC : totalBetGC);
+      if (overrideBet != null && activeLinesCount > 0) {
+        const tiers = isSC ? LINE_BET_TIERS_SC : LINE_BET_TIERS_GC;
+        const candidateLine = isSC ? Number((overrideBet / activeLinesCount).toFixed(2)) : Math.round(overrideBet / activeLinesCount);
+        if (tiers.includes(candidateLine)) activeLineBet = candidateLine;
+      }
+
+      // Smart local bet-tier fit before requesting server spin (server strictly re-validates balance & tiers)
       if (isSC) {
-        paymentService.recordScWagered(activeSpinBet);
-        setSweepsCoins((prev) => {
-          const next = Math.max(0, Number((prev - activeSpinBet).toFixed(2)));
-          sweepsCoinsRef.current = next;
-          try {
-            localStorage.setItem('dc_casino_sweeps_coins', next.toFixed(2));
-          } catch {}
-          return next;
-        });
+        const minSCBet = LINE_BET_TIERS_SC[0];
+        if (liveSC < activeSpinBet) {
+          if (liveSC >= minSCBet) {
+            let fitIdx = lineBetIndexSC;
+            while (fitIdx > 0 && Number((LINE_BET_TIERS_SC[fitIdx] * activeLinesCount).toFixed(2)) > liveSC) fitIdx--;
+            if (Number((LINE_BET_TIERS_SC[fitIdx] * activeLinesCount).toFixed(2)) <= liveSC) {
+              setLineBetIndexSC(fitIdx);
+              activeLineBet = LINE_BET_TIERS_SC[fitIdx];
+              activeSpinBet = Number((activeLineBet * activeLinesCount).toFixed(2));
+            } else {
+              let fitLinesIdx = LINE_OPTIONS.length - 1;
+              while (fitLinesIdx > 0 && Number((LINE_BET_TIERS_SC[0] * LINE_OPTIONS[fitLinesIdx]).toFixed(2)) > liveSC) fitLinesIdx--;
+              setSelectedLines(LINE_OPTIONS[fitLinesIdx]);
+              setLineBetIndexSC(0);
+              activeLinesCount = LINE_OPTIONS[fitLinesIdx];
+              activeLineBet = LINE_BET_TIERS_SC[0];
+              activeSpinBet = Number((activeLineBet * activeLinesCount).toFixed(2));
+            }
+          } else {
+            setAutoPlayCount(0);
+            isHoldingSpinRef.current = false;
+            soundEngine.playButtonClick(420);
+            setStatusMessage('OUT OF SWEEPS COINS! REFILL IN STORE OR SWITCH TO GOLD COINS.');
+            setLowBalanceOfferOpen(true);
+            lastLowBalanceOfferTimeRef.current = Date.now();
+            return;
+          }
+        }
       } else {
-        setGoldCoins((prev) => {
-          const next = Math.max(0, prev - activeSpinBet);
-          goldCoinsRef.current = next;
-          try {
-            localStorage.setItem('dc_casino_gold_coins', String(next));
-          } catch {}
-          return next;
-        });
+        const minGCBet = LINE_BET_TIERS_GC[0];
+        if (liveGC < activeSpinBet) {
+          if (liveGC >= minGCBet) {
+            let fitIdx = lineBetIndexGC;
+            while (fitIdx > 0 && Math.round(LINE_BET_TIERS_GC[fitIdx] * activeLinesCount) > liveGC) fitIdx--;
+            if (Math.round(LINE_BET_TIERS_GC[fitIdx] * activeLinesCount) <= liveGC) {
+              setLineBetIndexGC(fitIdx);
+              activeLineBet = LINE_BET_TIERS_GC[fitIdx];
+              activeSpinBet = Math.round(activeLineBet * activeLinesCount);
+            } else {
+              let fitLinesIdx = LINE_OPTIONS.length - 1;
+              while (fitLinesIdx > 0 && Math.round(LINE_BET_TIERS_GC[0] * LINE_OPTIONS[fitLinesIdx]) > liveGC) fitLinesIdx--;
+              setSelectedLines(LINE_OPTIONS[fitLinesIdx]);
+              setLineBetIndexGC(0);
+              activeLinesCount = LINE_OPTIONS[fitLinesIdx];
+              activeLineBet = LINE_BET_TIERS_GC[0];
+              activeSpinBet = Math.round(activeLineBet * activeLinesCount);
+            }
+          } else {
+            setAutoPlayCount(0);
+            isHoldingSpinRef.current = false;
+            soundEngine.playButtonClick(420);
+            setStatusMessage('OUT OF GOLD COINS! CLAIM YOUR DAILY FREE COINS OR REFILL IN THE STORE.');
+            setLowBalanceOfferOpen(true);
+            lastLowBalanceOfferTimeRef.current = Date.now();
+            return;
+          }
+        }
       }
 
       if (winRevealTimerRef.current) {
         clearTimeout(winRevealTimerRef.current);
         winRevealTimerRef.current = null;
       }
+
+      const idempotencyKey =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `sp_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+      isSpinRequestInFlightRef.current = true;
+      setStatusMessage('VERIFYING SPIN WITH SERVER LEDGER...');
+
+      let spin;
+      try {
+        const res = await api.spin(
+          {
+            currency: effectiveCurrency,
+            lines: activeLinesCount,
+            lineBet: activeLineBet,
+            clientSeed: getActiveClientSeed(),
+          },
+          idempotencyKey
+        );
+        spin = res?.spin;
+        if (!spin || !Array.isArray(spin.grid)) {
+          throw new Error('Invalid spin response from server.');
+        }
+      } catch (err) {
+        isSpinRequestInFlightRef.current = false;
+        if (err instanceof ApiError) {
+          if (err.code === 'INSUFFICIENT_FUNDS' || err.status === 402) {
+            setAutoPlayCount(0);
+            isHoldingSpinRef.current = false;
+            syncFromServer();
+            setLowBalanceOfferOpen(true);
+            lastLowBalanceOfferTimeRef.current = Date.now();
+            setStatusMessage(err.message || 'Insufficient balance in your server wallet.');
+          } else if (err.status === 401 || err.code === 'AUTH_REQUIRED') {
+            setAutoPlayCount(0);
+            isHoldingSpinRef.current = false;
+            syncFromServer();
+            setAuthModalReason('spin_required');
+            setAuthModalOpen(true);
+            setStatusMessage('Your session expired. Please sign in again.');
+          } else if (err.code === 'SC_PLAY_DISABLED') {
+            setAutoPlayCount(0);
+            setScPlayEnabled(false);
+            setCurrencyMode('GC');
+            setStatusMessage(err.message || 'Sweeps Coin play is not enabled yet. Switched to Gold Coins.');
+          } else if (err.code === 'SELF_EXCLUDED' || err.code === 'ACCOUNT_RESTRICTED') {
+            setAutoPlayCount(0);
+            isHoldingSpinRef.current = false;
+            setStatusMessage(`🛡️ ${err.message}`);
+          } else if (err.code === 'TOO_FAST' || err.code === 'RATE_LIMITED') {
+            setStatusMessage('Please wait a moment before spinning again.');
+          } else {
+            setAutoPlayCount(0);
+            isHoldingSpinRef.current = false;
+            setStatusMessage(err.message || 'Unable to complete spin. Please retry.');
+          }
+        } else {
+          setAutoPlayCount(0);
+          isHoldingSpinRef.current = false;
+          setStatusMessage('Cannot reach game server — please check your connection.');
+        }
+        return;
+      } finally {
+        isSpinRequestInFlightRef.current = false;
+      }
+
+      // Visually reflect bet deduction while reels spin; exact server balance is committed upon landing
+      if (spin.balance) {
+        if (isSC) {
+          const preWinSc = Math.max(0, Number(((spin.balance.sc ?? 0) - (spin.win ?? 0)).toFixed(2)));
+          setSweepsCoins(preWinSc);
+          sweepsCoinsRef.current = preWinSc;
+        } else {
+          const preWinGc = Math.max(0, Math.round((spin.balance.gc ?? 0) - (spin.win ?? 0)));
+          setGoldCoins(preWinGc);
+          goldCoinsRef.current = preWinGc;
+        }
+      }
+
+      const nextGrid = mapServerGridToSymbols(spin.grid, spin.currency);
+      const nextExpanded = Array.isArray(spin.expandedCols) ? spin.expandedCols : [false, false, false, false, false];
+      const activeLevel = Math.max(1, Math.round(isSC ? spin.bet / 0.15 : spin.bet / 15));
+
       setLastWinCoins(0);
       setWinSplashAmount(0);
       setFloatingWinText(null);
-      setSpinId((s) => s + 1);
+      setSpinId((sId) => sId + 1);
       setWinningLines((prev) => (prev.length === 0 ? prev : EMPTY_WIN_LINES));
       setWinningCells((prev) => (prev.size === 0 ? prev : EMPTY_WIN_CELLS));
       setLinesPreviewTrigger(0);
       setBigWinAmount(0);
-      // Preserve persistent guardian charge level across spins as they build up to the Grand Celestial Strike!
       setGuardianStrikeEvent(null);
       spinIlluminatedCellsRef.current = [];
       landedSymbolsByColRef.current = [null, null, null, null, null];
       isSpinningRef.current = true;
       setIsSpinning(true);
       setStatusMessage(THEME_COPY.spinningTicker);
-
-      // Start spin sound without triggering a redundant Frame-1 React reconciliation
       soundEngine.playSpinStart();
 
-      const activeSymbols = getSymbols(currencyMode);
-      const wildSym = getWildSymbol(currencyMode);
-      const expSym = getExpandingSymbol(currencyMode);
-      const bonusSym = getBonusSymbol(currencyMode);
-      const topHigh = getTopHighSymbol(currencyMode);
-      const regs = getRegularSymbols(currencyMode);
-      const r = (idx) => regs[idx % regs.length] || topHigh;
-
-      let nextGrid;
-      let stripMetadata = {};
-      const nextExpanded = [false, false, false, false, false];
-
-      if (forcedMode === 'anubis') {
-        nextExpanded[1] = true;
-        nextExpanded[3] = true;
-        nextGrid = [
-          [topHigh, r(2), topHigh],
-          [expSym, expSym, expSym],
-          [topHigh, r(2), topHigh],
-          [expSym, expSym, expSym],
-          [topHigh, r(2), topHigh],
-        ];
-      } else if (forcedMode === 'microwin') {
-        const lowSym = regs[regs.length - 1] || topHigh;
-        nextGrid = [
-          [r(1), lowSym, r(3)],
-          [r(2), lowSym, r(4)],
-          [r(3), lowSym, r(5)],
-          [r(4), r(6), r(1)],
-          [r(5), r(7), r(2)],
-        ];
-      } else if (forcedMode === 'miniwin') {
-        const midSym = regs[2] || topHigh;
-        nextGrid = [
-          [r(1), midSym, r(4)],
-          [r(2), midSym, r(5)],
-          [r(3), midSym, r(6)],
-          [r(4), r(7), r(1)],
-          [r(5), r(1), r(2)],
-        ];
-      } else if (forcedMode === 'superwin') {
-        nextGrid = [
-          [r(2), topHigh, r(4)],
-          [r(3), topHigh, r(5)],
-          [r(4), topHigh, r(6)],
-          [r(5), topHigh, r(7)],
-          [r(6), r(1), r(2)],
-        ];
-      } else if (forcedMode === 'bigwin') {
-        nextGrid = [
-          [topHigh, topHigh, r(4)],
-          [topHigh, wildSym, r(5)],
-          [wildSym, topHigh, topHigh],
-          [topHigh, wildSym, r(6)],
-          [topHigh, topHigh, r(7)],
-        ];
-      } else if (forcedMode === 'megawin') {
-        nextGrid = [
-          [topHigh, topHigh, topHigh],
-          [topHigh, wildSym, topHigh],
-          [wildSym, topHigh, wildSym],
-          [topHigh, wildSym, topHigh],
-          [topHigh, topHigh, r(4)],
-        ];
-      } else if (forcedMode === 'ultrawin') {
-        nextGrid = [
-          [wildSym, topHigh, wildSym],
-          [topHigh, wildSym, topHigh],
-          [wildSym, topHigh, wildSym],
-          [topHigh, wildSym, topHigh],
-          [wildSym, topHigh, wildSym],
-        ];
-      } else if (forcedMode === 'bonus' || forcedMode === 'lightning_suspense') {
-        nextGrid = [
-          [r(4), bonusSym, r(6)],
-          [r(2), bonusSym, r(7)],
-          [r(6), r(3), r(1)],
-          [r(3), r(4), r(5)],
-          [r(7), bonusSym, r(2)],
-        ];
-      } else {
-        // Phase 1 Math Core: Provably Fair HMAC-SHA256 Physical Reel Strip RNG
-        const pfSpin = paymentService.createNextSpinRng();
-        const stripResult = spinPhysicalReels(pfSpin.rngFn);
-        stripMetadata = { ...stripResult, pfSpin };
-        const symbolMap = new Map();
-        activeSymbols.forEach((s) => {
-          symbolMap.set(s.id, s);
-          if (s.isBonus) {
-            symbolMap.set('bonus_chest', s);
-            symbolMap.set('bonus_crest', s);
-          }
-          if (s.isExpanding) {
-            symbolMap.set('anubis', s);
-            symbolMap.set('wild_expand', s);
-          }
-        });
-
-        nextGrid = stripResult.grid.map((col) =>
-          col.map((id) => symbolMap.get(id) || symbolMap.get('neon_10') || activeSymbols[0])
-        );
-
-        // Check expanding wild columns (Reels 2, 3, 4) — calibrated authentic casino feature rate using deterministic RNG
-        let expandedCount = 0;
-        for (let c = 1; c <= 3; c++) {
-          const hasPhysicalExpand = nextGrid[c].some((s) => s.isExpanding);
-          if ((hasPhysicalExpand && expandedCount < 2) || (!hasPhysicalExpand && expandedCount === 0 && pfSpin.rngFn() < 0.0015)) {
-            nextExpanded[c] = true;
-            nextGrid[c] = [expSym, expSym, expSym];
-            expandedCount++;
-          }
-        }
-      }
-
       pendingSpinRef.current = {
+        serverSpin: spin,
         nextGrid,
         nextExpanded,
         activeLevel,
-        spinBet: activeSpinBet,
-        lineBet: activeLineBet,
-        linesCount: activeLinesCount,
-        forcedMode,
-        stripMetadata,
+        spinBet: spin.bet,
+        lineBet: spin.lineBet,
+        linesCount: spin.lines,
       };
 
       setSpinTrigger({
@@ -2773,16 +2122,14 @@ export default function App() {
       });
     },
     [
-      isSpinning,
       bonusSession,
       freeSpinsOpen,
+      celestialBonusOpen,
       goldCoins,
       sweepsCoins,
       currencyMode,
-      currentBetGC,
-      currentBetSC,
-      betIndexGC,
-      betIndexSC,
+      entertainmentOnly,
+      scPlayEnabled,
       selectedLines,
       lineBetIndexSC,
       lineBetIndexGC,
@@ -2793,6 +2140,8 @@ export default function App() {
       currentUser,
       turboFlow,
       isAssetsLoaded,
+      syncFromServer,
+      triggerCabinetImpact,
     ]
   );
 
@@ -3384,8 +2733,14 @@ export default function App() {
                   setAuthModalOpen(true);
                   return;
                 }
+                if (entertainmentOnly || !scPlayEnabled) {
+                  setStatusMessage(
+                    'ENTERTAINMENT MODE ACTIVE — PLAYING WITH GOLD COINS (GC). SWEEPS COIN PLAY IS CURRENTLY DISABLED BY SERVER POLICY.'
+                  );
+                  return;
+                }
                 setCurrencyMode('SC');
-                if (sweepsCoins < 0.15) {
+                if (sweepsCoins < 0.25) {
                   setStatusMessage(
                     'OUT OF SWEEPS COINS! REFILL GOLD COINS TO CLAIM FREE BONUS SC.'
                   );
@@ -3393,7 +2748,7 @@ export default function App() {
                   lastLowBalanceOfferTimeRef.current = Date.now();
                 } else {
                   setStatusMessage(
-                    'SWITCHED TO SWEEPS COINS (SC) • REDEEMABLE FOR REAL CASH PRIZES ($1.00 USD / 1 SC)!'
+                    'SWITCHED TO SWEEPS COINS (SC) • SERVER-VERIFIED PROMOTIONAL PLAY!'
                   );
                 }
               }}
@@ -3542,7 +2897,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Desktop Interactive Demo Feature Buttons & Color Spectrum Switcher */}
+        {/* Desktop Game Controls & Color Spectrum Switcher (Demo/Cheat buttons removed for server-authoritative security) */}
         <div className="dc-topbar-actions desktop-actions">
           <button
             className={`dc-action-btn turbo-flow-btn ${turboFlow ? 'active-turbo' : ''}`}
@@ -3555,148 +2910,6 @@ export default function App() {
           >
             <Zap size={15} className={turboFlow ? 'zap-turbo-active' : ''} />
             <span>{turboFlow ? 'TURBO ON' : 'TURBO'}</span>
-          </button>
-
-          <button
-            className="dc-action-btn special-bonus"
-            onClick={() => triggerSpin('lightning_suspense')}
-            disabled={isSpinning}
-            title="Watch Guardians shoot Lightning & Fire at 2 tiles (building suspense!) before the 3rd tile explodes into the Bonus!"
-          >
-            <Zap size={15} color="#00f0ff" />
-            <span>⚡ 3-Tile Strike</span>
-          </button>
-
-          <button
-            className="dc-action-btn special-bonus"
-            onClick={() => triggerSpin('bonus')}
-            disabled={isSpinning}
-            title={THEME_COPY.bonusSpinButtonTooltip}
-          >
-            <Gift size={15} />
-            <span>{THEME_COPY.bonusSpinButtonLabel}</span>
-          </button>
-
-          <button
-            className="dc-action-btn special-bonus-direct"
-            onClick={() => openBonusGamesManually('doors')}
-            disabled={isSpinning}
-            title={THEME_COPY.bonusOpenButtonTooltip}
-          >
-            <Gem size={15} />
-            <span>{THEME_COPY.bonusOpenButtonLabel}</span>
-          </button>
-
-          <button
-            className="dc-action-btn special-guardian-climax"
-            onClick={() => handleLaunchCelestialOverload(0)}
-            disabled={isSpinning || celestialBonusOpen}
-            title="Launch Wrath of the Gods: Celestial Overload 3-Wave Divine Bonus Round!"
-          >
-            <Zap size={15} color="#c084fc" />
-            <span>Wrath of Gods ⚡</span>
-          </button>
-
-          <button
-            className="dc-action-btn special-freespins"
-            onClick={() => triggerFreeSpinsManually(10)}
-            onMouseEnter={() => soundEngine.playButtonHover()}
-            disabled={isSpinning || freeSpinsOpen}
-            title="Launch 10 Automated Celestial Free Spins with 3× Multiplier & Retriggers!"
-          >
-            <Sparkles size={15} />
-            <span>Free Spins (10)</span>
-          </button>
-
-          <button
-            className="dc-action-btn special-anubis"
-            onClick={() => triggerSpin('anubis')}
-            onMouseEnter={() => soundEngine.playButtonHover()}
-            disabled={isSpinning}
-            title={THEME_COPY.expandDemoButtonTooltip}
-          >
-            <Flame size={15} />
-            <span>{THEME_COPY.expandDemoButtonLabel}</span>
-          </button>
-
-          <button
-            className="dc-action-btn special-bigwin"
-            onClick={() => triggerSpin('bigwin')}
-            onMouseEnter={() => soundEngine.playButtonHover()}
-            disabled={isSpinning}
-            title={THEME_COPY.megaWinDemoButtonTooltip}
-          >
-            <Trophy size={15} />
-            <span>{THEME_COPY.megaWinDemoButtonLabel}</span>
-          </button>
-
-          <button
-            className="dc-action-btn special-guardian-cycle"
-            onClick={() => {
-              soundEngine.playButtonClick(660);
-              const nextStage = (guardianChargeLevel + 1) % 5;
-              triggerAnubisPowerUp(nextStage);
-              triggerBastetPowerUp(nextStage);
-              if (nextStage === 0) {
-                setStatusMessage('⚡ GUARDIANS LEVEL 0: DORMANT STONE STATUES (RESTING ON PEDESTALS)');
-              } else if (nextStage === 1) {
-                setStatusMessage('⚡ GUARDIANS LEVEL 1: LIVING ENTITIES AWAKENED ON THEIR PEDESTALS!');
-              } else if (nextStage === 2) {
-                setStatusMessage('⚡ GUARDIANS LEVEL 2: DIVINE EYES & AURIC CORONA IGNITED!');
-              } else if (nextStage === 3) {
-                setStatusMessage('⚡ GUARDIANS LEVEL 3: PLASMA & SUNFIRE ORBS CONJURED ON PEDESTALS!');
-              } else if (nextStage === 4) {
-                setStatusMessage('⚡ GUARDIANS LEVEL 4: APEX OVERCHARGE — MAXIMUM DIVINE RADIANCE!');
-              }
-            }}
-            title="Cycle & test the 5 Guardian Escalation Stages right on their pedestals (0: Stone, 1: Alive, 2: Eyes, 3: Orbs, 4: Apex)"
-          >
-            <Zap size={15} />
-            <span>
-              Pedestal:{' '}
-              {guardianChargeLevel === 0
-                ? '0: Stone'
-                : guardianChargeLevel === 1
-                ? '1: Alive'
-                : guardianChargeLevel === 2
-                ? '2: Eyes'
-                : guardianChargeLevel === 3
-                ? '3: Orbs'
-                : '4: Apex'}
-            </span>
-          </button>
-
-          {/* Alternating Power-Up Demo Button */}
-          <button
-            className="dc-action-btn special-guardian-alt"
-            onClick={triggerAlternatingPowerUp}
-            title="Alternate power-ups between Lord Anubis and Queen Bastet! Once both reach 4/4, the next triggers the Climax!"
-          >
-            <Zap size={15} color="#00e5ff" />
-            <span>Alt Power-Up ({nextPowerUpGuardian === 'anubis' ? 'Anubis' : 'Bastet'})</span>
-          </button>
-
-          {/* Full Climax Animation Demo Button */}
-          <button
-            className="dc-action-btn special-guardian-climax"
-            onClick={() => triggerGuardianClimax()}
-            title="Trigger full Apex Overcharge Climax: Anubis shoots lightning, Bastet shoots fire, major illumination, BONUS celebration & 10 Free Automatic Spins!"
-          >
-            <Flame size={15} color="#f59e0b" />
-            <span>Guardians Climax (BONUS)</span>
-          </button>
-
-          <button
-            className="dc-action-btn special-collector-demo"
-            onClick={() => {
-              soundEngine.playButtonClick(660);
-              setBonusMeter(BONUS_METER_GOAL);
-              setCollectorCelebrationOpen(true);
-            }}
-            title="Demo the 3D Royal Bonus Collector 36/36 Celebration Animation!"
-          >
-            <Gem size={15} />
-            <span>Fill Collector (36)</span>
           </button>
 
           <button
@@ -3769,39 +2982,6 @@ export default function App() {
             <span style={{ fontWeight: 900, fontSize: '0.82rem' }}>?</span>
           </button>
 
-          <button
-            className="dc-action-btn"
-            onClick={() => {
-              soundEngine.playButtonClick();
-              if (currencyMode === 'SC') {
-                const defSC = SWEEPSTAKES_CONFIG.defaultSweepsCoins;
-                setSweepsCoins(defSC);
-                sweepsCoinsRef.current = defSC;
-                try {
-                  localStorage.setItem('dc_casino_sweeps_coins', defSC.toFixed(2));
-                  authService.saveUserData('usr_vip_high_roller', { sweepsCoins: defSC });
-                  authService.saveUserData(null, { sweepsCoins: defSC });
-                } catch {}
-                setStatusMessage('RESET SWEEPS COINS TO 10.00 SC ($10.00 USD)!');
-              } else {
-                const defGC = SWEEPSTAKES_CONFIG.defaultGoldCoins;
-                setGoldCoins(defGC);
-                goldCoinsRef.current = defGC;
-                try {
-                  localStorage.setItem('dc_casino_gold_coins', String(defGC));
-                  authService.saveUserData('usr_vip_high_roller', { goldCoins: defGC });
-                  authService.saveUserData(null, { goldCoins: defGC });
-                } catch {}
-                setStatusMessage(THEME_COPY.resetBankrollTicker);
-              }
-            }}
-            onMouseEnter={() => soundEngine.playButtonHover()}
-            title={currencyMode === 'SC' ? 'Reset Sweeps Coins to 10.00 SC' : 'Reset Gold Coins to 250,000 GC'}
-            aria-label={currencyMode === 'SC' ? 'Reset Sweeps Coins to 10.00 SC' : 'Reset Gold Coins to 250,000 GC'}
-          >
-            <RotateCcw size={15} />
-          </button>
-
           <AmbientMusicBar />
 
           <button
@@ -3815,19 +2995,20 @@ export default function App() {
           </button>
 
           {currentUser ? (
-            <div className="topbar-user-badge" title={`Logged in as ${currentUser.name || 'VIP Player'} (${currentUser.provider || currentUser.method || 'VIP'})`}>
+            <div className="topbar-user-badge" title={`Signed in as ${currentUser.email || currentUser.name}`}>
               <User size={14} className="user-icon" />
               <div className="user-meta">
-                <span className="user-name">{currentUser.name || 'VIP Player'}</span>
-                <span className="user-tier">{currentUser.tier || 'VIP PLAYER'}</span>
+                <span className="user-name">{currentUser.name || currentUser.email}</span>
+                <span className="user-tier">VIP LV.{vipProg?.level || 1}</span>
               </div>
               <button
                 className="user-logout-btn"
-                onClick={() => {
+                onClick={async () => {
                   soundEngine.playButtonClick(400);
-                  authService.logout();
+                  await api.logout().catch(() => {});
+                  await syncFromServer();
                 }}
-                title="Log Out of VIP Account"
+                title="Sign Out"
               >
                 <LogOut size={13} />
               </button>
@@ -3840,10 +3021,10 @@ export default function App() {
                 setAuthModalReason('header_click');
                 setAuthModalOpen(true);
               }}
-              title="Sign In with Google, Email or Phone to Unlock Sweeps Coins (SC)"
+              title="Sign In or Create Free Account"
             >
               <Lock size={13} />
-              <span>VIP LOGIN / SIGN IN</span>
+              <span>SIGN IN / REGISTER</span>
             </button>
           )}
         </div>
@@ -3915,9 +3096,10 @@ export default function App() {
                 </div>
                 <button
                   className="mobile-drawer-logout-btn"
-                  onClick={() => {
+                  onClick={async () => {
                     soundEngine.playButtonClick(400);
-                    authService.logout();
+                    await api.logout().catch(() => {});
+                    await syncFromServer();
                     setMobileMenuOpen(false);
                   }}
                   style={{
@@ -4181,239 +3363,6 @@ export default function App() {
             </button>
 
             <button
-              className="mobile-drawer-card bonus-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                triggerSpin('lightning_suspense');
-              }}
-              disabled={isSpinning}
-              style={{ borderColor: 'rgba(0, 240, 255, 0.55)', background: 'linear-gradient(135deg, rgba(0,240,255,0.16), rgba(255,140,0,0.16))' }}
-            >
-              <Zap size={20} className="card-icon" color="#00f0ff" />
-              <div className="card-txt">
-                <strong>⚡ 3-Tile Lightning Suspense</strong>
-                <small>Anubis &amp; Bastet Strike 3 Tiles → Supernova</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card bonus-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                triggerSpin('bonus');
-              }}
-              disabled={isSpinning}
-            >
-              <Gift size={20} className="card-icon" />
-              <div className="card-txt">
-                <strong>Bonus Scatters Spin</strong>
-                <small>Spin 3+ Vault Keys</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card direct-vault-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                openBonusGamesManually('doors');
-              }}
-              disabled={isSpinning}
-            >
-              <Gem size={20} className="card-icon" />
-              <div className="card-txt">
-                <strong>5-Chamber Bonus Portal</strong>
-                <small>Doors, Hold &amp; Win, Vault, Wheel &amp; Ra</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card climax-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                handleLaunchCelestialOverload(0);
-              }}
-              disabled={isSpinning || celestialBonusOpen}
-            >
-              <Zap size={20} className="card-icon" color="#c084fc" />
-              <div className="card-txt">
-                <strong>Wrath of Gods: Celestial Overload</strong>
-                <small>3-Wave Anubis &amp; Bastet Divine Bonus</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card freespins-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                triggerFreeSpinsManually(10);
-              }}
-              disabled={isSpinning || freeSpinsOpen}
-            >
-              <Sparkles size={20} className="card-icon" />
-              <div className="card-txt">
-                <strong>10 Free Spins</strong>
-                <small>3× Celestial Multipliers</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card anubis-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                triggerSpin('anubis');
-              }}
-              disabled={isSpinning}
-            >
-              <Flame size={20} className="card-icon" />
-              <div className="card-txt">
-                <strong>Expanding Wilds</strong>
-                <small>1x3 Full Column Guardians</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card climax-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                triggerGuardianClimax();
-              }}
-            >
-              <Flame size={20} className="card-icon" color="#f59e0b" />
-              <div className="card-txt">
-                <strong>Guardians Climax (BONUS)</strong>
-                <small>Lightning, Fire, Illumination & Free Spins</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card microwin-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                triggerSpin('microwin');
-              }}
-              disabled={isSpinning}
-            >
-              <Sparkles size={20} className="card-icon" />
-              <div className="card-txt">
-                <strong>Micro Win Hit</strong>
-                <small>Quick Flow Payout</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card miniwin-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                triggerSpin('miniwin');
-              }}
-              disabled={isSpinning}
-            >
-              <Trophy size={20} className="card-icon" />
-              <div className="card-txt">
-                <strong>Mini Win Hit</strong>
-                <small>Emerald Bounty</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card superwin-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                triggerSpin('superwin');
-              }}
-              disabled={isSpinning}
-            >
-              <Gem size={20} className="card-icon" />
-              <div className="card-txt">
-                <strong>Super Win Hit</strong>
-                <small>4-of-a-Kind Lapis</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card bigwin-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                triggerSpin('bigwin');
-              }}
-              disabled={isSpinning}
-            >
-              <Crown size={20} className="card-icon" />
-              <div className="card-txt">
-                <strong>Big Win Hit</strong>
-                <small>Temple Vault Payout</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card megawin-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                triggerSpin('megawin');
-              }}
-              disabled={isSpinning}
-            >
-              <Trophy size={20} className="card-icon" />
-              <div className="card-txt">
-                <strong>Mega Win Hit</strong>
-                <small>Full Line Screen Jackpot</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card ultrawin-card"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                triggerSpin('ultrawin');
-              }}
-              disabled={isSpinning}
-            >
-              <Flame size={20} className="card-icon" />
-              <div className="card-txt">
-                <strong>Ultra Colossal Win</strong>
-                <small>Full Screen Celestial Triumph</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card guardian-stage-card"
-              onClick={() => {
-                soundEngine.playButtonClick(660);
-                const nextStage = (guardianChargeLevel + 1) % 5;
-                triggerAnubisPowerUp(nextStage);
-                triggerBastetPowerUp(nextStage);
-                if (nextStage === 0) {
-                  setStatusMessage('⚡ GUARDIANS LEVEL 0: DORMANT STONE STATUES (RESTING ON PEDESTALS)');
-                } else if (nextStage === 1) {
-                  setStatusMessage('⚡ GUARDIANS LEVEL 1: LIVING ENTITIES AWAKENED ON THEIR PEDESTALS!');
-                } else if (nextStage === 2) {
-                  setStatusMessage('⚡ GUARDIANS LEVEL 2: DIVINE EYES & AURIC CORONA IGNITED!');
-                } else if (nextStage === 3) {
-                  setStatusMessage('⚡ GUARDIANS LEVEL 3: PLASMA & SUNFIRE ORBS CONJURED ON PEDESTALS!');
-                } else if (nextStage === 4) {
-                  setStatusMessage('⚡ GUARDIANS LEVEL 4: APEX OVERCHARGE — MAXIMUM DIVINE RADIANCE!');
-                }
-              }}
-            >
-              <Zap size={20} className="card-icon" color="#00e5ff" />
-              <div className="card-txt">
-                <strong>
-                  Guardian Pedestal Level:{' '}
-                  {guardianChargeLevel === 0
-                    ? '0 (Stone)'
-                    : guardianChargeLevel === 1
-                    ? '1 (Alive)'
-                    : guardianChargeLevel === 2
-                    ? '2 (Eyes)'
-                    : guardianChargeLevel === 3
-                    ? '3 (Orbs)'
-                    : '4 (Apex)'}
-                </strong>
-                <small>Power-ups live on their pedestals</small>
-              </div>
-            </button>
-
-            <button
               className="mobile-drawer-card theme-card"
               onClick={() => {
                 soundEngine.playButtonClick();
@@ -4468,40 +3417,6 @@ export default function App() {
                 <small>15 Paylines &amp; Symbol Values</small>
               </div>
             </button>
-
-            <button
-              className="mobile-drawer-card reset-card"
-              onClick={() => {
-                soundEngine.playButtonClick();
-                if (currencyMode === 'SC') {
-                  const defSC = SWEEPSTAKES_CONFIG.defaultSweepsCoins;
-                  setSweepsCoins(defSC);
-                  sweepsCoinsRef.current = defSC;
-                  try {
-                    localStorage.setItem('dc_casino_sweeps_coins', defSC.toFixed(2));
-                    authService.saveUserData('usr_vip_high_roller', { sweepsCoins: defSC });
-                    authService.saveUserData(null, { sweepsCoins: defSC });
-                  } catch {}
-                  setStatusMessage('RESET SWEEPS COINS TO 10.00 SC ($10.00 USD)!');
-                } else {
-                  const defGC = SWEEPSTAKES_CONFIG.defaultGoldCoins;
-                  setGoldCoins(defGC);
-                  goldCoinsRef.current = defGC;
-                  try {
-                    localStorage.setItem('dc_casino_gold_coins', String(defGC));
-                    authService.saveUserData('usr_vip_high_roller', { goldCoins: defGC });
-                    authService.saveUserData(null, { goldCoins: defGC });
-                  } catch {}
-                  setStatusMessage(THEME_COPY.resetBankrollTicker);
-                }
-              }}
-            >
-              <RotateCcw size={20} className="card-icon" />
-              <div className="card-txt">
-                <strong>Reset Balance</strong>
-                <small>{currencyMode === 'SC' ? 'Reset to 10.00 SC' : 'Reset to 250,000 GC'}</small>
-              </div>
-            </button>
           </div>
         </div>
       )}
@@ -4522,24 +3437,10 @@ export default function App() {
             anubisPowerUp ? 'guardian-pedestal-powerup-surge anubis-powerup-active' : ''
           } ${anubisMartialMove ? `guardian-martial-active guardian-martial-${anubisMartialMove}` : ''}`}
           onClick={() => {
-            const nextLvl = (anubisCharge + 1) % 5;
-            triggerAnubisPowerUp(nextLvl);
-            setStatusMessage(
-              `⚡ ANUBIS POWER-UP: ${
-                nextLvl === 0
-                  ? 'STAGE 0/4 • DORMANT STONE'
-                  : nextLvl === 1
-                  ? 'STAGE 1/4 • LIVING ENTITY AWAKENED'
-                  : nextLvl === 2
-                  ? 'STAGE 2/4 • DIVINE ARMOR & EYES'
-                  : nextLvl === 3
-                  ? 'STAGE 3/4 • PLASMA ORB MANIFESTED'
-                  : 'STAGE 4/4 • APEX OVERCHARGE'
-              }!`
-            );
+            setStatusMessage(`⚡ LORD ANUBIS STAGE ${anubisCharge}/4 — POWER UP THROUGH SERVER-VERIFIED SPINS!`);
           }}
-          title="Click to power up Lord Anubis on his pedestal!"
-          style={{ cursor: 'pointer' }}
+          title={`Lord Anubis — Stage ${anubisCharge}/4`}
+          style={{ cursor: 'default' }}
         >
           {/* Pedestal Power-Up Vertical Energy Surge Effect */}
           {anubisPowerUp && (
@@ -4718,23 +3619,9 @@ export default function App() {
               type="button"
               className={`mpg-companion-pill mpg-anubis stage-${anubisCharge} ${anubisPowerUp ? 'mpg-surge' : ''}`}
               onClick={() => {
-                const nextLvl = (anubisCharge + 1) % 5;
-                triggerAnubisPowerUp(nextLvl);
-                setStatusMessage(
-                  `⚡ ANUBIS POWER-UP: ${
-                    nextLvl === 0
-                      ? 'STAGE 0/4 • DORMANT STONE'
-                      : nextLvl === 1
-                      ? 'STAGE 1/4 • LIVING ENTITY AWAKENED'
-                      : nextLvl === 2
-                      ? 'STAGE 2/4 • DIVINE ARMOR & EYES'
-                      : nextLvl === 3
-                      ? 'STAGE 3/4 • PLASMA ORB MANIFESTED'
-                      : 'STAGE 4/4 • APEX OVERCHARGE'
-                  }!`
-                );
+                setStatusMessage(`⚡ LORD ANUBIS STAGE ${anubisCharge}/4 — POWER UP THROUGH SERVER-VERIFIED SPINS!`);
               }}
-              title="Tap to power up Lord Anubis!"
+              title={`Lord Anubis — Stage ${anubisCharge}/4`}
             >
               <span className="mpg-avatar-wrap">
                 <img
@@ -4784,23 +3671,9 @@ export default function App() {
               type="button"
               className={`mpg-companion-pill mpg-bastet stage-${bastetCharge} ${bastetPowerUp ? 'mpg-surge' : ''}`}
               onClick={() => {
-                const nextLvl = (bastetCharge + 1) % 5;
-                triggerBastetPowerUp(nextLvl);
-                setStatusMessage(
-                  `🌸 BASTET POWER-UP: ${
-                    nextLvl === 0
-                      ? 'STAGE 0/4 • DORMANT STONE'
-                      : nextLvl === 1
-                      ? 'STAGE 1/4 • LIVING ENTITY AWAKENED'
-                      : nextLvl === 2
-                      ? 'STAGE 2/4 • SOLAR ARMOR & EYES'
-                      : nextLvl === 3
-                      ? 'STAGE 3/4 • SUNFIRE ORB MANIFESTED'
-                      : 'STAGE 4/4 • APEX OVERCHARGE'
-                  }!`
-                );
+                setStatusMessage(`🌸 QUEEN BASTET STAGE ${bastetCharge}/4 — POWER UP THROUGH SERVER-VERIFIED SPINS!`);
               }}
-              title="Tap to power up Queen Bastet!"
+              title={`Queen Bastet — Stage ${bastetCharge}/4`}
             >
               <div className="mpg-meta mpg-meta-right">
                 <span className="mpg-name">QUEEN BASTET 🌸</span>
@@ -5323,24 +4196,10 @@ export default function App() {
             bastetPowerUp ? 'guardian-pedestal-powerup-surge bastet-powerup-active' : ''
           } ${bastetMartialMove ? `guardian-martial-active guardian-martial-${bastetMartialMove}` : ''}`}
           onClick={() => {
-            const nextLvl = (bastetCharge + 1) % 5;
-            triggerBastetPowerUp(nextLvl);
-            setStatusMessage(
-              `🌸 BASTET POWER-UP: ${
-                nextLvl === 0
-                  ? 'STAGE 0/4 • DORMANT STONE'
-                  : nextLvl === 1
-                  ? 'STAGE 1/4 • LIVING ENTITY AWAKENED'
-                  : nextLvl === 2
-                  ? 'STAGE 2/4 • SOLAR ARMOR & EYES'
-                  : nextLvl === 3
-                  ? 'STAGE 3/4 • SUNFIRE ORB MANIFESTED'
-                  : 'STAGE 4/4 • APEX OVERCHARGE'
-              }!`
-            );
+            setStatusMessage(`🌸 QUEEN BASTET STAGE ${bastetCharge}/4 — POWER UP THROUGH SERVER-VERIFIED SPINS!`);
           }}
-          title="Click to power up Queen Bastet on her pedestal!"
-          style={{ cursor: 'pointer' }}
+          title={`Queen Bastet — Stage ${bastetCharge}/4`}
+          style={{ cursor: 'default' }}
         >
           {/* Pedestal Power-Up Vertical Solar Fire Surge Effect */}
           {bastetPowerUp && (
@@ -5536,66 +4395,44 @@ export default function App() {
           />
         )}
 
-        {/* 2026 Grand Climax: Wrath of the Gods — Celestial Overload Bonus Round */}
+        {/* 2026 Grand Climax: Wrath of the Gods — Celestial Overload Bonus Round (Server-Authoritative) */}
         {celestialBonusOpen && (
           <CelestialOverloadBonusModal
             isOpen={celestialBonusOpen}
+            bonusSessionId={celestialSessionId}
             currentBet={celestialBonusBet}
             currencyMode={currencyMode}
-            onComplete={(totalWinCoins) => {
+            onComplete={(payload) => {
               setCelestialBonusOpen(false);
-              const isSC = currencyMode === 'SC';
-              const bigWinThreshold = Math.max(currentBet, currentLineBet * 15) * 15;
-              if (isSC) {
-                const scWin = Number(Number(totalWinCoins).toFixed(2));
-                if (scWin > 0) {
-                  paymentService.recordScWon(scWin);
-                  setSweepsCoins((prev) => {
-                    const next = Number((prev + scWin).toFixed(2));
-                    sweepsCoinsRef.current = next;
-                    try {
-                      localStorage.setItem('dc_casino_sweeps_coins', next.toFixed(2));
-                    } catch {}
-                    return next;
-                  });
-                  if (scWin >= bigWinThreshold) {
-                    setBigWinAmount(scWin);
-                    setWinSplashAmount(0);
-                  } else {
-                    setBigWinAmount(0);
-                    setWinSplashAmount(scWin);
-                  }
-                  setLastWinCoins(scWin);
-                  setStatusMessage(
-                    `⚡ CELESTIAL OVERLOAD COMPLETED! WON $${scWin.toFixed(2)} SC ($${scWin.toFixed(2)} USD REAL PRIZE)!`
-                  );
-                }
+              setCelestialSessionId(null);
+              setPendingBonusTrigger(null);
+              const totalWinCoins = typeof payload === 'object' && payload !== null ? Number(payload.totalWin || 0) : 0;
+              const srvBalance = typeof payload === 'object' && payload !== null ? payload.balance : null;
+              if (srvBalance) applyServerBalance(srvBalance);
+              else syncFromServer();
+
+              if (payload?.error) {
+                setStatusMessage(payload.error);
               } else {
-                const gcWin = Math.round(totalWinCoins);
-                if (gcWin > 0) {
-                  setGoldCoins((prev) => {
-                    const next = prev + gcWin;
-                    goldCoinsRef.current = next;
-                    try {
-                      localStorage.setItem('dc_casino_gold_coins', String(next));
-                    } catch {}
-                    return next;
-                  });
-                  if (gcWin >= bigWinThreshold) {
-                    setBigWinAmount(gcWin);
+                const isSC = currencyMode === 'SC';
+                const bigWinThreshold = Math.max(currentBet, currentLineBet * 15) * 15;
+                const cleanWin = isSC ? Number(totalWinCoins.toFixed(2)) : Math.round(totalWinCoins);
+                if (cleanWin > 0) {
+                  if (cleanWin >= bigWinThreshold) {
+                    setBigWinAmount(cleanWin);
                     setWinSplashAmount(0);
                   } else {
                     setBigWinAmount(0);
-                    setWinSplashAmount(gcWin);
+                    setWinSplashAmount(cleanWin);
                   }
-                  setLastWinCoins(gcWin);
+                  setLastWinCoins(cleanWin);
                   setStatusMessage(
-                    `⚡ CELESTIAL OVERLOAD COMPLETED! WON ${gcWin.toLocaleString()} TOTAL GOLD COINS!`
+                    isSC
+                      ? `⚡ CELESTIAL OVERLOAD COMPLETED! SERVER LEDGER CREDITED +${cleanWin.toFixed(2)} SC!`
+                      : `⚡ CELESTIAL OVERLOAD COMPLETED! SERVER LEDGER CREDITED +${cleanWin.toLocaleString()} GOLD COINS!`
                   );
                 }
               }
-              // Now discharge back to stone statue Stage 0
-              updateGuardianCharge(0);
               setGuardianAction(false);
               soundEngine.playSlamStop();
             }}
@@ -5746,42 +4583,32 @@ export default function App() {
               setStripeReturnIntentId(null);
               setLowBalanceOfferOpen(false);
               lastLowBalanceOfferTimeRef.current = Date.now();
+              syncFromServer();
             }}
             initialTab={paymentModalTab}
             initialPackage={selectedStorePackage}
             initialIntentId={stripeReturnIntentId}
-            goldCoins={goldCoins}
-            sweepsCoins={sweepsCoins}
             onPurchaseSuccess={handlePurchaseSuccess}
-            onRedeemSuccess={handleRedeemSuccess}
+            onBalanceSync={() => syncFromServer()}
           />
         )}
 
-        {/* Operator-Only Admin Payout Center (Ctrl+Shift+A or #admin hash) */}
+        {/* Operator-Only Admin Finance Console (Ctrl+Shift+A or #admin hash) */}
         {adminCenterOpen && (
           <AdminPayoutCenter
             isOpen={adminCenterOpen}
-            onClose={() => setAdminCenterOpen(false)}
-            onRefundSC={(refundSC) => {
-              if (refundSC > 0) {
-                setSweepsCoins((prev) => {
-                  const next = Number((prev + refundSC).toFixed(2));
-                  sweepsCoinsRef.current = next;
-                  try {
-                    localStorage.setItem('dc_casino_sweeps_coins', next.toFixed(2));
-                  } catch {}
-                  return next;
-                });
-                setStatusMessage(`↩️ REDEMPTION REFUNDED: +${refundSC.toFixed(2)} SC RESTORED TO BALANCE.`);
-              }
+            onClose={() => {
+              setAdminCenterOpen(false);
+              syncFromServer();
             }}
           />
         )}
 
-        {/* Automated Celestial Free Spins Bonus Stage */}
+        {/* Automated Celestial Free Spins Bonus Stage (Server-Authoritative) */}
         {freeSpinsOpen && (
           <FreeSpinsScreen
             isOpen={freeSpinsOpen}
+            bonusSessionId={freeSpinsSessionId}
             initialSpins={freeSpinsCount}
             betAmount={currentBet}
             coinValue={coinValue}
@@ -5789,17 +4616,6 @@ export default function App() {
             linesCount={selectedLines}
             lineBet={currentLineBet}
             onComplete={handleCompleteFreeSpins}
-            onTriggerNestedBonus={() => {
-              soundEngine.playBonusTrigger?.();
-              setBonusSession({
-                triggerReason: 'GOLDEN PORTAL BONUS-WITHIN-A-BONUS',
-                initialPicks: 4,
-                wheelSpins: 2,
-                startingMultiplier: 2,
-                scatterWinCoins: 0,
-                defaultGame: 'vault',
-              });
-            }}
           />
         )}
 
@@ -5814,16 +4630,17 @@ export default function App() {
           />
         )}
 
-        {/* Player Authentication & VIP Verification Modal for Sweeps Coins (SC) */}
+        {/* Server-Backed Player Authentication Modal */}
         {authModalOpen && (
           <AuthModal
             isOpen={authModalOpen}
             onClose={() => setAuthModalOpen(false)}
             reason={authModalReason}
-            onLoginSuccess={(user) => {
-              setCurrentUser(user);
-              setCurrencyMode('SC');
-              setStatusMessage(`VIP VERIFIED! WELCOME ${String(user?.name || 'VIP Player').toUpperCase()} — SC UNLOCKED!`);
+            entertainmentOnly={entertainmentOnly}
+            onLoginSuccess={async (me) => {
+              await syncFromServer();
+              const uName = me?.user?.name || me?.user?.email || 'Player';
+              setStatusMessage(`WELCOME BACK, ${String(uName).toUpperCase()} — SERVER WALLET SYNCHRONIZED!`);
             }}
           />
         )}
@@ -5885,13 +4702,17 @@ export default function App() {
                   setAuthModalOpen(true);
                   return;
                 }
+                if (entertainmentOnly || !scPlayEnabled) {
+                  setStatusMessage('ENTERTAINMENT MODE ACTIVE — PLAYING WITH GOLD COINS (GC).');
+                  return;
+                }
                 setCurrencyMode('SC');
-                if (sweepsCoins < 0.15) {
+                if (sweepsCoins < 0.25) {
                   setStatusMessage('OUT OF SWEEPS COINS! REFILL GOLD COINS TO CLAIM FREE BONUS SC.');
                   setLowBalanceOfferOpen(true);
                   lastLowBalanceOfferTimeRef.current = Date.now();
                 } else {
-                  setStatusMessage('SWITCHED TO SWEEPS COINS (SC) • 1 SC = $1.00 USD REAL PRIZES!');
+                  setStatusMessage('SWITCHED TO SWEEPS COINS (SC) • SERVER-VERIFIED PROMOTIONAL PLAY!');
                 }
               } else {
                 setCurrencyMode('GC');

@@ -139,6 +139,8 @@ export class FinanceApiRouter {
     this._r('GET', '/api/me', P, ({ f, user }) => ({
       user: f.accounts.publicUser(user),
       balance: f.accounts.balance(user.id),
+      canClaimDaily: f.accounts.canClaimDaily(user.id),
+      scPlayEnabled: Boolean(f.config.game.scPlayEnabled),
       storeMode: f.config.store.mode,
       entertainmentOnly: f.config.store.entertainmentOnly,
     }));
@@ -165,12 +167,18 @@ export class FinanceApiRouter {
     this._r('POST', '/api/payments/intents/:id/charge', P, async ({ f, user, params, body }) => f.payments.chargeWithSource(user, params.id, body.sourceId, body.verificationToken ?? null));
     this._r('POST', '/api/payments/webhook/:provider', { raw: true, limit: 'webhook' }, async ({ f, params, rawBody, headers }) => f.payments.handleWebhook(params.provider, rawBody, headers));
 
-    // Game
+    // Game (100% server-authoritative spins, progression, provably fair seeds & bonus sessions)
+    this._r('GET', '/api/game/state', P, ({ f, user }) => ({ state: f.spins.getGameState(user.id) }));
     this._r('POST', '/api/game/spin', { ...P, limit: 'spin' }, ({ f, user, body, idem }) => ({ spin: f.spins.spin(user, { ...body, idempotencyKey: idem }) }));
+    this._r('POST', '/api/game/bonus/:id/resolve', P, ({ f, user, params, body }) => ({ bonus: f.spins.resolveBonus(user, params.id, body || {}) }));
     this._r('GET', '/api/game/seed', P, ({ f, user }) => ({ commitment: f.spins.commitment(user.id) }));
     this._r('POST', '/api/game/seed/rotate', P, ({ f, user }) => f.spins.rotateSeed(user.id));
     this._r('GET', '/api/game/history', P, ({ f, user }) => ({ spins: f.spins.history(user.id) }));
     this._r('GET', '/api/game/verify/:id', P, ({ f, user, params }) => ({ verification: f.spins.verifySpin(user.id, params.id) }));
+
+    // Daily Missions (server-authoritative progress & ledger-backed claims)
+    this._r('GET', '/api/missions', P, ({ f, user }) => f.missions.getState(user.id));
+    this._r('POST', '/api/missions/claim', P, ({ f, user, body }) => f.missions.claim(user, body || {}));
 
     // Redemption center
     this._r('GET', '/api/redemptions/methods', {}, ({ f }) => ({ methods: f.redemptions.methods() }));

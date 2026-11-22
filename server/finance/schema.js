@@ -305,4 +305,53 @@ CREATE TABLE IF NOT EXISTS payout_events (
 );
 CREATE TRIGGER IF NOT EXISTS payoutevents_no_delete BEFORE DELETE ON payout_events
 BEGIN SELECT RAISE(ABORT, 'payout events are append-only'); END;
+
+CREATE TABLE IF NOT EXISTS player_game_state (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  bonus_meter INTEGER NOT NULL DEFAULT 0 CHECK (bonus_meter >= 0),
+  anubis_charge INTEGER NOT NULL DEFAULT 1 CHECK (anubis_charge >= 0 AND anubis_charge <= 4),
+  bastet_charge INTEGER NOT NULL DEFAULT 1 CHECK (bastet_charge >= 0 AND bastet_charge <= 4),
+  next_guardian TEXT NOT NULL DEFAULT 'anubis' CHECK (next_guardian IN ('anubis','bastet')),
+  vip_xp INTEGER NOT NULL DEFAULT 0 CHECK (vip_xp >= 0),
+  vip_level INTEGER NOT NULL DEFAULT 1 CHECK (vip_level >= 1),
+  total_spins INTEGER NOT NULL DEFAULT 0 CHECK (total_spins >= 0),
+  total_wins INTEGER NOT NULL DEFAULT 0 CHECK (total_wins >= 0),
+  daily_streak INTEGER NOT NULL DEFAULT 0 CHECK (daily_streak >= 0),
+  last_daily_date TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bonus_sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  spin_id TEXT NOT NULL,
+  currency TEXT NOT NULL CHECK (currency IN ('GC','SC')),
+  type TEXT NOT NULL CHECK (type IN ('free_spins','bonus_chamber','guardian_climax')),
+  chosen_mode TEXT,
+  lines INTEGER NOT NULL,
+  line_bet TEXT NOT NULL,
+  bet_units INTEGER NOT NULL CHECK (bet_units > 0),
+  status TEXT NOT NULL CHECK (status IN ('open','completed')),
+  payout_units INTEGER NOT NULL DEFAULT 0 CHECK (payout_units >= 0),
+  config_json TEXT NOT NULL DEFAULT '{}',
+  result_json TEXT,
+  created_at TEXT NOT NULL,
+  completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_bonus_sessions_user ON bonus_sessions(user_id, status, created_at);
+
+CREATE TABLE IF NOT EXISTS daily_missions (
+  user_id TEXT NOT NULL REFERENCES users(id),
+  date_key TEXT NOT NULL,
+  spins INTEGER NOT NULL DEFAULT 0 CHECK (spins >= 0),
+  bonuses INTEGER NOT NULL DEFAULT 0 CHECK (bonuses >= 0),
+  big_wins INTEGER NOT NULL DEFAULT 0 CHECK (big_wins >= 0),
+  modes_json TEXT NOT NULL DEFAULT '{}',
+  claimed_json TEXT NOT NULL DEFAULT '{}',
+  trio_claimed INTEGER NOT NULL DEFAULT 0 CHECK (trio_claimed IN (0,1)),
+  sc_awarded_cents INTEGER NOT NULL DEFAULT 0 CHECK (sc_awarded_cents >= 0),
+  last_visit TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, date_key)
+);
 `;

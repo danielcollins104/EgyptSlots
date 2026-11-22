@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { BONUS_CONFIG, BONUS_JACKPOT_TIERS } from '../config/slotConfig';
 import { soundEngine } from '../audio/soundEngine';
+import { api } from '../services/cashierApi';
 import PsdGoldNumber from './PsdGoldNumber';
 
 function roundCurrencyVal(val, isSC) {
@@ -198,6 +199,9 @@ export default function BonusGameModal({
   const vaultRefillingRef = useRef(false);
   const vaultDynamiteUsedRef = useRef(false);
   const hwOverchargeUsedRef = useRef(false);
+  const serverBonusRef = useRef(null);
+  const serverWheelIdxRef = useRef(0);
+  const [serverTotalWin, setServerTotalWin] = useState(null);
 
   const triggerBonusShake = useCallback(() => {
     setBonusStageShake(false);
@@ -311,7 +315,59 @@ export default function BonusGameModal({
     setRaFlightsLeft(2);
     setRaShieldActive(true);
     raShieldActiveRef.current = true;
-    setRaBanner("THE SUN CHARIOT OF RA IS READY TO ASCEND (2 FLIGHTS + SOLAR AEGIS SHIELD ACTIVE)!");
+    // Resolve authoritative 3D Bonus Chamber payout on the server immediately
+    let cancelled = false;
+    serverBonusRef.current = null;
+    serverWheelIdxRef.current = 0;
+    setServerTotalWin(null);
+    if (bonusSession.sessionId && api.hasSession()) {
+      api
+        .resolveBonus(bonusSession.sessionId, {
+          mode: 'bonus_chamber',
+          game: bonusSession.defaultGame || 'doors',
+        })
+        .then((res) => {
+          if (cancelled) return;
+          const b = res?.bonus;
+          if (!b) return;
+          serverBonusRef.current = b;
+          setServerTotalWin(b.totalWin ?? 0);
+          // Populate Vault tiles from server-shuffled board
+          const srvBoard = b.result?.vault?.board;
+          if (Array.isArray(srvBoard) && srvBoard.length > 0) {
+            const styles = BONUS_CONFIG.vaultTileStyles;
+            setVaultTiles(
+              srvBoard.map((item, idx) => ({
+                id: idx,
+                ...styles[idx % styles.length],
+                prize: {
+                  kind: item.kind,
+                  betMult: item.betMult || 1,
+                  label: item.label,
+                  jackpotId: item.jackpotId || undefined,
+                  baseCoins: roundCurrencyVal(currentBet * (item.betMult || 1), isSC),
+                },
+                picked: false,
+                awardedCoins: 0,
+              }))
+            );
+          }
+          const srvWheelSpins = b.result?.wheel?.spins;
+          if (Array.isArray(srvWheelSpins) && srvWheelSpins.length > 0) {
+            setWheelSpinsLeft(srvWheelSpins.length);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            onCompleteBonus?.({ totalWin: 0, balance: null, error: 'Unable to verify bonus session.' });
+          }
+        });
+    } else {
+      onCompleteBonus?.({ totalWin: 0, balance: null, error: 'Bonus session requires server verification.' });
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [bonusSession, currentBet, isSC]);
 
   useEffect(() => {
@@ -605,13 +661,20 @@ export default function BonusGameModal({
 
   if (!bonusSession) return null;
 
-  const totalCombinedBonusWin = roundWin(
+  const localDisplayWin = roundWin(
     (bonusSession.scatterWinCoins || 0) +
       vaultWinCoins +
       wheelWinCoins +
       (hwEntered ? hwTotalWin : 0) +
       raWinCoins
   );
+  // Display the server-verified payout as authoritative whenever resolved
+  const totalCombinedBonusWin =
+    serverTotalWin !== null
+      ? allChambersFinished
+        ? serverTotalWin
+        : Math.min(localDisplayWin, serverTotalWin)
+      : 0;
 
   // --- 1. PICK VAULT HANDLER (WITH OCCASIONAL CHAIN-REACTION DYNAMITE SUB-BONUS!) ---
   const handlePickTile = (tileId, e) => {
@@ -782,25 +845,12 @@ export default function BonusGameModal({
     setWheelSpinsLeft((prev) => Math.max(0, prev - 1));
     soundEngine.playSpinStart();
 
-    // Weighted wedge selection with boosted 2x UPGRADE (+Free Spin) frequency for extended gameplay
-    const getWedgeWeight = (w) => {
-      if (w.jackpotId === 'grand') return 0.35;
-      if (w.jackpotId === 'major') return 1.3;
-      if (w.jackpotId === 'minor') return 4.0;
-      if (w.jackpotId === 'mini') return 7.5;
-      if (w.type === 'upgrade') return 9.5;
-      return Math.max(4, 24 - (w.mult || 5));
-    };
-    const weights = wedges.map(getWedgeWeight);
-    const totalW = weights.reduce((a, b) => a + b, 0);
-    let r = Math.random() * totalW;
+    // Use server-determined wedge index when available
+    const srvWheelSpins = serverBonusRef.current?.result?.wheel?.spins || [];
     let chosenIdx = 0;
-    for (let i = 0; i < weights.length; i++) {
-      r -= weights[i];
-      if (r <= 0) {
-        chosenIdx = i;
-        break;
-      }
+    if (serverWheelIdxRef.current < srvWheelSpins.length) {
+      chosenIdx = srvWheelSpins[serverWheelIdxRef.current].wedgeIndex % wedges.length;
+      serverWheelIdxRef.current += 1;
     }
     const sliceDeg = 360 / wedges.length;
     const currentDeg = wheelRotationRef.current.deg;
@@ -1287,7 +1337,12 @@ export default function BonusGameModal({
   startAscensionFnRef.current = handleStartAscension;
   completeBonusFnRef.current = () => {
     soundEngine.playWin(true);
-    onCompleteBonus(totalCombinedBonusWin);
+    const srv = serverBonusRef.current;
+    onCompleteBonus({
+      totalWin: srv?.totalWin ?? 0,
+      balance: srv?.balance ?? null,
+      mode: 'bonus_chamber',
+    });
   };
 
   const chamberGuideText =
@@ -2057,25 +2112,9 @@ export default function BonusGameModal({
                   </span>
                 </button>
               ) : !raFlying && raFlightsLeft <= 0 ? (
-                <button
-                  type="button"
-                  className="ra-launch-btn"
-                  onClick={() => {
-                    soundEngine.playButtonClick(640);
-                    setRaFlightsLeft(1);
-                    setRaStep(-1);
-                    setRaCrashed(false);
-                    setRaCashedOut(false);
-                    setRaShieldActive(true);
-                    raShieldActiveRef.current = true;
-                    setRaBanner("☀️ ENCORE SOLAR CHARIOT FLIGHT GRANTED WITH AEGIS SHIELD! READY TO LAUNCH!");
-                  }}
-                >
-                  <Sun size={20} className="launch-sun-icon" />
-                  <span>
-                    ☀️ LAUNCH ENCORE CHARIOT FLIGHT (+1 FLIGHT • EARNED: +{raWinCoins.toLocaleString()} COINS)
-                  </span>
-                </button>
+                <div className="ra-banner" style={{ textAlign: 'center', fontWeight: 700 }}>
+                  ☀️ ALL CHARIOT FLIGHTS COMPLETED — COLLECT YOUR SERVER-VERIFIED BONUS!
+                </div>
               ) : (
                 <button
                   type="button"
@@ -2147,7 +2186,12 @@ export default function BonusGameModal({
               className="bonus-collect-btn"
               onClick={() => {
                 soundEngine.playWin(true);
-                onCompleteBonus(totalCombinedBonusWin);
+                const srv = serverBonusRef.current;
+                onCompleteBonus({
+                  totalWin: srv?.totalWin ?? 0,
+                  balance: srv?.balance ?? null,
+                  mode: 'bonus_chamber',
+                });
               }}
               disabled={wheelSpinning || hwIsSpinning || raFlying}
             >
