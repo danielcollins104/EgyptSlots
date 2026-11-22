@@ -143,17 +143,20 @@ export class FinanceApiRouter {
       scPlayEnabled: Boolean(f.config.game.scPlayEnabled),
       storeMode: f.config.store.mode,
       entertainmentOnly: f.config.store.entertainmentOnly,
+      blockedStates: f.config.compliance.blockedStates,
     }));
     this._r('GET', '/api/balance', P, ({ f, user }) => ({ balance: f.accounts.balance(user.id) }));
     this._r('GET', '/api/ledger', P, ({ f, user }) => ({ history: f.ledger.history(user.id, 100) }));
     this._r('POST', '/api/promo/daily', P, ({ f, user }) => ({ granted: f.accounts.claimDaily(user), balance: f.accounts.balance(user.id) }));
     this._r('POST', '/api/account/self-exclude', P, ({ f, user, body }) => f.accounts.selfExclude(user.id, Number(body.days)));
+    this._r('POST', '/api/account/state', P, ({ f, user, body, ip }) => f.accounts.updateState(user, body.state, ip));
 
     // Cashier
     this._r('GET', '/api/payments/packages', {}, ({ f }) => ({
       packages: f.payments.listPackages(),
       storeMode: f.config.store.mode,
       entertainmentOnly: f.config.store.entertainmentOnly,
+      blockedStates: f.config.compliance.blockedStates,
     }));
     this._r('GET', '/api/payments/methods', {}, ({ f }) => ({
       providers: f.payments.listMethods(),

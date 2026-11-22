@@ -37,7 +37,7 @@ export class Accounts {
     const st = String(state || '').toUpperCase();
     if (!US_STATES.includes(st)) throw bad('INVALID_STATE', 'A valid US state of residence is required.');
     if (this.config.compliance.blockedStates.includes(st)) {
-      throw forbidden('RESTRICTED_JURISDICTION', 'Sorry, this service is not available in your state.');
+      throw forbidden('RESTRICTED_JURISDICTION', `Sorry, this service is not available in ${st}. Please pick a different eligible US state.`);
     }
     const age = ageFromDob(dob);
     if (age === null) throw bad('INVALID_DOB', 'Date of birth must be YYYY-MM-DD.');
@@ -165,7 +165,7 @@ export class Accounts {
     if (user.status !== 'active') throw forbidden('ACCOUNT_RESTRICTED', 'Account is restricted.');
     if (user.self_excluded_until && user.self_excluded_until > nowIso()) throw forbidden('SELF_EXCLUDED', 'Self-exclusion is active.');
     if (user.role === 'PLAYER' && this.config.compliance.blockedStates.includes(user.state)) {
-      throw forbidden('RESTRICTED_JURISDICTION', 'Not available in your state.');
+      throw forbidden('RESTRICTED_JURISDICTION', `Not available in ${user.state}. Please pick a different eligible US state in your account settings.`);
     }
   }
   assertCanPurchase(user) { this.assertCanPlay(user); }
@@ -174,6 +174,32 @@ export class Accounts {
     if (user.kyc_status !== 'verified') throw forbidden('KYC_REQUIRED', 'Identity verification is required before redeeming.');
     const ageH = (Date.now() - Date.parse(user.created_at)) / 3600e3;
     if (ageH < this.config.redemptions.minAccountAgeHours) throw forbidden('ACCOUNT_TOO_NEW', 'Account is too new to redeem.');
+  }
+
+  /** Lets a player update their state of residence to an eligible US state (audit-logged). */
+  updateState(user, state, ip = null) {
+    const st = String(state || '').trim().toUpperCase();
+    if (!US_STATES.includes(st)) throw bad('INVALID_STATE', 'A valid US state of residence is required.');
+    if (this.config.compliance.blockedStates.includes(st)) {
+      throw forbidden('RESTRICTED_JURISDICTION', `Sorry, this service is not available in ${st}. Please pick a different eligible US state.`);
+    }
+    const prev = user.state || null;
+    const resetKyc = user.kyc_status === 'verified' && Boolean(prev) && prev !== st;
+    if (resetKyc) {
+      this.db.run("UPDATE users SET state = ?, kyc_status = 'none' WHERE id = ?", st, user.id);
+    } else {
+      this.db.run('UPDATE users SET state = ? WHERE id = ?', st, user.id);
+    }
+    this.audit.record({
+      actorId: user.id,
+      actorRole: user.role,
+      action: 'STATE_UPDATED',
+      targetType: 'user',
+      targetId: user.id,
+      ip,
+      details: { from: prev, to: st, kycReset: resetKyc },
+    });
+    return { user: this.publicUser(this.getUser(user.id)) };
   }
 
   selfExclude(userId, days) {

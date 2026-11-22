@@ -13,6 +13,7 @@ import Readable from './Readable';
  */
 
 const US_STATES = 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
+const DEFAULT_BLOCKED_STATES = ['MN', 'WA', 'ID', 'MI', 'NV', 'MT', 'CT', 'NY', 'NJ', 'DE', 'LA', 'CA', 'MD', 'WV'];
 
 const CSS = `
 .cx-overlay{position:fixed;inset:0;z-index:9000;background:rgba(4,2,10,.86);display:flex;align-items:center;justify-content:center;padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom));backdrop-filter:blur(6px)}
@@ -118,42 +119,69 @@ export default function CashierModal({
   onBalanceSync = null,
 }) {
   const [entertainmentOnly, setEntertainmentOnly] = useState(true);
+  const [blockedStates, setBlockedStates] = useState(DEFAULT_BLOCKED_STATES);
+  const [loadedPackages, setLoadedPackages] = useState(null);
   const [tab, setTab] = useState(() => (initialTab === 'history' ? 'history' : 'store'));
   const [user, setUser] = useState(null);
   const [balance, setBalance] = useState(null);
   const [booting, setBooting] = useState(true);
   const [msg, setMsg] = useState({ type: '', text: '' });
-  const flash = (type, text) => setMsg({ type, text });
+  const flash = useCallback((type, text) => setMsg({ type, text }), []);
+  const onBalanceSyncRef = useRef(onBalanceSync);
+  onBalanceSyncRef.current = onBalanceSync;
+  const refreshInFlightRef = useRef(null);
 
   const refresh = useCallback(async () => {
     if (!api.hasSession()) {
       setUser(null);
       setBalance(null);
-      onBalanceSync?.(null);
-      return;
+      onBalanceSyncRef.current?.(null);
+      return null;
     }
-    try {
-      const d = await api.me();
-      setUser(d.user);
-      setBalance(d.balance);
-      if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
-      onBalanceSync?.(d);
-    } catch {
-      setUser(null);
-      setBalance(null);
-      onBalanceSync?.(null);
-    }
-  }, [onBalanceSync]);
+    if (refreshInFlightRef.current) return refreshInFlightRef.current;
+    const p = (async () => {
+      try {
+        const d = await api.me();
+        setUser(d.user);
+        setBalance(d.balance);
+        if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
+        if (Array.isArray(d.blockedStates)) setBlockedStates(d.blockedStates.map((s) => String(s).toUpperCase()));
+        onBalanceSyncRef.current?.(d);
+        return d;
+      } catch (err) {
+        // Only clear the signed-in UI on a real 401/unauthenticated session;
+        // never kick a signed-in user back to the sign-in screen on 429 or transient network errors.
+        if (!api.hasSession() || (err instanceof ApiError && err.status === 401)) {
+          setUser(null);
+          setBalance(null);
+          onBalanceSyncRef.current?.(null);
+        } else {
+          flash('err', errText(err));
+        }
+        return null;
+      } finally {
+        refreshInFlightRef.current = null;
+      }
+    })();
+    refreshInFlightRef.current = p;
+    return p;
+  }, [flash]);
 
   useEffect(() => {
     if (!isOpen) return;
     let live = true;
+    setBooting(true);
     api.packages()
       .then((d) => {
-        if (live && typeof d?.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
+        if (!live || !d) return;
+        if (Array.isArray(d.packages)) setLoadedPackages(d.packages);
+        if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
+        if (Array.isArray(d.blockedStates)) setBlockedStates(d.blockedStates.map((s) => String(s).toUpperCase()));
       })
       .catch(() => {});
-    refresh().finally(() => live && setBooting(false));
+    refresh().finally(() => {
+      if (live) setBooting(false);
+    });
     return () => { live = false; };
   }, [isOpen, refresh]);
 
@@ -185,7 +213,7 @@ export default function CashierModal({
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             {user && (
-              <button className="cx-btn sec" style={{ minHeight: 52 }} onClick={async () => { await api.logout(); setUser(null); setBalance(null); onBalanceSync?.(null); }} title="Sign out"><LogOut size={16} /></button>
+              <button className="cx-btn sec" style={{ minHeight: 52 }} onClick={async () => { await api.logout(); setUser(null); setBalance(null); onBalanceSyncRef.current?.(null); }} title="Sign out"><LogOut size={16} /></button>
             )}
             <button className="cx-x" onClick={onClose} aria-label="Close"><X size={22} /></button>
           </div>
@@ -215,7 +243,7 @@ export default function CashierModal({
         <div className="cx-body">
           {msg.text && <div className={msg.type === 'ok' ? 'cx-ok' : 'cx-err'}>{msg.text}</div>}
           {booting ? <p>Loading…</p> : !user ? (
-            <AuthPanel onAuthed={async () => { await refresh(); }} flash={flash} entertainmentOnly={entertainmentOnly} />
+            <AuthPanel onAuthed={async () => { await refresh(); }} flash={flash} entertainmentOnly={entertainmentOnly} blockedStates={blockedStates} />
           ) : tab === 'store' ? (
             <StorePanel
               user={user}
@@ -223,6 +251,8 @@ export default function CashierModal({
               refresh={refresh}
               entertainmentOnly={entertainmentOnly}
               setEntertainmentOnly={setEntertainmentOnly}
+              blockedStates={blockedStates}
+              initialPackages={loadedPackages}
               initialPackage={initialPackage}
               initialIntentId={initialIntentId}
               onPurchaseSuccess={onPurchaseSuccess}
@@ -232,7 +262,7 @@ export default function CashierModal({
           ) : tab === 'history' ? (
             <HistoryPanel entertainmentOnly={entertainmentOnly} />
           ) : (
-            <AccountPanel flash={flash} refresh={refresh} entertainmentOnly={entertainmentOnly} />
+            <AccountPanel user={user} flash={flash} refresh={refresh} entertainmentOnly={entertainmentOnly} blockedStates={blockedStates} />
           )}
           <Readable as="p" className="cx-legal" label="the legal notice">
             {entertainmentOnly
@@ -245,11 +275,21 @@ export default function CashierModal({
   );
 }
 
-function AuthPanel({ onAuthed, flash, entertainmentOnly }) {
+function AuthPanel({ onAuthed, flash, entertainmentOnly, blockedStates = DEFAULT_BLOCKED_STATES }) {
   const [mode, setMode] = useState('login');
   const [f, setF] = useState({ email: '', password: '', dob: '', state: '', agree: false });
+  const [stateRestricted, setStateRestricted] = useState(false);
   const [busy, setBusy] = useState(false);
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const stateSelectRef = useRef(null);
+  const set = (k) => (e) => {
+    const val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    setF((prev) => ({ ...prev, [k]: val }));
+    if (k === 'state') {
+      const blocked = blockedStates.includes(String(val).toUpperCase());
+      setStateRestricted(blocked);
+      if (!blocked) flash('', '');
+    }
+  };
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
@@ -268,10 +308,20 @@ function AuthPanel({ onAuthed, flash, entertainmentOnly }) {
       } else {
         await api.login({ email: f.email, password: f.password });
       }
+      setStateRestricted(false);
       flash('', '');
       await onAuthed();
-    } catch (err) { flash('err', errText(err)); } finally { setBusy(false); }
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'RESTRICTED_JURISDICTION') {
+        setStateRestricted(true);
+        flash('err', `${f.state || 'That state'} is not currently eligible. Please pick a different state below.`);
+        setTimeout(() => stateSelectRef.current?.focus(), 0);
+      } else {
+        flash('err', errText(err));
+      }
+    } finally { setBusy(false); }
   };
+  const isSelectedBlocked = stateRestricted || (Boolean(f.state) && blockedStates.includes(f.state));
   return (
     <form onSubmit={submit} style={{ maxWidth: 460 }}>
       <h3 style={{ color: '#ffd978' }}>{mode === 'login' ? 'Sign in to your secure wallet' : 'Create your account'}</h3>
@@ -281,11 +331,41 @@ function AuthPanel({ onAuthed, flash, entertainmentOnly }) {
         <>
           <div className="cx-row">
             <input className="cx-in" type="date" aria-label="Date of birth" value={f.dob} onChange={set('dob')} required />
-            <select className="cx-sel" value={f.state} onChange={set('state')} required>
+            <select
+              ref={stateSelectRef}
+              className="cx-sel"
+              aria-label="State of residence"
+              value={f.state}
+              onChange={set('state')}
+              style={isSelectedBlocked ? { borderColor: '#f59e0b' } : undefined}
+              required
+            >
               <option value="">State of residence</option>
-              {US_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+              {US_STATES.map((s) => (
+                <option key={s} value={s}>
+                  {blockedStates.includes(s) ? `${s} (Not available)` : s}
+                </option>
+              ))}
             </select>
           </div>
+          {isSelectedBlocked && (
+            <div className="cx-err" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span><b>{f.state || 'This state'}</b> is not currently eligible. Pick a different state to continue.</span>
+              <button
+                type="button"
+                className="cx-btn sec"
+                style={{ minHeight: 38, padding: '0 12px', fontSize: '.82rem' }}
+                onClick={() => {
+                  setF((prev) => ({ ...prev, state: '' }));
+                  setStateRestricted(false);
+                  flash('', '');
+                  stateSelectRef.current?.focus();
+                }}
+              >
+                Pick a different state
+              </button>
+            </div>
+          )}
           <label className="cx-note" style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
             <input type="checkbox" checked={f.agree} onChange={set('agree')} style={{ width: 24, height: 24 }} />
             {entertainmentOnly
@@ -308,15 +388,20 @@ function StorePanel({
   refresh,
   entertainmentOnly,
   setEntertainmentOnly,
+  blockedStates = DEFAULT_BLOCKED_STATES,
+  initialPackages = null,
   initialPackage,
   initialIntentId,
   onPurchaseSuccess,
 }) {
-  const [packages, setPackages] = useState([]);
+  const [packages, setPackages] = useState(() => (Array.isArray(initialPackages) ? initialPackages : []));
   const [methods, setMethods] = useState({ providers: [], crypto: [] });
   const [sel, setSel] = useState(null);
   const [method, setMethod] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [needsStateChange, setNeedsStateChange] = useState(false);
+  const [newState, setNewState] = useState('');
+  const [stateSaving, setStateSaving] = useState(false);
   const [active, setActive] = useState(null); // { intent, clientAction }
   const [status, setStatus] = useState(null);
   const [copiedKey, setCopiedKey] = useState('');
@@ -359,12 +444,16 @@ function StorePanel({
   }, [pollNow]);
 
   useEffect(() => {
-    api.packages()
-      .then((d) => {
-        setPackages(d.packages || []);
-        if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
-      })
-      .catch((e) => flash('err', errText(e)));
+    if (Array.isArray(initialPackages) && initialPackages.length > 0) {
+      setPackages(initialPackages);
+    } else {
+      api.packages()
+        .then((d) => {
+          setPackages(d.packages || []);
+          if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
+        })
+        .catch((e) => flash('err', errText(e)));
+    }
     api.methods()
       .then((d) => {
         setMethods(d);
@@ -373,6 +462,12 @@ function StorePanel({
       .catch(() => {});
     return () => clearInterval(poll.current);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (Array.isArray(initialPackages) && initialPackages.length > 0) {
+      setPackages(initialPackages);
+    }
+  }, [initialPackages]);
 
   useEffect(() => {
     if (!initialPackage?.id || packages.length === 0) return;
@@ -471,9 +566,38 @@ function StorePanel({
       const d = await api.createPayment({ packageId: sel.id, provider: o.provider, method: o.method, network: o.network, token: o.token });
       setActive(d);
       setStatus(d.intent);
+      setNeedsStateChange(false);
       startPolling(d.intent.id, o.provider === 'stripe' ? 3000 : 6000);
       flash('', '');
-    } catch (e) { flash('err', errText(e)); } finally { setBusy(false); }
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'RESTRICTED_JURISDICTION') {
+        setNeedsStateChange(true);
+      }
+      flash('err', errText(e));
+    } finally { setBusy(false); }
+  };
+
+  const userStateBlocked = Boolean(user?.state && blockedStates.includes(String(user.state).toUpperCase()));
+  const showStatePicker = needsStateChange || userStateBlocked;
+  const eligibleStates = useMemo(
+    () => US_STATES.filter((s) => !blockedStates.includes(s)),
+    [blockedStates]
+  );
+
+  const handleSaveNewState = async () => {
+    if (!newState) return;
+    setStateSaving(true);
+    try {
+      await api.updateState(newState);
+      setNeedsStateChange(false);
+      setNewState('');
+      await refresh();
+      flash('ok', `State updated to ${newState}. You can continue checkout now.`);
+    } catch (e) {
+      flash('err', errText(e));
+    } finally {
+      setStateSaving(false);
+    }
   };
 
   if (active) {
@@ -576,6 +700,34 @@ function StorePanel({
 
   return (
     <div>
+      {showStatePicker && (
+        <div className="cx-err" style={{ marginBottom: 14 }}>
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>
+            {user?.state ? `${user.state} is not currently eligible for checkout.` : 'Your selected state is not currently eligible.'} Pick a different state to continue:
+          </div>
+          <div className="cx-row" style={{ margin: 0 }}>
+            <select
+              className="cx-sel"
+              aria-label="Choose an eligible state"
+              value={newState}
+              onChange={(e) => setNewState(e.target.value)}
+            >
+              <option value="">Select a different eligible state</option>
+              {eligibleStates.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="cx-btn"
+              disabled={!newState || stateSaving}
+              onClick={handleSaveNewState}
+            >
+              {stateSaving ? 'Updating…' : 'Update state'}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="cx-pkg-grid">
         {packages.map((p) => {
           const title = singleWordPackageTitle(p);
@@ -774,9 +926,17 @@ function HistoryPanel({ entertainmentOnly }) {
   );
 }
 
-function AccountPanel({ flash, refresh, entertainmentOnly }) {
+function AccountPanel({ user, flash, refresh, entertainmentOnly, blockedStates = DEFAULT_BLOCKED_STATES }) {
   const [busy, setBusy] = useState(false);
   const [days, setDays] = useState(30);
+  const [selectedState, setSelectedState] = useState(() => user?.state || '');
+  useEffect(() => {
+    if (user?.state) setSelectedState(user.state);
+  }, [user?.state]);
+  const eligibleStates = useMemo(
+    () => US_STATES.filter((s) => !blockedStates.includes(s)),
+    [blockedStates]
+  );
   return (
     <div>
       <h3 style={{ color: '#ffd978' }}>
@@ -809,6 +969,44 @@ function AccountPanel({ flash, refresh, entertainmentOnly }) {
         </button>
       </div>
       {!entertainmentOnly && <p className="cx-note">Alternate mail-in entry: see the Official Sweepstakes Rules.</p>}
+
+      <h3 style={{ color: '#ffd978', marginTop: 24 }}>State of residence</h3>
+      <p className="cx-note">
+        Current state: <b>{user?.state || 'Not set'}</b>. If your state is restricted or you selected the wrong one, you can choose another eligible US state below.
+      </p>
+      <div className="cx-row">
+        <select
+          className="cx-sel"
+          aria-label="State of residence"
+          value={selectedState}
+          onChange={(e) => setSelectedState(e.target.value)}
+        >
+          <option value="">Select eligible US state</option>
+          {eligibleStates.map((s) => (
+            <option key={s} value={s}>{s}</option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="cx-btn sec"
+          disabled={busy || !selectedState || selectedState === user?.state}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await api.updateState(selectedState);
+              await refresh();
+              flash('ok', `State updated to ${selectedState}.`);
+            } catch (e) {
+              flash('err', errText(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Update state
+        </button>
+      </div>
+
       <h3 style={{ color: '#ffd978', marginTop: 24 }}>Responsible play</h3>
       <div className="cx-row">
         <select className="cx-sel" value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 7, 30, 90, 365].map((d) => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''}</option>)}</select>

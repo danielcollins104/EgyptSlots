@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Mail,
@@ -15,6 +15,7 @@ const US_STATES =
   'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(
     ' '
   );
+const DEFAULT_BLOCKED_STATES = ['MN', 'WA', 'ID', 'MI', 'NV', 'MT', 'CT', 'NY', 'NJ', 'DE', 'LA', 'CA', 'MD', 'WV'];
 
 /**
  * Real server-backed Player Authentication Modal.
@@ -34,16 +35,31 @@ export default function AuthModal({
   const [passwordInput, setPasswordInput] = useState('');
   const [dobInput, setDobInput] = useState('');
   const [stateInput, setStateInput] = useState('');
+  const [blockedStates, setBlockedStates] = useState(DEFAULT_BLOCKED_STATES);
+  const [stateRestricted, setStateRestricted] = useState(false);
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successUser, setSuccessUser] = useState(null);
+  const stateSelectRef = useRef(null);
 
   useEffect(() => {
-    if (isOpen) {
-      setErrorMsg('');
-      setSuccessUser(null);
-    }
+    if (!isOpen) return;
+    setErrorMsg('');
+    setStateRestricted(false);
+    setSuccessUser(null);
+    let live = true;
+    api
+      .packages()
+      .then((d) => {
+        if (live && Array.isArray(d?.blockedStates)) {
+          setBlockedStates(d.blockedStates.map((s) => String(s).toUpperCase()));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -97,11 +113,19 @@ export default function AuthModal({
         setSuccessUser(null);
       }, 650);
     } catch (err) {
-      setErrorMsg(
-        err instanceof ApiError
-          ? err.message
-          : err?.message || 'Unable to authenticate with the server.'
-      );
+      if (err instanceof ApiError && err.code === 'RESTRICTED_JURISDICTION') {
+        setStateRestricted(true);
+        setErrorMsg(
+          `${stateInput || 'That state'} is not currently supported. Please pick a different eligible US state below.`
+        );
+        setTimeout(() => stateSelectRef.current?.focus(), 0);
+      } else {
+        setErrorMsg(
+          err instanceof ApiError
+            ? err.message
+            : err?.message || 'Unable to authenticate with the server.'
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -246,21 +270,82 @@ export default function AuthModal({
                         style={{ flex: '1 1 150px' }}
                       />
                       <select
+                        ref={stateSelectRef}
                         aria-label="State of residence"
                         value={stateInput}
-                        onChange={(e) => setStateInput(e.target.value)}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setStateInput(next);
+                          const isBlocked = blockedStates.includes(next);
+                          setStateRestricted(isBlocked);
+                          if (!isBlocked) setErrorMsg('');
+                        }}
                         required
                         className="sc-input"
-                        style={{ flex: '1 1 150px' }}
+                        style={{
+                          flex: '1 1 150px',
+                          borderColor:
+                            stateRestricted || (stateInput && blockedStates.includes(stateInput))
+                              ? '#f59e0b'
+                              : undefined,
+                        }}
                       >
                         <option value="">State of residence</option>
-                        {US_STATES.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
+                        {US_STATES.map((s) => {
+                          const blocked = blockedStates.includes(s);
+                          return (
+                            <option key={s} value={s}>
+                              {blocked ? `${s} (Not available)` : s}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
+
+                    {(stateRestricted || (stateInput && blockedStates.includes(stateInput))) && (
+                      <div
+                        role="alert"
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          background: 'rgba(245, 158, 11, 0.14)',
+                          border: '1px solid rgba(245, 158, 11, 0.55)',
+                          color: '#fde68a',
+                          fontSize: '0.8rem',
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                        }}
+                      >
+                        <span>
+                          <strong>{stateInput || 'This state'}</strong> is not currently eligible.
+                          Please choose a different state from the list.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStateInput('');
+                            setStateRestricted(false);
+                            setErrorMsg('');
+                            stateSelectRef.current?.focus();
+                          }}
+                          style={{
+                            padding: '6px 10px',
+                            borderRadius: 8,
+                            border: '1px solid rgba(253, 230, 138, 0.5)',
+                            background: 'rgba(245, 158, 11, 0.22)',
+                            color: '#fffbeb',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            fontSize: '0.75rem',
+                          }}
+                        >
+                          Pick a different state
+                        </button>
+                      </div>
+                    )}
 
                     <label
                       style={{

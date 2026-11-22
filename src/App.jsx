@@ -1051,6 +1051,32 @@ export default function App() {
     }
   }, [applyServerBalance]);
 
+  const handleCashierBalanceSync = useCallback(
+    (data) => {
+      if (!data) {
+        if (!api.hasSession()) {
+          setCurrentUser(null);
+          setGoldCoins(0);
+          goldCoinsRef.current = 0;
+          setSweepsCoins(0);
+          sweepsCoinsRef.current = 0;
+          setCanClaimDaily(false);
+          setCurrencyMode('GC');
+        }
+        return;
+      }
+      if (data.user) setCurrentUser(data.user);
+      if (data.balance) applyServerBalance(data.balance);
+      if (typeof data.canClaimDaily === 'boolean') setCanClaimDaily(data.canClaimDaily);
+      if (typeof data.entertainmentOnly === 'boolean') setEntertainmentOnly(data.entertainmentOnly);
+      if (typeof data.scPlayEnabled === 'boolean') {
+        setScPlayEnabled(data.scPlayEnabled);
+        if (!data.scPlayEnabled) setCurrencyMode('GC');
+      }
+    },
+    [applyServerBalance]
+  );
+
   // Boot: fetch public store mode and hydrate active authenticated session if present
   useEffect(() => {
     api.packages()
@@ -4589,7 +4615,7 @@ export default function App() {
             initialPackage={selectedStorePackage}
             initialIntentId={stripeReturnIntentId}
             onPurchaseSuccess={handlePurchaseSuccess}
-            onBalanceSync={() => syncFromServer()}
+            onBalanceSync={handleCashierBalanceSync}
           />
         )}
 

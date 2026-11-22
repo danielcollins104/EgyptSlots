@@ -70,6 +70,7 @@ export const api = {
   me: () => request('GET', '/api/me'),
   dailyFree: () => request('POST', '/api/promo/daily', {}),
   selfExclude: (days) => request('POST', '/api/account/self-exclude', { days }),
+  updateState: (state) => request('POST', '/api/account/state', { state }),
   ledger: () => request('GET', '/api/ledger'),
 
   packages: () => request('GET', '/api/payments/packages'),

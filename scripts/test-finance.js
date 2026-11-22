@@ -2004,6 +2004,44 @@ test('server-authoritative daily missions: blocks incomplete & double claims, en
   assert.equal(fPay.admin.reconciliation().ok, true);
 });
 
+test('account state switcher: exposes blockedStates, blocks restricted/invalid states, allows switching to eligible state', async () => {
+  const f = fresh({ providers: { enabled: ['sandbox'] } });
+  const router = new ApiRouter({ finance: f });
+
+  const pkgRes = await router.handleRequest('GET', '/api/payments/packages');
+  assert.equal(pkgRes.status, 200);
+  assert.ok(Array.isArray(pkgRes.body.blockedStates) && pkgRes.body.blockedStates.includes('MN'));
+
+  // Register initially in TX, then simulate an account whose state became restricted
+  const reg = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json' }, JSON.stringify({ email: 'state-switch@example.com', password: PW, dob: '1990-01-01', state: 'TX' }), {}, { ip: '2.2.2.9' });
+  assert.equal(reg.status, 200);
+  const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
+  f.db.run("UPDATE users SET state = 'MN', kyc_status = 'verified' WHERE id = ?", reg.body.user.id);
+
+  // Checkout is blocked while state is MN
+  const blockedBuy = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_starter', provider: 'sandbox', method: 'sandbox' }), {}, { ip: '2.2.2.9' });
+  assert.equal(blockedBuy.status, 403);
+  assert.equal(blockedBuy.body.error.code, 'RESTRICTED_JURISDICTION');
+
+  // Cannot switch to another blocked state or invalid code
+  const badState = await router.handleRequest('POST', '/api/account/state', auth, JSON.stringify({ state: 'ZZ' }), {}, { ip: '2.2.2.9' });
+  assert.equal(badState.status, 400);
+  assert.equal(badState.body.error.code, 'INVALID_STATE');
+  const blockedSwitch = await router.handleRequest('POST', '/api/account/state', auth, JSON.stringify({ state: 'WA' }), {}, { ip: '2.2.2.9' });
+  assert.equal(blockedSwitch.status, 403);
+  assert.equal(blockedSwitch.body.error.code, 'RESTRICTED_JURISDICTION');
+
+  // Switching to an eligible state succeeds, resets verified KYC, writes audit entry, and unblocks checkout
+  const okSwitch = await router.handleRequest('POST', '/api/account/state', auth, JSON.stringify({ state: 'FL' }), {}, { ip: '2.2.2.9' });
+  assert.equal(okSwitch.status, 200);
+  assert.equal(okSwitch.body.user.state, 'FL');
+  assert.equal(okSwitch.body.user.kycStatus, 'none');
+
+  const unblockedBuy = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_starter', provider: 'sandbox', method: 'sandbox' }), {}, { ip: '2.2.2.9' });
+  assert.equal(unblockedBuy.status, 200);
+  assert.equal(f.admin.reconciliation().ok, true);
+});
+
 await runAll();
 console.log(`\nFINANCE TESTS: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
