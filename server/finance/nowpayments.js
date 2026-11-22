@@ -9,16 +9,16 @@ const ZERO_EVM = '0x0000000000000000000000000000000000000000';
  * Ticker codes follow NOWPayments' official currency identifiers.
  */
 export const NOWPAYMENTS_ASSETS = {
-  btc:       { ticker: 'btc',       label: 'Bitcoin (BTC)',           network: 'bitcoin',  networkLabel: 'Bitcoin',           uriScheme: 'bitcoin',  kind: 'btc' },
-  eth:       { ticker: 'eth',       label: 'Ethereum (ETH)',          network: 'ethereum', networkLabel: 'Ethereum',          uriScheme: 'ethereum', kind: 'evm' },
-  sol:       { ticker: 'sol',       label: 'Solana (SOL)',            network: 'solana',   networkLabel: 'Solana',            uriScheme: 'solana',   kind: 'sol' },
-  usdcbase:  { ticker: 'usdcbase',  label: 'USDC (Base)',             network: 'base',     networkLabel: 'Base',              uriScheme: null,       kind: 'evm' },
-  usdterc20: { ticker: 'usdterc20', label: 'USDT (Ethereum ERC-20)',  network: 'ethereum', networkLabel: 'Ethereum ERC-20',   uriScheme: null,       kind: 'evm' },
-  usdttrc20: { ticker: 'usdttrc20', label: 'USDT (Tron TRC-20)',      network: 'tron',     networkLabel: 'Tron TRC-20',       uriScheme: null,       kind: 'tron' },
-  usdtmatic: { ticker: 'usdtmatic', label: 'USDT (Polygon)',          network: 'polygon',  networkLabel: 'Polygon PoS',       uriScheme: null,       kind: 'evm' },
-  usdtbsc:   { ticker: 'usdtbsc',   label: 'USDT (BNB Smart Chain)',  network: 'bsc',      networkLabel: 'BNB Smart Chain',   uriScheme: null,       kind: 'evm' },
-  usdcsol:   { ticker: 'usdcsol',   label: 'USDC (Solana)',           network: 'solana',   networkLabel: 'Solana',            uriScheme: null,       kind: 'sol' },
-  usdtsol:   { ticker: 'usdtsol',   label: 'USDT (Solana)',           network: 'solana',   networkLabel: 'Solana',            uriScheme: null,       kind: 'sol' },
+  btc:       { ticker: 'btc',       label: 'Bitcoin (BTC)',           network: 'bitcoin',  networkLabel: 'Bitcoin',           uriScheme: 'bitcoin',  kind: 'btc',  icon: '/assets/crypto/btc.svg' },
+  eth:       { ticker: 'eth',       label: 'Ethereum (ETH)',          network: 'ethereum', networkLabel: 'Ethereum',          uriScheme: 'ethereum', kind: 'evm',  icon: '/assets/crypto/eth.svg' },
+  sol:       { ticker: 'sol',       label: 'Solana (SOL)',            network: 'solana',   networkLabel: 'Solana',            uriScheme: 'solana',   kind: 'sol',  icon: '/assets/crypto/sol.svg' },
+  usdcbase:  { ticker: 'usdcbase',  label: 'USDC (Base)',             network: 'base',     networkLabel: 'Base',              uriScheme: null,       kind: 'evm',  icon: '/assets/crypto/usdcbase.svg' },
+  usdterc20: { ticker: 'usdterc20', label: 'USDT (Ethereum ERC-20)',  network: 'ethereum', networkLabel: 'Ethereum ERC-20',   uriScheme: null,       kind: 'evm',  icon: '/assets/crypto/usdterc20.svg' },
+  usdttrc20: { ticker: 'usdttrc20', label: 'USDT (Tron TRC-20)',      network: 'tron',     networkLabel: 'Tron TRC-20',       uriScheme: null,       kind: 'tron', icon: '/assets/crypto/usdttrc20.svg' },
+  usdtmatic: { ticker: 'usdtmatic', label: 'USDT (Polygon)',          network: 'polygon',  networkLabel: 'Polygon PoS',       uriScheme: null,       kind: 'evm',  icon: '/assets/crypto/usdtmatic.svg' },
+  usdtbsc:   { ticker: 'usdtbsc',   label: 'USDT (BNB Smart Chain)',  network: 'bsc',      networkLabel: 'BNB Smart Chain',   uriScheme: null,       kind: 'evm',  icon: '/assets/crypto/usdtbsc.svg' },
+  usdcsol:   { ticker: 'usdcsol',   label: 'USDC (Solana)',           network: 'solana',   networkLabel: 'Solana',            uriScheme: null,       kind: 'sol',  icon: '/assets/crypto/usdcsol.svg' },
+  usdtsol:   { ticker: 'usdtsol',   label: 'USDT (Solana)',           network: 'solana',   networkLabel: 'Solana',            uriScheme: null,       kind: 'sol',  icon: '/assets/crypto/usdtsol.svg' },
 };
 
 const BTC_RE = /^(bc1[ac-hj-np-z02-9]{11,71}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/;
@@ -134,7 +134,7 @@ export function nowPaymentsProvider(config, fetchImpl = globalThis.fetch) {
     methodMeta: Object.fromEntries(
       methods.map((t) => {
         const a = NOWPAYMENTS_ASSETS[t];
-        return [t, { label: a.label, network: a.network, networkLabel: a.networkLabel, uriScheme: a.uriScheme }];
+        return [t, { label: a.label, network: a.network, networkLabel: a.networkLabel, uriScheme: a.uriScheme, icon: a.icon }];
       })
     ),
     configured: Boolean(c.apiKey && c.ipnSecret && c.ipnUrl && methods.length > 0),
@@ -185,6 +185,7 @@ export function nowPaymentsProvider(config, fetchImpl = globalThis.fetch) {
           payCurrencyLabel: asset.label,
           networkLabel: asset.networkLabel,
           uriScheme: asset.uriScheme,
+          icon: asset.icon,
           priceAmount: priceUsd,
           priceCurrency: 'USD',
           status: String(body.payment_status || 'waiting'),

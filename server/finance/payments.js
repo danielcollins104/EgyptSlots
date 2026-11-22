@@ -4,12 +4,21 @@ import { WebhookSignatureError, sandboxProvider, squareProvider } from './provid
 import { nowPaymentsProvider } from './nowpayments.js';
 import { stripeProvider } from './stripe.js';
 
-const ALL_PACKAGES = () => [
+const STOREFRONT_PACKAGES = () => [
   ...(SWEEPSTAKES_CONFIG.storePackages || []),
   ...(SWEEPSTAKES_CONFIG.featuredRoyalPackage ? [SWEEPSTAKES_CONFIG.featuredRoyalPackage] : []),
   ...(SWEEPSTAKES_CONFIG.highRollerPackages || []),
+];
+
+const ALL_PACKAGES = () => [
+  ...STOREFRONT_PACKAGES(),
   ...(SWEEPSTAKES_CONFIG.rescuePackages || []),
 ];
+
+function singleWordTitle(raw, fallback = 'Bundle') {
+  const word = String(raw || '').trim().split(/\s+/)[0] || '';
+  return word.replace(/[^A-Za-z0-9]/g, '') || fallback;
+}
 
 function sanitizeGcBadge(badge) {
   if (!badge) return null;
@@ -66,15 +75,23 @@ export class PaymentService {
   listPackages() {
     const gcOnly = Boolean(this.config.store?.entertainmentOnly);
     const maxCents = this.config.purchases.maxUsdCents;
-    return ALL_PACKAGES()
+    const seenPrices = new Set();
+    return STOREFRONT_PACKAGES()
       .filter((p) => !gcOnly || Math.round(p.priceUsd * 100) <= maxCents)
+      .filter((p) => {
+        const cents = Math.round(p.priceUsd * 100);
+        if (seenPrices.has(cents)) return false;
+        seenPrices.add(cents);
+        return true;
+      })
       .map((p) => ({
         id: p.id,
-        title: p.tierTitle,
+        title: singleWordTitle(p.tierTitle, p.id),
         priceUsd: p.priceUsd,
         gc: p.goldCoins,
         sc: gcOnly ? 0 : p.freeSweepsCoins,
         badge: gcOnly ? sanitizeGcBadge(p.badge) : p.badge,
+        image: p.image || '/assets/store/pkg_coins_stack.jpg',
       }));
   }
 

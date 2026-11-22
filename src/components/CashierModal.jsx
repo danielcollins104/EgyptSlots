@@ -28,10 +28,25 @@ const CSS = `
 .cx-tab.on{background:linear-gradient(180deg,#d4a94a,#9a7424);color:#1a1030}
 .cx-body{padding:16px 18px 20px;overflow:auto;flex:1;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
 .cx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
-.cx-card{padding:14px;border-radius:14px;border:1px solid rgba(212,169,74,.4);background:rgba(255,255,255,.04);cursor:pointer;text-align:left;color:inherit;font:inherit;min-height:52px}
-.cx-card.on{border-color:#ffd978;box-shadow:0 0 0 2px rgba(255,217,120,.5) inset;background:rgba(212,169,74,.14)}
+.cx-pkg-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.cx-method-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:10px}
+.cx-card{padding:14px;border-radius:14px;border:1px solid rgba(212,169,74,.4);background:rgba(255,255,255,.04);cursor:pointer;text-align:left;color:inherit;font:inherit;min-height:52px;transition:transform .14s ease,border-color .14s ease,background .14s ease,box-shadow .14s ease}
+.cx-card:hover{border-color:rgba(255,217,120,.8);background:rgba(212,169,74,.09);transform:translateY(-1px)}
+.cx-card.on{border-color:#ffd978;box-shadow:0 0 0 2px rgba(255,217,120,.5) inset,0 0 22px rgba(255,217,120,.18);background:rgba(212,169,74,.14)}
 .cx-card h4{margin:0 0 6px;font-size:.9rem;color:#ffd978}
-.cx-price{font-size:1.4rem;font-weight:800}
+.cx-pkg-card{display:flex;flex-direction:column;align-items:center;text-align:center;padding:14px 12px 16px;background:linear-gradient(180deg,rgba(28,17,52,.92),rgba(14,8,28,.96))}
+.cx-pkg-title{margin:0 0 8px;font-family:'Cinzel',serif;font-size:1.05rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#ffd978}
+.cx-pkg-art-wrap{width:112px;height:112px;border-radius:16px;overflow:hidden;border:1px solid rgba(255,217,120,.38);background:#140b26;box-shadow:0 8px 22px rgba(0,0,0,.55);margin:0 auto 10px;display:flex;align-items:center;justify-content:center}
+.cx-card.on .cx-pkg-art-wrap{border-color:#ffd978;box-shadow:0 0 18px rgba(255,217,120,.35)}
+.cx-pkg-art{width:100%;height:100%;object-fit:cover;display:block}
+.cx-price{font-size:1.45rem;font-weight:800;color:#fff6dc;line-height:1.15}
+.cx-gc-line{margin-top:4px;font-size:.92rem;font-weight:700;color:#f5c85b}
+.cx-method-card{display:flex;align-items:center;gap:12px;padding:12px 14px;text-align:left}
+.cx-coin-icon{width:42px;height:42px;flex:0 0 42px;border-radius:50%;display:block;filter:drop-shadow(0 3px 8px rgba(0,0,0,.55))}
+.cx-coin-icon-sm{width:28px;height:28px;flex:0 0 28px;border-radius:50%;display:inline-block;vertical-align:middle}
+.cx-method-info{min-width:0;display:flex;flex-direction:column;gap:2px}
+.cx-method-name{margin:0;font-size:.92rem;font-weight:700;color:#ffd978;line-height:1.25}
+.cx-method-sub{font-size:.78rem;color:#c9be9e;line-height:1.3}
 .cx-btn{min-height:52px;padding:0 22px;border-radius:12px;border:0;cursor:pointer;font-weight:800;letter-spacing:.04em;background:linear-gradient(180deg,#ffd978,#c8932c);color:#1a1030}
 .cx-btn.sec{background:rgba(255,255,255,.08);color:#f4ead2;border:1px solid rgba(212,169,74,.4)}
 .cx-btn:disabled{opacity:.5;cursor:not-allowed}
@@ -48,8 +63,46 @@ const CSS = `
 .cx-status.pending,.cx-status.under_review,.cx-status.processing,.cx-status.approved{background:rgba(255,200,60,.22);color:#ffe08a}
 .cx-mono{font-family:ui-monospace,Menlo,monospace;word-break:break-all;background:rgba(0,0,0,.35);padding:6px 8px;border-radius:8px}
 .cx-legal{font-size:.85rem;color:#d3c8aa;margin-top:14px;line-height:1.7}
-@media (max-width:640px){.cx-tab{padding:0 12px;flex:1}.cx-btn{width:100%}}
+@media (max-width:640px){.cx-tab{padding:0 12px;flex:1}.cx-btn{width:100%}.cx-pkg-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.cx-pkg-art-wrap{width:88px;height:88px}.cx-method-grid{grid-template-columns:1fr}}
 `;
+
+const CRYPTO_ICON_MAP = {
+  btc: '/assets/crypto/btc.svg',
+  eth: '/assets/crypto/eth.svg',
+  sol: '/assets/crypto/sol.svg',
+  usdcbase: '/assets/crypto/usdcbase.svg',
+  usdterc20: '/assets/crypto/usdterc20.svg',
+  usdttrc20: '/assets/crypto/usdttrc20.svg',
+  usdtmatic: '/assets/crypto/usdtmatic.svg',
+  usdtbsc: '/assets/crypto/usdtbsc.svg',
+  usdcsol: '/assets/crypto/usdcsol.svg',
+  usdtsol: '/assets/crypto/usdtsol.svg',
+  usdc: '/assets/crypto/usdc.svg',
+  usdt: '/assets/crypto/usdt.svg',
+};
+
+const resolveMethodIcon = (provider, method, metaIcon) => {
+  if (metaIcon) return metaIcon;
+  const key = String(method || '').toLowerCase();
+  if (CRYPTO_ICON_MAP[key]) return CRYPTO_ICON_MAP[key];
+  if (key.startsWith('usdc')) return '/assets/crypto/usdc.svg';
+  if (key.startsWith('usdt')) return '/assets/crypto/usdt.svg';
+  if (provider === 'stripe' || provider === 'square') return '/assets/crypto/card.svg';
+  return '/assets/crypto/card.svg';
+};
+
+const singleWordPackageTitle = (pkg) => {
+  const raw = String(pkg?.title || pkg?.id || 'Bundle').trim();
+  return raw.split(/\s+/)[0] || 'Bundle';
+};
+
+const resolvePackageImage = (pkg) => {
+  if (pkg?.image) return pkg.image;
+  const price = Number(pkg?.priceUsd || 0);
+  if (price >= 99) return '/assets/store/pkg_coins_hoard.jpg';
+  if (price >= 19) return '/assets/store/pkg_coins_pile.jpg';
+  return '/assets/store/pkg_coins_stack.jpg';
+};
 
 const fmtSc = (n) => Number(n || 0).toFixed(2);
 const errText = (e) => (e instanceof ApiError ? e.message : 'Something went wrong. Please try again.');
@@ -323,7 +376,9 @@ function StorePanel({
 
   useEffect(() => {
     if (!initialPackage?.id || packages.length === 0) return;
-    const match = packages.find((p) => p.id === initialPackage.id);
+    const match =
+      packages.find((p) => p.id === initialPackage.id) ||
+      packages.find((p) => Math.round(Number(p.priceUsd) * 100) === Math.round(Number(initialPackage.priceUsd) * 100));
     if (match) setSel(match);
   }, [initialPackage, packages]);
 
@@ -363,18 +418,42 @@ function StorePanel({
       if (p.provider === 'crypto') continue;
       const SQUARE_LABELS = { card: 'Credit / Debit Card', applepay: 'Apple Pay', googlepay: 'Google Pay', cashapp: 'Cash App Pay' };
       for (const m of p.methods) {
+        const meta = p.methodMeta?.[m];
         const label =
           p.provider === 'stripe'
-            ? 'Card, Apple Pay, Google Pay, Cash App Pay & Link (Stripe)'
+            ? 'Card & Digital Wallet'
             : p.provider === 'square'
             ? (SQUARE_LABELS[m] || 'Card')
             : p.provider === 'nowpayments'
-            ? `${p.methodMeta?.[m]?.label || m.toUpperCase()} · Instant Crypto`
+            ? (meta?.label || m.toUpperCase())
             : p.label;
-        out.push({ key: `${p.provider}:${m}`, provider: p.provider, method: m, label });
+        const subtitle =
+          p.provider === 'stripe'
+            ? 'Apple Pay · Google Pay · Link'
+            : p.provider === 'nowpayments'
+            ? `${meta?.networkLabel || 'Crypto'} · Instant`
+            : p.provider === 'square'
+            ? 'Secure Card Checkout'
+            : 'Instant Checkout';
+        const icon = resolveMethodIcon(p.provider, m, meta?.icon);
+        out.push({ key: `${p.provider}:${m}`, provider: p.provider, method: m, label, subtitle, icon });
       }
     }
-    for (const c of methods.crypto || []) for (const t of c.tokens) out.push({ key: `crypto:${c.network}:${t}`, provider: 'crypto', method: t.toLowerCase(), network: c.network, token: t, label: `${t} on ${c.label}` });
+    for (const c of methods.crypto || []) {
+      for (const t of c.tokens) {
+        const tokenKey = `${String(t).toLowerCase()}${c.network === 'base' ? 'base' : c.network === 'polygon' ? 'matic' : c.network === 'ethereum' ? 'erc20' : ''}`;
+        out.push({
+          key: `crypto:${c.network}:${t}`,
+          provider: 'crypto',
+          method: t.toLowerCase(),
+          network: c.network,
+          token: t,
+          label: `${t} (${c.label})`,
+          subtitle: `Direct On-Chain · ${c.label}`,
+          icon: resolveMethodIcon('crypto', tokenKey, null),
+        });
+      }
+    }
     return out;
   }, [methods]);
 
@@ -439,6 +518,11 @@ function StorePanel({
             <Readable label="the cryptocurrency payment instructions">
               <p className="cx-note"><AlertTriangle size={14} /> {a.warning}</p>
               <div className="cx-row">
+                <img
+                  src={resolveMethodIcon('nowpayments', a.payCurrency, a.icon)}
+                  alt={a.payCurrencyLabel || String(a.payCurrency || '').toUpperCase()}
+                  className="cx-coin-icon-sm"
+                />
                 <span>Asset:</span> <b>{a.payCurrencyLabel || String(a.payCurrency || '').toUpperCase()}</b>
                 <span>Network:</span> <b>{a.networkLabel}</b>
                 {countdown && status?.status === 'pending' && <span>Expires in: <b>{countdown}</b></span>}
@@ -492,29 +576,42 @@ function StorePanel({
 
   return (
     <div>
-      <div className="cx-grid">
-        {packages.map((p) => (
-          <button key={p.id} className={`cx-card ${sel?.id === p.id ? 'on' : ''}`} onClick={() => setSel(p)}>
-            <h4>{p.title || p.id}</h4>
-            <div className="cx-price">${p.priceUsd.toFixed(2)}</div>
-            <div>{p.gc.toLocaleString()} GC</div>
-            {!entertainmentOnly && Number(p.sc || 0) > 0 && (
-              <div className="cx-note">+ {fmtSc(p.sc)} SC free promotional entries</div>
-            )}
-            {p.badge && <div className="cx-note">{p.badge}</div>}
-          </button>
-        ))}
+      <div className="cx-pkg-grid">
+        {packages.map((p) => {
+          const title = singleWordPackageTitle(p);
+          const artSrc = resolvePackageImage(p);
+          return (
+            <button key={p.id} type="button" className={`cx-card cx-pkg-card ${sel?.id === p.id ? 'on' : ''}`} onClick={() => setSel(p)}>
+              <h4 className="cx-pkg-title">{title}</h4>
+              <div className="cx-pkg-art-wrap">
+                <img src={artSrc} alt={`${title} gold and silver coins`} className="cx-pkg-art" loading="lazy" />
+              </div>
+              <div className="cx-price">${p.priceUsd.toFixed(2)}</div>
+              <div className="cx-gc-line">{p.gc.toLocaleString()} GC</div>
+              {!entertainmentOnly && Number(p.sc || 0) > 0 && (
+                <div className="cx-note">+ {fmtSc(p.sc)} SC free entries</div>
+              )}
+              {p.badge && <div className="cx-note">{p.badge}</div>}
+            </button>
+          );
+        })}
       </div>
       {sel && (
-        <div style={{ marginTop: 16 }}>
-          <h4 style={{ color: '#ffd978' }}>Payment method</h4>
+        <div style={{ marginTop: 18 }}>
+          <h4 style={{ color: '#ffd978', margin: '0 0 10px' }}>Payment method</h4>
           {options.length === 0 && <p className="cx-note">No payment methods are currently enabled. Please check back soon.</p>}
-          <div className="cx-grid">
+          <div className="cx-method-grid">
             {options.map((o) => (
-              <button key={o.key} className={`cx-card ${method === o.key ? 'on' : ''}`} onClick={() => setMethod(o.key)}><h4>{o.label}</h4></button>
+              <button key={o.key} type="button" className={`cx-card cx-method-card ${method === o.key ? 'on' : ''}`} onClick={() => setMethod(o.key)}>
+                <img src={o.icon} alt={o.label} className="cx-coin-icon" />
+                <div className="cx-method-info">
+                  <div className="cx-method-name">{o.label}</div>
+                  {o.subtitle && <div className="cx-method-sub">{o.subtitle}</div>}
+                </div>
+              </button>
             ))}
           </div>
-          <div className="cx-row"><button className="cx-btn" disabled={!method || busy} onClick={confirm}>{busy ? 'Creating order…' : `Continue to $${sel.priceUsd.toFixed(2)} checkout`}</button></div>
+          <div className="cx-row" style={{ marginTop: 14 }}><button type="button" className="cx-btn" disabled={!method || busy} onClick={confirm}>{busy ? 'Creating order…' : `Continue to $${sel.priceUsd.toFixed(2)} checkout`}</button></div>
           <p className="cx-note"><ShieldCheck size={14} /> Prices and coin amounts are set by our server. Gold Coins are credited only after the payment provider confirms your payment.</p>
         </div>
       )}

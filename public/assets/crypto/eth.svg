@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Ethereum">
+  <defs>
+    <radialGradient id="eth-bg" cx="35%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#8fa4ff"/>
+      <stop offset="55%" stop-color="#627eea"/>
+      <stop offset="100%" stop-color="#3a4fb0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="32" cy="32" r="30" fill="url(#eth-bg)" stroke="#b8c6ff" stroke-width="2"/>
+  <circle cx="32" cy="32" r="25.5" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.2"/>
+  <polygon points="32,12 20,32.2 32,26.8" fill="#ffffff" fill-opacity="0.95"/>
+  <polygon points="32,12 44,32.2 32,26.8" fill="#dbe3ff"/>
+  <polygon points="32,26.8 20,32.2 32,39.2" fill="#e8edff"/>
+  <polygon points="32,26.8 44,32.2 32,39.2" fill="#b7c6ff"/>
+  <polygon points="32,42 20,35 32,52" fill="#ffffff" fill-opacity="0.95"/>
+  <polygon points="32,42 44,35 32,52" fill="#ccd7ff"/>
+</svg>

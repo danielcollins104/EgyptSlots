@@ -1488,6 +1488,10 @@ test('Entertainment-only GC mode zeroes SC across packages, AMOE, redemptions, a
   assert.ok(pkgRes.body.packages.every((p) => p.sc === 0), 'zero SC granted on all GC-only packages');
   assert.ok(pkgRes.body.packages.every((p) => p.priceUsd * 100 <= f.config.purchases.maxUsdCents), 'respects maxUsdCents');
   assert.ok(pkgRes.body.packages.every((p) => !/\bSC\b/i.test(String(p.badge || ''))), 'badges sanitized of SC text');
+  assert.ok(pkgRes.body.packages.every((p) => /^[A-Za-z0-9]+$/.test(p.title)), 'every checkout package title is a single word');
+  assert.ok(pkgRes.body.packages.every((p) => String(p.image || '').startsWith('/assets/store/')), 'every package includes generated coin artwork');
+  assert.equal(new Set(pkgRes.body.packages.map((p) => Math.round(p.priceUsd * 100))).size, pkgRes.body.packages.length, 'no duplicate package prices on checkout');
+  assert.equal(pkgRes.body.packages.filter((p) => Math.round(p.priceUsd * 100) === 1999).length, 1, 'only one $19.99 package listed');
 
   const methRes = await router.handleRequest('GET', '/api/payments/methods');
   assert.equal(methRes.body.entertainmentOnly, true);

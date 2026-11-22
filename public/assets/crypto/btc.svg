@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Bitcoin">
+  <defs>
+    <radialGradient id="btc-bg" cx="35%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#ffb84d"/>
+      <stop offset="55%" stop-color="#f7931a"/>
+      <stop offset="100%" stop-color="#c46605"/>
+    </radialGradient>
+  </defs>
+  <circle cx="32" cy="32" r="30" fill="url(#btc-bg)" stroke="#ffd68a" stroke-width="2"/>
+  <circle cx="32" cy="32" r="25.5" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.2"/>
+  <g transform="rotate(11 32 32)" fill="#ffffff">
+    <path d="M27.4 14.5h3.3v4.4h2.7v-4.4h3.3v4.6c3.8.6 6.3 2.5 6.3 5.8 0 2.4-1.3 4.2-3.7 5.1 3.1.8 4.8 2.9 4.8 5.9 0 4.1-3.1 6.4-7.8 6.9v4.7h-3.3v-4.6h-2.7v4.6H27v-4.6h-5.8l.9-3.6h2.2c1 0 1.4-.5 1.4-1.3V23.8c0-.8-.5-1.3-1.4-1.3h-2.3v-3.4h5.4v-4.6zm3.3 8.4v6.3h3.2c2.5 0 4.1-1.1 4.1-3.2 0-2-1.5-3.1-4-3.1h-3.3zm0 9.6v6.9h4c2.8 0 4.5-1.2 4.5-3.5s-1.7-3.4-4.5-3.4h-4z"/>
+  </g>
+</svg>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Solana">
+  <defs>
+    <linearGradient id="sol-grad" x1="12%" y1="88%" x2="88%" y2="12%">
+      <stop offset="0%" stop-color="#9945ff"/>
+      <stop offset="52%" stop-color="#39a8ff"/>
+      <stop offset="100%" stop-color="#14f195"/>
+    </linearGradient>
+    <radialGradient id="sol-bg" cx="35%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#22193d"/>
+      <stop offset="100%" stop-color="#0b0816"/>
+    </radialGradient>
+  </defs>
+  <circle cx="32" cy="32" r="30" fill="url(#sol-bg)" stroke="url(#sol-grad)" stroke-width="2.4"/>
+  <circle cx="32" cy="32" r="25.5" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1.1"/>
+  <path d="M21.4 23.6c.4-.4 1-.6 1.6-.6h23.2c1 0 1.5 1.2.8 1.9l-4.4 4.5c-.4.4-1 .6-1.6.6H17.8c-1 0-1.5-1.2-.8-1.9l4.4-4.5z" fill="url(#sol-grad)"/>
+  <path d="M21.4 38.6c.4-.4 1-.6 1.6-.6h23.2c1 0 1.5 1.2.8 1.9l-4.4 4.5c-.4.4-1 .6-1.6.6H17.8c-1 0-1.5-1.2-.8-1.9l4.4-4.5z" fill="url(#sol-grad)"/>
+  <path d="M42.6 31.1c-.4-.4-1-.6-1.6-.6H17.8c-1 0-1.5 1.2-.8 1.9l4.4 4.5c.4.4 1 .6 1.6.6h23.2c1 0 1.5-1.2.8-1.9l-4.4-4.5z" fill="url(#sol-grad)"/>
+</svg>

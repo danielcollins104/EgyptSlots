@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="USDT">
+  <defs>
+    <radialGradient id="usdt-gen" cx="35%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#48cca0"/>
+      <stop offset="55%" stop-color="#26a17b"/>
+      <stop offset="100%" stop-color="#15694e"/>
+    </radialGradient>
+  </defs>
+  <circle cx="32" cy="32" r="30" fill="url(#usdt-gen)" stroke="#84ebd0" stroke-width="2"/>
+  <rect x="19" y="18" width="26" height="5.5" rx="1.2" fill="#ffffff"/>
+  <rect x="29" y="22.5" width="6" height="25.5" rx="1.2" fill="#ffffff"/>
+  <ellipse cx="32" cy="32.2" rx="15.5" ry="4.4" fill="none" stroke="#ffffff" stroke-width="3.2"/>
+</svg>
