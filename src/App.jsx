@@ -1085,6 +1085,10 @@ export default function App() {
           setEntertainmentOnly(d.entertainmentOnly);
           if (d.entertainmentOnly) setCurrencyMode('GC');
         }
+        if (typeof d?.scPlayEnabled === 'boolean') {
+          setScPlayEnabled(d.scPlayEnabled);
+          if (!d.scPlayEnabled) setCurrencyMode('GC');
+        }
       })
       .catch(() => {});
     syncFromServer();

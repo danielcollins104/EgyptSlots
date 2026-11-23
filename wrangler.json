@@ -15,7 +15,7 @@
     "DC_CORS_ORIGINS": "https://oopsiwon.com,https://www.oopsiwon.com",
     "DC_TRUST_PROXY": "true",
     "DC_STORE_MODE": "sweepstakes",
-    "DC_SC_PLAY_ENABLED": "false",
+    "DC_SC_PLAY_ENABLED": "true",
     "DC_REDEMPTION_METHODS": "",
     "DC_PAYMENT_PROVIDERS": "nowpayments"
   },

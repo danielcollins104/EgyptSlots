@@ -157,6 +157,7 @@ export class FinanceApiRouter {
       packages: f.payments.listPackages(),
       storeMode: f.config.store.mode,
       entertainmentOnly: f.config.store.entertainmentOnly,
+      scPlayEnabled: Boolean(f.config.game.scPlayEnabled),
       redemptionsEnabled: Boolean(f.config.redemptions.enabled),
       blockedStates: f.config.compliance.blockedStates,
     }));
