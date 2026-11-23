@@ -184,7 +184,40 @@ export default function PaytableModal({ isOpen, onClose, level = 1, currencyMode
 
         <div className="paytable-body">
           {tab === 'symbols' && (
-            <div className="paytable-symbols-grid">
+            <>
+              <div
+                style={{
+                  marginBottom: 16,
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  border: '1px solid rgba(255, 215, 0, 0.42)',
+                  background: 'rgba(20, 10, 42, 0.72)',
+                }}
+              >
+                <h3 style={{ margin: '0 0 8px', color: '#ffd978', fontSize: '0.95rem', letterSpacing: '0.06em' }}>
+                  ✨ HOW TO UNLOCK EVERY BONUS GAME
+                </h3>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                    gap: 8,
+                    fontSize: '0.8rem',
+                    color: '#efe4c8',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <div><strong style={{ color: '#ffd978' }}>🌟 Solar Free Spins:</strong> 3+ Bonus Scatters <em>or</em> 2 Scatters + 1 Wild</div>
+                  <div><strong style={{ color: '#f97316' }}>⚡ Wrath of the Gods:</strong> 2+ Bastet Lotus Relics anywhere</div>
+                  <div><strong style={{ color: '#a855f7' }}>💎 3D Royal Vault:</strong> 2+ Anubis Scepter Relics anywhere</div>
+                  <div><strong style={{ color: '#38bdf8' }}>🎡 3D Fortune Wheel:</strong> 2+ Royal Wilds anywhere</div>
+                  <div><strong style={{ color: '#10b981' }}>🪙 Hold &amp; Win Respins:</strong> 4+ Scarab/Collar payline <em>or</em> 5+ Scarabs/Collars</div>
+                  <div><strong style={{ color: '#f43f5e' }}>☀️ Ascension of Ra:</strong> 4+ Eye/Ankh payline <em>or</em> 5+ Eyes/Ankhs</div>
+                  <div><strong style={{ color: '#fde047' }}>👑 Guardian Apex Choice:</strong> Charge both Anubis &amp; Bastet to 4/4</div>
+                  <div><strong style={{ color: '#fbbf24' }}>🏛️ 4-Chamber Portal Tour:</strong> Fill the 36/36 Collector Meter</div>
+                </div>
+              </div>
+              <div className="paytable-symbols-grid">
               {activeSymbols.map((sym) => (
                 <div key={sym.id} className={`paytable-card tier-${sym.tier}`}>
                   <div className="paytable-symbol-preview">
@@ -257,6 +290,7 @@ export default function PaytableModal({ isOpen, onClose, level = 1, currencyMode
                 </div>
               ))}
             </div>
+            </>
           )}
 
           {tab === 'paylines' && (

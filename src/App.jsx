@@ -1667,16 +1667,44 @@ export default function App() {
       setAutoPlayCount(0);
       setTimeout(() => {
         soundEngine.playBonusTrigger();
+        setStatusMessage(`🌟 BONUS UNLOCKED: ${bonusTrigger.triggerReason || 'SOLAR FREE SPINS'}!`);
         setFreeSpinsSessionId(bonusTrigger.sessionId);
         setFreeSpinsCount(bonusTrigger.initialSpins || 10);
         setFreeSpinsOpen(true);
       }, 900);
-    } else if (meterTriggeredBonus && bonusTrigger?.type === 'bonus_chamber') {
+    } else if (bonusTrigger?.type === 'celestial_overload') {
       setAutoPlayCount(0);
       setTimeout(() => {
-        setCollectorCelebrationOpen(true);
-        setStatusMessage('⚡ 36/36 ROYAL CHAKRA COLLECTOR FULL! SERVER-VERIFIED BONUS CHAMBER UNLOCKED!');
-      }, 700);
+        soundEngine.playBonusTrigger();
+        setStatusMessage(`⚡ BONUS UNLOCKED: ${bonusTrigger.triggerReason || 'WRATH OF THE GODS — CELESTIAL OVERLOAD'}!`);
+        setCelestialSessionId(bonusTrigger.sessionId);
+        setCelestialBonusBet(bonusTrigger.bet || currentBet || 15);
+        setCelestialBonusOpen(true);
+      }, 850);
+    } else if (bonusTrigger?.type === 'bonus_chamber') {
+      setAutoPlayCount(0);
+      if (meterTriggeredBonus || bonusTrigger.defaultGame === 'doors') {
+        setTimeout(() => {
+          soundEngine.playBonusTrigger();
+          setCollectorCelebrationOpen(true);
+          setStatusMessage('⚡ 36/36 ROYAL CHAKRA COLLECTOR FULL! SERVER-VERIFIED 4-CHAMBER BONUS PORTAL UNLOCKED!');
+        }, 700);
+      } else {
+        setTimeout(() => {
+          soundEngine.playBonusTrigger();
+          setStatusMessage(`👑 BONUS UNLOCKED: ${bonusTrigger.triggerReason || '3D ROYAL BONUS CHAMBER'}!`);
+          setBonusSession({
+            sessionId: bonusTrigger.sessionId,
+            triggerReason: bonusTrigger.triggerReason || BONUS_CONFIG.meterTriggerName,
+            initialPicks: bonusTrigger.initialPicks || 3,
+            wheelSpins: bonusTrigger.wheelSpins || 1,
+            flightsCount: bonusTrigger.flightsCount || 1,
+            startingMultiplier: bonusTrigger.startingMultiplier || 1,
+            scatterWinCoins: 0,
+            defaultGame: bonusTrigger.defaultGame || 'vault',
+          });
+        }, 850);
+      }
     } else {
       const nowTimestamp = Date.now();
       const bal = isSC ? (serverBalance?.sc ?? sweepsCoinsRef.current) : (serverBalance?.gc ?? goldCoinsRef.current);
@@ -1760,7 +1788,24 @@ export default function App() {
   const handleCollectorClick = () => {
     if (isSpinning) return;
     if (pendingBonusTrigger?.type === 'bonus_chamber') {
-      setCollectorCelebrationOpen(true);
+      if (pendingBonusTrigger.defaultGame && pendingBonusTrigger.defaultGame !== 'doors') {
+        setBonusSession({
+          sessionId: pendingBonusTrigger.sessionId,
+          triggerReason: pendingBonusTrigger.triggerReason || BONUS_CONFIG.meterTriggerName,
+          initialPicks: pendingBonusTrigger.initialPicks || 3,
+          wheelSpins: pendingBonusTrigger.wheelSpins || 1,
+          flightsCount: pendingBonusTrigger.flightsCount || 1,
+          startingMultiplier: pendingBonusTrigger.startingMultiplier || 1,
+          scatterWinCoins: 0,
+          defaultGame: pendingBonusTrigger.defaultGame,
+        });
+      } else {
+        setCollectorCelebrationOpen(true);
+      }
+    } else if (pendingBonusTrigger?.type === 'celestial_overload') {
+      setCelestialSessionId(pendingBonusTrigger.sessionId);
+      setCelestialBonusBet(pendingBonusTrigger.bet || currentBet || 15);
+      setCelestialBonusOpen(true);
     } else if (pendingBonusTrigger?.type === 'free_spins') {
       setFreeSpinsSessionId(pendingBonusTrigger.sessionId);
       setFreeSpinsCount(pendingBonusTrigger.initialSpins || 10);
@@ -1769,7 +1814,7 @@ export default function App() {
       setGuardianBonusCelebrationOpen(true);
     } else {
       setStatusMessage(
-        `⚡ ROYAL CHAKRA COLLECTOR: ${bonusMeter}/${BONUS_METER_GOAL} PIPS — SPIN TO CHARGE AND UNLOCK THE SERVER-VERIFIED BONUS CHAMBER!`
+        `⚡ ROYAL CHAKRA COLLECTOR: ${bonusMeter}/${BONUS_METER_GOAL} PIPS — SPIN TO CHARGE OR LAND REEL BONUS COMBINATIONS!`
       );
     }
   };

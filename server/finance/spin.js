@@ -333,7 +333,7 @@ export class SpinService {
       sessionId: b.id,
       spinId: b.spin_id,
       currency: b.currency,
-      type: b.type,
+      type: cfg.directMode || b.type,
       chosenMode: b.chosen_mode || null,
       lines: b.lines,
       lineBet: Number(b.line_bet),
@@ -428,7 +428,7 @@ export class SpinService {
         }
       }
 
-      // 2. Server-issued Bonus Sessions (strictly one per qualifying spin trigger)
+      // 2. Server-issued Bonus Sessions — distinct reel symbol combinations unlock EVERY bonus game
       const createBonus = (type, cfg) => {
         const bId = newId('bon');
         this.db.run(
@@ -439,20 +439,44 @@ export class SpinService {
         return this._presentBonusSession(this.db.get('SELECT * FROM bonus_sessions WHERE id = ?', bId));
       };
 
+      const flatGrid = out.grid.flat();
+      let wildCount = 0;
+      let scepterCount = 0;
+      let lotusCount = 0;
+      let scarabCount = 0;
+      let necklaceCount = 0;
+      let eyeCount = 0;
+      let ankhCount = 0;
+      for (const symId of flatGrid) {
+        if (symId === 'wild') wildCount++;
+        else if (symId === 'anubis_scepter') scepterCount++;
+        else if (symId === 'bastet_lotus') lotusCount++;
+        else if (symId === 'scarab') scarabCount++;
+        else if (symId === 'necklace') necklaceCount++;
+        else if (symId === 'eye') eyeCount++;
+        else if (symId === 'ankh') ankhCount++;
+      }
+      const scarabOrNecklace4Line = out.wins.some((w) => ['scarab', 'necklace'].includes(w.symbolId) && w.matchCount >= 4);
+      const eyeOrAnkh4Line = out.wins.some((w) => ['eye', 'ankh'].includes(w.symbolId) && w.matchCount >= 4);
+
       let meterTriggered = false;
-      if (out.scatterCount >= 3) {
+      if (out.scatterCount >= 3 || (out.scatterCount >= 2 && wildCount >= 1)) {
         const awardedSpins = out.scatterCount >= 5 ? 15 : out.scatterCount === 4 ? 12 : 10;
         bonusTrigger = createBonus('free_spins', {
-          triggerReason: `${out.scatterCount}x Solar Scarab Scatters`,
+          triggerReason:
+            out.scatterCount >= 3
+              ? `${out.scatterCount}× Solar Bonus Scatters`
+              : '2× Solar Bonus Scatters + Royal Wild',
           initialSpins: awardedSpins,
           startingMultiplier: 2,
         });
       } else if (guardianClimax) {
         bonusTrigger = createBonus('guardian_climax', {
           triggerReason: 'Guardian Apex Overcharge Climax',
-          initialSpins: 6,
-          initialPicks: 5,
-          wheelSpins: 3,
+          initialSpins: 8,
+          initialPicks: 4,
+          wheelSpins: 2,
+          flightsCount: 2,
           startingMultiplier: 2,
           defaultGame: 'doors',
         });
@@ -460,11 +484,58 @@ export class SpinService {
         meterTriggered = true;
         nextMeter = 0;
         bonusTrigger = createBonus('bonus_chamber', {
-          triggerReason: '36/36 Chakra Collector Full',
-          initialPicks: 5,
-          wheelSpins: 3,
+          triggerReason: '36/36 Chakra Collector Full — 4-Chamber Tour',
+          initialPicks: 4,
+          wheelSpins: 2,
+          flightsCount: 2,
           startingMultiplier: 1,
           defaultGame: 'doors',
+        });
+      } else if (lotusCount >= 2) {
+        // Stored under guardian_climax with directMode so existing SQLite CHECK constraints stay 100% compatible
+        bonusTrigger = createBonus('guardian_climax', {
+          directMode: 'celestial_overload',
+          triggerReason: `${lotusCount}× Bastet Lotus Relics — Wrath of the Gods`,
+        });
+      } else if (scepterCount >= 2) {
+        bonusTrigger = createBonus('bonus_chamber', {
+          triggerReason: `${scepterCount}× Anubis Scepter Relics — 3D Royal Vault`,
+          initialPicks: 3,
+          wheelSpins: 2,
+          flightsCount: 1,
+          startingMultiplier: 1,
+          defaultGame: 'vault',
+        });
+      } else if (wildCount >= 2) {
+        bonusTrigger = createBonus('bonus_chamber', {
+          triggerReason: `${wildCount}× Royal Wilds — 3D Fortune Wheel`,
+          initialPicks: 3,
+          wheelSpins: 1,
+          flightsCount: 1,
+          startingMultiplier: 1,
+          defaultGame: 'wheel',
+        });
+      } else if (scarabOrNecklace4Line || scarabCount >= 5 || necklaceCount >= 5) {
+        bonusTrigger = createBonus('bonus_chamber', {
+          triggerReason: scarabOrNecklace4Line
+            ? '4+ Scarab / Collar Payline — Hold & Win Respins'
+            : `${Math.max(scarabCount, necklaceCount)}× Sacred Scarab / Collar — Hold & Win Respins`,
+          initialPicks: 3,
+          wheelSpins: 2,
+          flightsCount: 1,
+          startingMultiplier: 1,
+          defaultGame: 'holdspin',
+        });
+      } else if (eyeOrAnkh4Line || eyeCount >= 5 || ankhCount >= 5) {
+        bonusTrigger = createBonus('bonus_chamber', {
+          triggerReason: eyeOrAnkh4Line
+            ? '4+ Eye of Horus / Ankh Payline — Ascension of Ra'
+            : '5× Sacred Eye / Ankh — Ascension of Ra',
+          initialPicks: 3,
+          wheelSpins: 2,
+          flightsCount: 1,
+          startingMultiplier: 1,
+          defaultGame: 'ascension',
         });
       }
 
@@ -606,8 +677,15 @@ export class SpinService {
       const cfg = JSON.parse(b.config_json || '{}');
       let effectiveMode = b.type;
       if (b.type === 'guardian_climax') {
-        const allowed = ['free_spins', 'bonus_chamber', 'celestial_overload'];
-        effectiveMode = allowed.includes(mode) ? mode : 'free_spins';
+        if (cfg.directMode === 'celestial_overload') {
+          if (mode && mode !== 'celestial_overload') {
+            throw bad('MODE_MISMATCH', 'Requested bonus mode does not match this bonus session.');
+          }
+          effectiveMode = 'celestial_overload';
+        } else {
+          const allowed = ['free_spins', 'bonus_chamber', 'celestial_overload'];
+          effectiveMode = allowed.includes(mode) ? mode : 'free_spins';
+        }
       } else if (mode && mode !== b.type) {
         throw bad('MODE_MISMATCH', 'Requested bonus mode does not match this bonus session.');
       }
@@ -636,8 +714,9 @@ export class SpinService {
         const chosenGame = allowedGames.includes(game) ? game : (cfg.defaultGame || 'doors');
         rawResult = resolveBonusChamber({
           betUnits: b.bet_units,
-          initialPicks: cfg.initialPicks || 5,
-          wheelSpins: cfg.wheelSpins || 3,
+          initialPicks: cfg.initialPicks || 3,
+          wheelSpins: cfg.wheelSpins || 2,
+          flightsCount: cfg.flightsCount || (chosenGame === 'doors' ? 2 : 1),
           startingMultiplier: cfg.startingMultiplier || 1,
           game: chosenGame,
           seed,

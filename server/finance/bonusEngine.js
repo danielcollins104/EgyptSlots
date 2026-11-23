@@ -222,8 +222,9 @@ export function resolveFreeSpins({
  */
 export function resolveBonusChamber({
   betUnits,
-  initialPicks = 5,
-  wheelSpins = 3,
+  initialPicks = 3,
+  wheelSpins = 2,
+  flightsCount = 1,
   startingMultiplier = 1,
   game = 'vault',
   seed = ServerRNG.generateSeed(),
@@ -234,52 +235,69 @@ export function resolveBonusChamber({
   // 1. Vault Pick Board (12 tiles, server-shuffled)
   const templates = BONUS_CONFIG.vaultPrizeTemplates || [];
   const regularTemplates = templates.filter((t) => t.kind !== 'jackpot');
+  const coinOnlyTemplates = regularTemplates.filter((t) => t.kind === 'coins');
   const miniJp = templates.find((t) => t.jackpotId === 'mini') || regularTemplates[0];
   const minorJp = templates.find((t) => t.jackpotId === 'minor') || regularTemplates[0];
   const majorJp = templates.find((t) => t.jackpotId === 'major') || regularTemplates[0];
 
   const vaultPool = [...regularTemplates];
   while (vaultPool.length < 11) {
-    vaultPool.push(regularTemplates[vaultPool.length % regularTemplates.length]);
+    const src = coinOnlyTemplates.length > 0 ? coinOnlyTemplates : regularTemplates;
+    vaultPool.push(src[vaultPool.length % src.length]);
   }
   const jpRoll = rng();
-  vaultPool.push(jpRoll < 0.04 ? majorJp : jpRoll < 0.18 ? minorJp : miniJp);
+  vaultPool.push(jpRoll < 0.015 ? majorJp : jpRoll < 0.08 ? minorJp : miniJp);
   for (let i = vaultPool.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [vaultPool[i], vaultPool[j]] = [vaultPool[j], vaultPool[i]];
   }
 
-  let picksLeft = Math.min(Math.max(1, initialPicks | 0), 10);
+  const maxPicksCap = game === 'doors' ? 4 : 4;
+  let picksLeft = Math.min(Math.max(1, initialPicks | 0), maxPicksCap);
   let vaultMult = Math.max(1, startingMultiplier | 0);
   let vaultWinUnits = 0;
   const vaultPicks = [];
   const pickedSet = new Set();
-  while (picksLeft > 0 && pickedSet.size < vaultPool.length) {
+  const vaultPayoutScale = 0.42;
+  while (picksLeft > 0 && pickedSet.size < Math.min(vaultPool.length, maxPicksCap)) {
     let idx = Math.floor(rng() * vaultPool.length);
     while (pickedSet.has(idx)) idx = (idx + 1) % vaultPool.length;
     pickedSet.add(idx);
     picksLeft -= 1;
     const prize = vaultPool[idx];
-    if (prize.multAdd) vaultMult = Math.min(8, vaultMult + prize.multAdd);
-    if (prize.extraPicks) picksLeft = Math.min(12 - pickedSet.size, picksLeft + prize.extraPicks);
-    const awardedUnits = Math.round(betUnits * (prize.betMult || 1) * vaultMult);
+    if (prize.multAdd) vaultMult = Math.min(3, vaultMult + prize.multAdd);
+    if (prize.extraPicks) picksLeft = Math.min(maxPicksCap - pickedSet.size, picksLeft + 1);
+    const multVal = prize.kind === 'jackpot' ? (prize.betMult || 10) * 0.55 : (prize.betMult || 1) * vaultPayoutScale;
+    const awardedUnits = Math.max(1, Math.round(betUnits * multVal * vaultMult));
     vaultWinUnits += awardedUnits;
     vaultPicks.push({ tileIndex: idx, label: prize.label, kind: prize.kind, jackpotId: prize.jackpotId || null, multiplier: vaultMult, awardedUnits });
   }
 
-  // 2. Crown Chakra Fortune Wheel
+  // 2. Crown Chakra Fortune Wheel (casino-weighted wedge selection so Grand/Major stay genuinely rare)
   const wedges = BONUS_CONFIG.wheelWedges || [];
-  let wSpinsLeft = Math.min(Math.max(1, wheelSpins | 0), 8);
+  const weightedWedges = wedges.map((w, wedgeIndex) => {
+    let weight = 18;
+    if (w.type === 'upgrade') weight = 3.5;
+    else if (w.type === 'jackpot') {
+      if (w.jackpotId === 'mini') weight = 1.6;
+      else if (w.jackpotId === 'minor') weight = 0.35;
+      else if (w.jackpotId === 'major') weight = 0.06;
+      else if (w.jackpotId === 'grand') weight = 0.01;
+      else weight = 0.5;
+    }
+    return { w, wedgeIndex, weight };
+  });
+  let wSpinsLeft = Math.min(Math.max(1, wheelSpins | 0), 3);
   let wheelMult = Math.max(1, startingMultiplier | 0);
   let wheelWinUnits = 0;
   const wheelResults = [];
-  while (wSpinsLeft > 0 && wheelResults.length < 10 && wedges.length > 0) {
+  while (wSpinsLeft > 0 && wheelResults.length < 4 && weightedWedges.length > 0) {
     wSpinsLeft -= 1;
-    const wedgeIndex = Math.floor(rng() * wedges.length);
-    const w = wedges[wedgeIndex];
+    const chosen = pickWeighted(weightedWedges, rng);
+    const { w, wedgeIndex } = chosen;
     let awardedUnits = 0;
     if (w.type === 'upgrade') {
-      wheelMult = Math.min(8, wheelMult * (w.mult || 2));
+      wheelMult = Math.min(4, wheelMult * (w.mult || 2));
       wSpinsLeft += 1;
     } else {
       awardedUnits = Math.round(betUnits * (w.mult || 2) * wheelMult);
@@ -288,25 +306,26 @@ export function resolveBonusChamber({
     wheelResults.push({ wedgeIndex, label: w.label, type: w.type, multiplier: wheelMult, awardedUnits });
   }
 
-  // 3. Hold & Win 5x3 Respins
+  // 3. Hold & Win 5x3 Respins (calibrated ~6% per-cell land rate so full-board Grand is a thrilling rare hit)
   const hs = BONUS_CONFIG.holdSpin || {};
   const coinTable = hs.coinTable || [{ type: 'coins', mult: 1, chance: 1, label: '1x BET' }];
   const locked = Array(15).fill(null);
   let lockedCount = 0;
   let hsWinUnits = 0;
   const initCount = Math.min(hs.initialCoins || 3, 6);
+  const hsScale = 0.55;
   while (lockedCount < initCount) {
     const idx = Math.floor(rng() * 15);
     if (locked[idx]) continue;
     const c = pickWeighted(coinTable, rng);
-    const units = Math.round(betUnits * (c.mult || 1));
+    const units = Math.max(1, Math.round(betUnits * (c.mult || 1) * hsScale));
     locked[idx] = { cellIndex: idx, label: c.label, mult: c.mult, type: c.type, jackpotId: c.jackpotId || null, units };
     hsWinUnits += units;
     lockedCount++;
   }
   const holdSpinRounds = [];
   let respins = hs.spins || 3;
-  const landChance = hs.landChance || 0.24;
+  const landChance = 0.055;
   while (respins > 0 && lockedCount < 15 && holdSpinRounds.length < 30) {
     respins -= 1;
     const landed = [];
@@ -314,7 +333,7 @@ export function resolveBonusChamber({
       if (locked[i]) continue;
       if (rng() < landChance) {
         const c = pickWeighted(coinTable, rng);
-        const units = Math.round(betUnits * (c.mult || 1));
+        const units = Math.max(1, Math.round(betUnits * (c.mult || 1) * hsScale));
         locked[i] = { cellIndex: i, label: c.label, mult: c.mult, type: c.type, jackpotId: c.jackpotId || null, units };
         hsWinUnits += units;
         lockedCount++;
@@ -329,32 +348,31 @@ export function resolveBonusChamber({
     hsWinUnits += Math.round(betUnits * (hs.fullBoardBonusMult || 500));
   }
 
-  // 4. Ascension of Ra (2 flights with Solar Aegis Shield)
+  // 4. Ascension of Ra (Solar Chariot with Solar Aegis Shield)
   const asc = BONUS_CONFIG.ascension || {};
   const nodes = asc.nodes || [2, 3, 5, 8, 15, 30, 50, 100];
-  const crashProb = asc.crashProb || [0.04, 0.08, 0.14, 0.22, 0.32, 0.45, 0.58, 0.72];
+  const crashProb = [0.08, 0.14, 0.22, 0.34, 0.48, 0.62, 0.74, 0.85];
   let raWinUnits = 0;
   let shield = true;
   const flights = [];
-  for (let f = 0; f < 2; f++) {
+  const totalFlights = Math.min(Math.max(1, flightsCount | 0), 2);
+  for (let f = 0; f < totalFlights; f++) {
     let highestStep = -1;
     let crashed = false;
     let shieldedAt = null;
     for (let step = 0; step < nodes.length; step++) {
-      if (rng() < (crashProb[step] ?? 0.5)) {
+      if (rng() < (crashProb[step] ?? 0.6)) {
         if (shield) {
           shield = false;
           shieldedAt = step;
           highestStep = step;
-          // Auto-cashout safely after shield saves the flight
           break;
         }
         crashed = true;
         break;
       }
       highestStep = step;
-      // Sensible auto-cashout target once reaching higher gates
-      if (step >= 2 && rng() < 0.42) break;
+      if (step >= 1 && rng() < 0.55) break;
     }
     const flightMult = crashed ? (asc.consolationMult || 1) : (highestStep >= 0 ? nodes[highestStep] : 1);
     const flightUnits = Math.round(betUnits * flightMult);
@@ -408,12 +426,12 @@ export function resolveCelestialOverload({
   const rng = makeDeterministicRng(seed, 'celestial_overload');
   const capUnits = Math.max(1, Math.round(betUnits * MAX_BONUS_PAYOUT_MULT));
   const templates = [
-    { name: 'Eye of Ra', element: 'solar', mult: 1, bonusMult: 1, icon: '🔥', title: 'Solar Flare Altar' },
-    { name: 'Anubis Scepter', element: 'lightning', mult: 1.5, bonusMult: 1, icon: '⚡', title: 'Thunderbolt Altar' },
-    { name: 'Scarab of Eternity', element: 'solar', mult: 2, bonusMult: 1, icon: '🌟', title: 'Sunfire Scarab Altar' },
-    { name: 'Bastet Claws', element: 'lightning', mult: 2.5, bonusMult: 1, icon: '⚡', title: 'Plasma Claw Altar' },
-    { name: 'Ankh of Horus', element: 'solar', mult: 3, bonusMult: 1, icon: '✨', title: 'Celestial Ankh Altar' },
-    { name: 'Apex Zenith Orb', element: 'cosmic', mult: 5, bonusMult: 2, icon: '👑', title: 'Zenith Grand Altar' },
+    { name: 'Eye of Ra', element: 'solar', mult: 0.6, bonusMult: 1, icon: '🔥', title: 'Solar Flare Altar' },
+    { name: 'Anubis Scepter', element: 'lightning', mult: 0.85, bonusMult: 1, icon: '⚡', title: 'Thunderbolt Altar' },
+    { name: 'Scarab of Eternity', element: 'solar', mult: 1.1, bonusMult: 1, icon: '🌟', title: 'Sunfire Scarab Altar' },
+    { name: 'Bastet Claws', element: 'lightning', mult: 1.4, bonusMult: 1, icon: '⚡', title: 'Plasma Claw Altar' },
+    { name: 'Ankh of Horus', element: 'solar', mult: 1.8, bonusMult: 1, icon: '✨', title: 'Celestial Ankh Altar' },
+    { name: 'Apex Zenith Orb', element: 'cosmic', mult: 2.8, bonusMult: 2, icon: '👑', title: 'Zenith Grand Altar' },
   ];
 
   // Fisher-Yates shuffle with CSPRNG

@@ -16,35 +16,16 @@ export default function GuardianBonusCelebrationModal({
   onClose,
   initialSpins = 6,
 }) {
-  const [countdown, setCountdown] = useState(2);
-
-  // Play fanfare and initiate snappy 2s auto-start countdown
+  // Play celebratory fanfare and let the player freely choose which bonus round to enter
   useEffect(() => {
-    if (!isOpen) {
-      setCountdown(2);
-      return;
-    }
-
+    if (!isOpen) return;
     try {
       soundEngine.playBonusTrigger?.();
       setTimeout(() => {
         soundEngine.playCollectorFullFanfare?.();
       }, 200);
     } catch {}
-
-    const interval = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          onStartFreeSpins?.();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 750);
-
-    return () => clearInterval(interval);
-  }, [isOpen, onStartFreeSpins]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -54,7 +35,6 @@ export default function GuardianBonusCelebrationModal({
       role="dialog"
       aria-modal="true"
       aria-label="Guardian Apex Overcharge Bonus Celebration"
-      onClick={onStartFreeSpins}
     >
       {/* Background Rotating Sunburst Rays */}
       <div className="guardian-bonus-sunburst-rays" />
@@ -147,10 +127,10 @@ export default function GuardianBonusCelebrationModal({
           >
             <Play size={18} className="btn-icon" />
             <span className="btn-main-txt">
-              START FREE AUTOMATIC SPINS • {initialSpins} SPINS
+              PLAY SOLAR FREE SPINS • {initialSpins} SPINS
             </span>
             <span className="btn-countdown-badge">
-              Auto-starts in {countdown}s
+              Choose your bonus
             </span>
           </button>
 

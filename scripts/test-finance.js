@@ -2045,6 +2045,36 @@ test('account state switcher: exposes blockedStates, blocks restricted/invalid s
   assert.equal(f.admin.reconciliation().ok, true);
 });
 
+test('all distinct bonus games unlock via server reel combinations and resolve cleanly', () => {
+  const f = fresh({ compliance: { welcomeGc: 5000000 }, game: { minSpinIntervalMs: 0 } });
+  const u = mkUser(f);
+  const usr = user(f, u.id);
+  const required = [
+    'free_spins',
+    'celestial_overload',
+    'bonus_chamber:vault',
+    'bonus_chamber:wheel',
+    'bonus_chamber:holdspin',
+    'bonus_chamber:ascension',
+  ];
+  const seen = new Set();
+  for (let i = 0; i < 1500 && required.some((r) => !seen.has(r)); i++) {
+    const s = f.spins.spin(usr, { currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: `bcombo-${i}-abcdefgh` });
+    if (s.bonusTrigger) {
+      const bt = s.bonusTrigger;
+      const key = bt.type === 'bonus_chamber' ? `${bt.type}:${bt.defaultGame}` : bt.type;
+      seen.add(key);
+      const mode = bt.type === 'guardian_climax' ? 'free_spins' : bt.type;
+      const res = f.spins.resolveBonus(usr, bt.sessionId, { mode, game: bt.defaultGame });
+      assert.ok(res.totalWin >= 0, `bonus ${key} resolved cleanly`);
+    }
+  }
+  for (const r of required) {
+    assert.ok(seen.has(r), `expected reel-combination bonus [${r}] to unlock within 1500 spins; saw ${[...seen].join(', ')}`);
+  }
+  assert.equal(f.admin.reconciliation().ok, true);
+});
+
 await runAll();
 console.log(`\nFINANCE TESTS: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

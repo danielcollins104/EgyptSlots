@@ -312,7 +312,7 @@ export default function BonusGameModal({
     setRaCrashed(false);
     setRaCashedOut(false);
     setRaWinCoins(0);
-    setRaFlightsLeft(2);
+    setRaFlightsLeft(bonusSession.flightsCount || 2);
     setRaShieldActive(true);
     raShieldActiveRef.current = true;
     // Resolve authoritative 3D Bonus Chamber payout on the server immediately
@@ -1398,7 +1398,8 @@ export default function BonusGameModal({
             <span className="guide-plain-text">{chamberGuideText}</span>
           </div>
 
-          {/* Centered Game Selection Tabs */}
+          {/* Centered Game Selection Tabs (shown when Full 4-Chamber Tour is unlocked) */}
+          {(!bonusSession.defaultGame || bonusSession.defaultGame === 'doors') && (
           <div className="bonus-tabs-center-row">
             <div className="bonus-game-tabs">
               <button
@@ -1470,6 +1471,7 @@ export default function BonusGameModal({
               )}
             </div>
           </div>
+          )}
 
           <div className="bonus-jackpot-bar">
             {jackpotsWithValues.map((jp) => {
@@ -2155,7 +2157,7 @@ export default function BonusGameModal({
           </div>
 
           <div className="bonus-footer-actions">
-            {activeTab !== 'doors' && (
+            {(!bonusSession.defaultGame || bonusSession.defaultGame === 'doors') && activeTab !== 'doors' && (
               <button
                 className="bonus-switch-game-btn"
                 onClick={() => setActiveTab('doors')}
@@ -2166,7 +2168,7 @@ export default function BonusGameModal({
               </button>
             )}
 
-            {activeTab !== 'doors' && nextAvailableChamber && (
+            {(!bonusSession.defaultGame || bonusSession.defaultGame === 'doors') && activeTab !== 'doors' && nextAvailableChamber && (
               <button
                 type="button"
                 className="bonus-switch-game-btn next-chamber-cta-btn"
