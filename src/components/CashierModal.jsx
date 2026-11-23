@@ -119,6 +119,7 @@ export default function CashierModal({
   onBalanceSync = null,
 }) {
   const [entertainmentOnly, setEntertainmentOnly] = useState(true);
+  const [redemptionsEnabled, setRedemptionsEnabled] = useState(false);
   const [blockedStates, setBlockedStates] = useState(DEFAULT_BLOCKED_STATES);
   const [loadedPackages, setLoadedPackages] = useState(null);
   const [tab, setTab] = useState(() => (initialTab === 'history' ? 'history' : 'store'));
@@ -145,6 +146,7 @@ export default function CashierModal({
         setUser(d.user);
         setBalance(d.balance);
         if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
+        if (typeof d.redemptionsEnabled === 'boolean') setRedemptionsEnabled(d.redemptionsEnabled);
         if (Array.isArray(d.blockedStates)) setBlockedStates(d.blockedStates.map((s) => String(s).toUpperCase()));
         onBalanceSyncRef.current?.(d);
         return d;
@@ -176,6 +178,7 @@ export default function CashierModal({
         if (!live || !d) return;
         if (Array.isArray(d.packages)) setLoadedPackages(d.packages);
         if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
+        if (typeof d.redemptionsEnabled === 'boolean') setRedemptionsEnabled(d.redemptionsEnabled);
         if (Array.isArray(d.blockedStates)) setBlockedStates(d.blockedStates.map((s) => String(s).toUpperCase()));
       })
       .catch(() => {});
@@ -185,23 +188,25 @@ export default function CashierModal({
     return () => { live = false; };
   }, [isOpen, refresh]);
 
+  const canRedeemTab = !entertainmentOnly && redemptionsEnabled;
+
   useEffect(() => {
     if (!isOpen) return;
     if (initialTab === 'history') setTab('history');
-    else if (initialTab === 'redeem' && !entertainmentOnly) setTab('redeem');
+    else if (initialTab === 'redeem' && canRedeemTab) setTab('redeem');
     else if (initialTab === 'account') setTab('account');
     else setTab('store');
-  }, [isOpen, initialTab, entertainmentOnly]);
+  }, [isOpen, initialTab, canRedeemTab]);
 
   useEffect(() => {
-    if (entertainmentOnly && tab === 'redeem') setTab('store');
-  }, [entertainmentOnly, tab]);
+    if (!canRedeemTab && tab === 'redeem') setTab('store');
+  }, [canRedeemTab, tab]);
 
   if (!isOpen) return null;
 
-  const tabs = entertainmentOnly
-    ? [['store', 'Buy Gold Coins'], ['history', 'History'], ['account', 'Account']]
-    : [['store', 'Buy Gold Coins'], ['redeem', 'Redeem SC'], ['history', 'History'], ['account', 'Account']];
+  const tabs = canRedeemTab
+    ? [['store', 'Buy Gold Coins'], ['redeem', 'Redeem SC'], ['history', 'History'], ['account', 'Account']]
+    : [['store', 'Buy Gold Coins'], ['history', 'History'], ['account', 'Account']];
 
   return (
     <div className="cx-overlay" role="dialog" aria-modal="true" aria-label={entertainmentOnly ? 'Gold Coins Store' : 'Cashier'} onClick={(e) => e.target === e.currentTarget && onClose?.()}>
@@ -257,7 +262,7 @@ export default function CashierModal({
               initialIntentId={initialIntentId}
               onPurchaseSuccess={onPurchaseSuccess}
             />
-          ) : tab === 'redeem' && !entertainmentOnly ? (
+          ) : tab === 'redeem' && canRedeemTab ? (
             <RedeemPanel user={user} balance={balance} flash={flash} refresh={refresh} />
           ) : tab === 'history' ? (
             <HistoryPanel entertainmentOnly={entertainmentOnly} />
@@ -741,7 +746,9 @@ function StorePanel({
               <div className="cx-price">${p.priceUsd.toFixed(2)}</div>
               <div className="cx-gc-line">{p.gc.toLocaleString()} GC</div>
               {!entertainmentOnly && Number(p.sc || 0) > 0 && (
-                <div className="cx-note">+ {fmtSc(p.sc)} SC free entries</div>
+                <div style={{ marginTop: 4, fontSize: '.84rem', fontWeight: 700, color: '#6ee7b7' }}>
+                  + {Number.isInteger(Number(p.sc)) ? Number(p.sc).toLocaleString() : fmtSc(p.sc)} SC free bonus
+                </div>
               )}
               {p.badge && <div className="cx-note">{p.badge}</div>}
             </button>

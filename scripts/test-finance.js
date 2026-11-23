@@ -161,8 +161,8 @@ test('successful purchase: server-priced, credited only after signed webhook, le
   assert.equal(r.status, 'credited');
   const b = f.accounts.balance(u.id);
   assert.equal(b.gc, f.config.compliance.welcomeGc + 10000);
-  assert.equal(intent.sc, 4.99, 'server-priced starter award is exactly 1:1 with USD');
-  assert.equal(b.sc, 4.99); assert.equal(b.scRedeemable, 0, 'promo SC needs play-through');
+  assert.equal(intent.sc, 5, 'server-priced $4.99 starter award rounds to nearest whole dollar (5 SC)');
+  assert.equal(b.sc, 5); assert.equal(b.scRedeemable, 0, 'promo SC needs play-through');
   assert.equal(f.payments.getIntentForUser(u.id, intent.id).status, 'succeeded');
   assert.ok(f.ledger.reconcile().ok);
   assert.ok(f.admin.reconciliation().payments.consistent);
@@ -212,7 +212,10 @@ test('client cannot choose price or coins; unknown package/custom range rejected
   assert.throws(() => f.payments.createIntent(user(f, u.id), { packageId: 'pkg_custom', customUsd: 5000000, provider: 'sandbox', method: 'sandbox', idempotencyKey: 'idem-key-2' }), (e) => e.code === 'INVALID_AMOUNT');
   const custom = f.payments.createIntent(user(f, u.id), { packageId: 'pkg_custom', customUsd: 20.13, provider: 'sandbox', method: 'sandbox', idempotencyKey: 'idem-key-custom' });
   assert.equal(custom.intent.amountUsd, 20.13);
-  assert.equal(custom.intent.sc, 20.13, 'custom package SC is exactly the server-priced USD amount');
+  assert.equal(custom.intent.sc, 20, 'custom package SC rounds to nearest whole dollar spent ($20.13 -> 20 SC)');
+  const silver = f.payments.createIntent(user(f, u.id), { packageId: 'pkg_silver', provider: 'sandbox', method: 'sandbox', idempotencyKey: 'idem-key-silver' });
+  assert.equal(silver.intent.amountUsd, 19.99);
+  assert.equal(silver.intent.sc, 20, '$19.99 Silver package credits 20 SC');
   assert.throws(() => f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'paypal', method: 'x', idempotencyKey: 'idem-key-3' }), (e) => e.code === 'PROVIDER_DISABLED');
 });
 test('daily purchase limit & restricted/frozen accounts blocked', () => {
@@ -277,7 +280,7 @@ test('Square: webhook signature verification + independent re-fetch + amount che
   await g.payments.chargeWithSource(user(g, v.id), i2.id, 'cnon:card-nonce-ok');
   const raw2 = mk('e2', 'COMPLETED');
   assert.equal((await g.payments.handleWebhook('square', ...raw2)).status, 'credited');
-  assert.equal(g.accounts.balance(v.id).sc, 4.99);
+  assert.equal(g.accounts.balance(v.id).sc, 5);
 });
 
 console.log('\n--- 4. Crypto gateway (mock chain) ---');
@@ -318,7 +321,7 @@ test('crypto: unique exact amount instructions; credited only after on-chain con
   chain.latest = 2000; // now deep enough
   s = await f.gateway.scanNetwork('base');
   assert.equal(s.credited, 1); assert.equal(f.payments.getIntentForUser(u.id, intent.id).status, 'succeeded');
-  assert.equal(f.accounts.balance(u.id).sc, 4.99);
+  assert.equal(f.accounts.balance(u.id).sc, 5);
   // rescan from scratch (cursor wiped) must not credit again
   f.db.run('DELETE FROM chain_cursors');
   s = await f.gateway.scanNetwork('base', { lookbackBlocks: 5000 });
@@ -675,7 +678,7 @@ test('API: end-to-end purchase via HTTP, spin, balance, ledger; webhook uses raw
   const good = await call(api, 'POST', '/api/payments/webhook/sandbox', { body: raw, headers: { 'x-sandbox-signature': signSandboxWebhook(f.config.providers.sandboxWebhookSecret, raw) } });
   assert.equal(good.body.status, 'credited');
   const bal = (await call(api, 'GET', '/api/balance', { token: reg.token })).body.balance;
-  assert.equal(bal.gc, f.config.compliance.welcomeGc + 10000); assert.equal(bal.sc, 4.99);
+  assert.equal(bal.gc, f.config.compliance.welcomeGc + 10000); assert.equal(bal.sc, 5);
   const sp = await call(api, 'POST', '/api/game/spin', { token: reg.token, idem: 'e2e-spin-00001', body: { currency: 'GC', lines: 15, lineBet: 25 } });
   assert.equal(sp.status, 200); assert.equal(sp.body.spin.grid.length, 5);
   assert.ok((await call(api, 'GET', '/api/ledger', { token: reg.token })).body.history.length >= 3);
@@ -728,7 +731,7 @@ test('double-entry: every ledger row has a contra row; trial balance sums to zer
   assert.equal(tb.balanced, true);
   const acct = (a, c) => tb.accounts.find((x) => x.account === a && x.currency === c)?.balance;
   assert.equal(acct('ISSUED:PURCHASED_GC', 'GC'), -10000);
-  assert.equal(acct('ISSUED:PROMO_SC', 'SC'), -499);
+  assert.equal(acct('ISSUED:PROMO_SC', 'SC'), -500);
   assert.equal(acct('GAME:WAGERS', 'GC'), bet);       // house received the wagers
   assert.equal(acct('GAME:WINNINGS', 'GC'), -win);    // house paid the winnings
   assert.equal(f.admin.reconciliation().trialBalance.balanced, true);
@@ -1044,7 +1047,7 @@ test('NOWPayments deposit creates invoice at server price, verifies sorted-JSON 
   assert.equal(verifyCount, 1);
   const bal = f.accounts.balance(u.id);
   assert.equal(bal.gc, 20000); // 10000 welcome + 10000 starter
-  assert.equal(bal.sc, 4.99);
+  assert.equal(bal.sc, 5);
 
   // Duplicate webhook replay never double-credits or re-queries provider
   const dupRes = await router.handleRequest('POST', '/api/payments/webhook/nowpayments', { 'x-nowpayments-sig': validSig }, raw);

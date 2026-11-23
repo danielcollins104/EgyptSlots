@@ -143,6 +143,7 @@ export class FinanceApiRouter {
       scPlayEnabled: Boolean(f.config.game.scPlayEnabled),
       storeMode: f.config.store.mode,
       entertainmentOnly: f.config.store.entertainmentOnly,
+      redemptionsEnabled: Boolean(f.config.redemptions.enabled),
       blockedStates: f.config.compliance.blockedStates,
     }));
     this._r('GET', '/api/balance', P, ({ f, user }) => ({ balance: f.accounts.balance(user.id) }));
@@ -156,6 +157,7 @@ export class FinanceApiRouter {
       packages: f.payments.listPackages(),
       storeMode: f.config.store.mode,
       entertainmentOnly: f.config.store.entertainmentOnly,
+      redemptionsEnabled: Boolean(f.config.redemptions.enabled),
       blockedStates: f.config.compliance.blockedStates,
     }));
     this._r('GET', '/api/payments/methods', {}, ({ f }) => ({

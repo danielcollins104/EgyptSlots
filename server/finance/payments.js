@@ -31,6 +31,12 @@ function sanitizeGcBadge(badge) {
   return cleaned || null;
 }
 
+/** Free promotional SC equals the nearest whole dollar spent (e.g. $19.99 -> 20 SC = 2000 cents). */
+export function computeBonusScWhole(priceUsd) {
+  const n = Number(priceUsd);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
 /** Prices/coin amounts are ALWAYS resolved here from server-side config - never from the request. */
 export function resolvePackage(packageId, customUsd, maxUsdCents, { entertainmentOnly = false } = {}) {
   let pkg = ALL_PACKAGES().find((p) => p.id === packageId);
@@ -45,7 +51,7 @@ export function resolvePackage(packageId, customUsd, maxUsdCents, { entertainmen
     title: pkg.tierTitle || pkg.tagline || pkg.id,
     amountUsdCents: Math.round(pkg.priceUsd * 100),
     gc: Math.round(pkg.goldCoins),
-    scBonusCents: entertainmentOnly ? 0 : Math.round(pkg.freeSweepsCoins * 100),
+    scBonusCents: entertainmentOnly ? 0 : computeBonusScWhole(pkg.priceUsd) * 100,
   };
 }
 
@@ -77,7 +83,7 @@ export class PaymentService {
     const maxCents = this.config.purchases.maxUsdCents;
     const seenPrices = new Set();
     return STOREFRONT_PACKAGES()
-      .filter((p) => !gcOnly || Math.round(p.priceUsd * 100) <= maxCents)
+      .filter((p) => Math.round(p.priceUsd * 100) <= maxCents)
       .filter((p) => {
         const cents = Math.round(p.priceUsd * 100);
         if (seenPrices.has(cents)) return false;
@@ -89,7 +95,7 @@ export class PaymentService {
         title: singleWordTitle(p.tierTitle, p.id),
         priceUsd: p.priceUsd,
         gc: p.goldCoins,
-        sc: gcOnly ? 0 : p.freeSweepsCoins,
+        sc: gcOnly ? 0 : computeBonusScWhole(p.priceUsd),
         badge: gcOnly ? sanitizeGcBadge(p.badge) : p.badge,
         image: p.image || '/assets/store/pkg_coins_stack.jpg',
       }));

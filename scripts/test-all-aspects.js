@@ -332,10 +332,16 @@ const paidPackages = [
   ...SWEEPSTAKES_CONFIG.rescuePackages,
 ];
 paidPackages.forEach((pkg) => {
-  assert(pkg.freeSweepsCoins === pkg.priceUsd, `Package [${pkg.id}] awards exactly $1 SC per $1 USD`);
+  assert(
+    pkg.freeSweepsCoins === Math.round(pkg.priceUsd),
+    `Package [${pkg.id}] awards nearest whole SC (${Math.round(pkg.priceUsd)} SC for $${pkg.priceUsd})`
+  );
 });
-[1.01, 9.99, 20.13, 250.55, 50000.01].forEach((usd) => {
-  assert(calculateCustomPackage(usd).freeSweepsCoins === usd, `Custom package $${usd} remains 1:1`);
+[1.01, 4.99, 9.99, 19.99, 20.13, 250.55, 50000.01].forEach((usd) => {
+  assert(
+    calculateCustomPackage(usd).freeSweepsCoins === Math.round(usd),
+    `Custom package $${usd} rounds to ${Math.round(usd)} SC`
+  );
 });
 
 assert(

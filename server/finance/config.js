@@ -90,7 +90,12 @@ export function loadConfig(env = process.env, overrides = {}) {
     },
 
     redemptions: {
-      enabledMethods: list(env.DC_REDEMPTION_METHODS, ['crypto']),
+      enabledMethods:
+        env.DC_REDEMPTION_METHODS === undefined
+          ? ['crypto']
+          : String(env.DC_REDEMPTION_METHODS).trim() === '' || String(env.DC_REDEMPTION_METHODS).trim().toLowerCase() === 'none'
+          ? []
+          : list(env.DC_REDEMPTION_METHODS, []),
       minScCents: num(env.DC_REDEEM_MIN_SC_CENTS, 5000),
       maxScCentsPerRequest: num(env.DC_REDEEM_MAX_SC_CENTS, 250000),
       dailyLimitScCents: num(env.DC_REDEEM_DAILY_SC_CENTS, 250000),
