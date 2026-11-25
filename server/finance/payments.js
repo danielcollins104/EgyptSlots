@@ -2,7 +2,6 @@ import { SWEEPSTAKES_CONFIG, calculateCustomPackage } from '../../src/config/swe
 import { AppError, bad, conflict, forbidden, notFound, newId, nowIso } from './ledger.js';
 import { WebhookSignatureError, sandboxProvider, squareProvider } from './providers.js';
 import { nowPaymentsProvider } from './nowpayments.js';
-import { stripeProvider } from './stripe.js';
 
 const STOREFRONT_PACKAGES = () => [
   ...(SWEEPSTAKES_CONFIG.storePackages || []),
@@ -61,10 +60,6 @@ export class PaymentService {
     this.providers = new Map();
     const enabled = config.providers.enabled;
     if (enabled.includes('sandbox') && !config.isProd) this.providers.set('sandbox', sandboxProvider(config));
-    if (enabled.includes('stripe')) {
-      const st = stripeProvider(config, fetchImpl);
-      if (st.configured) this.providers.set('stripe', st);
-    }
     if (enabled.includes('square')) {
       const sq = squareProvider(config, fetchImpl);
       if (sq.configured) this.providers.set('square', sq);
@@ -241,42 +236,6 @@ export class PaymentService {
       this.db.run("UPDATE payment_intents SET status = ?, failure_reason = ?, updated_at = ? WHERE id = ? AND status IN ('created','pending')", live.status, `provider_${live.status}`, nowIso(), intent.id);
     }
     return { status: this.db.get('SELECT status FROM payment_intents WHERE id = ?', intent.id).status, providerStatus: live.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
-  }
-
-  /**
-   * Staff reconciliation sync for a pending/expired/review Stripe PaymentIntent:
-   * directly queries GET /v1/payment_intents/:id and atomically credits if verified succeeded.
-   */
-  async syncStripeIntent(intentId, { actor = 'system' } = {}) {
-    const intent = this.db.get('SELECT * FROM payment_intents WHERE id = ?', intentId);
-    if (!intent) throw notFound('NOT_FOUND', 'Intent not found.');
-    if (intent.provider !== 'stripe') throw bad('INVALID_PROVIDER', 'Intent is not a Stripe payment.');
-    if (!intent.provider_ref) throw conflict('BAD_STATE', 'Intent has no Stripe PaymentIntent id.');
-    if (intent.status === 'succeeded') return { status: 'succeeded', alreadyCredited: true, intent: this.publicIntent(intent) };
-    const prov = this.providers.get('stripe');
-    if (!prov?.getPaymentStatus || !prov?.verifyPayment) throw bad('PROVIDER_DISABLED', 'Stripe provider is not enabled.');
-
-    const live = await prov.getPaymentStatus(intent.provider_ref);
-    if (live.status === 'succeeded') {
-      const verified = await prov.verifyPayment({ type: 'payment.succeeded', providerRef: intent.provider_ref });
-      if (!verified.ok) {
-        return { status: 'verification_failed', providerStatus: live.status, reason: verified.reason, intent: this.publicIntent(intent) };
-      }
-      if (verified.amountUsdCents !== intent.amount_usd_cents || (verified.intentId && verified.intentId !== intent.id)) {
-        this.db.run("UPDATE payment_intents SET status = 'review', failure_reason = 'amount_mismatch', updated_at = ? WHERE id = ? AND status IN ('created','pending','expired')", nowIso(), intent.id);
-        this.audit.record({ actorId: actor, action: 'PAYMENT_AMOUNT_MISMATCH', targetType: 'payment_intent', targetId: intent.id, details: { source: 'sync', provider: 'stripe', expected: intent.amount_usd_cents, paid: verified.amountUsdCents } });
-        return { status: 'review', providerStatus: live.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
-      }
-      const r = this.db.tx(() => this.creditIntent(intent.id, `sync:stripe:${intent.provider_ref}`));
-      this.audit.record({ actorId: actor, action: 'STRIPE_PAYMENT_SYNCED', targetType: 'payment_intent', targetId: intent.id, details: { paymentIntentId: intent.provider_ref, alreadyCredited: r.alreadyCredited } });
-      return { status: 'succeeded', alreadyCredited: r.alreadyCredited, providerStatus: live.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
-    }
-
-    if (live.status === 'canceled') {
-      this.db.run("UPDATE payment_intents SET status = 'failed', failure_reason = 'provider_canceled', updated_at = ? WHERE id = ? AND status IN ('created','pending')", nowIso(), intent.id);
-    }
-    const updated = this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id);
-    return { status: updated.status, providerStatus: live.status, intent: this.publicIntent(updated) };
   }
 
   /** Square: exchange a single-use source token (and optional 3DS verificationToken) for a server-side charge of OUR stored amount. */

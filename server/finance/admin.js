@@ -87,28 +87,16 @@ export class AdminService {
 
   /** Safe non-secret provider configuration status for the admin dashboard. NEVER exposes tokens/keys/passwords. */
   providerStatus() {
-    const st = this.config.providers.stripe || {};
     const sq = this.config.providers.square || {};
     const np = this.config.providers.nowpayments || {};
     const enabled = this.config.providers.enabled || [];
     const redMethods = this.config.redemptions.enabledMethods || [];
-    const stripeProv = this.payments.providers.get('stripe');
     return {
       environment: this.config.nodeEnv,
       storeMode: this.config.store?.mode || 'sweepstakes',
       entertainmentOnly: Boolean(this.config.store?.entertainmentOnly),
       enabledPaymentProviders: enabled,
       enabledRedemptionMethods: redMethods,
-      stripe: {
-        enabled: enabled.includes('stripe'),
-        configured: Boolean(stripeProv?.configured),
-        mode: stripeProv?.mode || (/^sk_live_/.test(st.secretKey || '') ? 'live' : /^sk_test_/.test(st.secretKey || '') ? 'test' : 'unconfigured'),
-        apiVersion: st.apiVersion || 'account_default',
-        hasSecretKey: Boolean(st.secretKey && /^sk_(live|test)_/.test(st.secretKey)),
-        hasPublishableKey: Boolean(st.publishableKey && /^pk_(live|test)_/.test(st.publishableKey)),
-        hasWebhookSecret: Boolean(st.webhookSecret && /^whsec_/.test(st.webhookSecret)),
-        methods: stripeProv?.methods || [],
-      },
       square: {
         enabled: enabled.includes('square'),
         configured: this.payments.providers.has('square'),

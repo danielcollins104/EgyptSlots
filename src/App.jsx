@@ -356,7 +356,7 @@ export default function App() {
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [paymentModalTab, setPaymentModalTab] = useState('store');
   const [selectedStorePackage, setSelectedStorePackage] = useState(null);
-  const [stripeReturnIntentId, setStripeReturnIntentId] = useState(null);
+  const [paymentReturnIntentId, setPaymentReturnIntentId] = useState(null);
 
   // Operator-Only Admin Payout Center State (Ctrl+Shift+A or #admin hash)
   const [adminCenterOpen, setAdminCenterOpen] = useState(false);
@@ -2005,7 +2005,7 @@ export default function App() {
 
     setLowBalanceOfferOpen(false);
     setSelectedStorePackage(null);
-    setStripeReturnIntentId(null);
+    setPaymentReturnIntentId(null);
     lastLowBalanceOfferTimeRef.current = Date.now();
 
     if (addedGC > 0) {
@@ -2033,28 +2033,23 @@ export default function App() {
     );
   };
 
-  // Clean legacy payment-return query params and handle Stripe Payment Element return_url redirects.
-  // SECURITY: purchases are NEVER auto-credited from URL params — Stripe orders credit strictly
-  // via signed webhook / server PaymentIntent verification while CashierModal polls intent_id.
+  // Clean legacy payment-return query params and handle Square / Cash App Pay return_url redirects.
+  // SECURITY: purchases are NEVER auto-credited from URL params — orders credit strictly
+  // via signed webhook / server payment verification while CashierModal polls intent_id.
   useEffect(() => {
     try {
       if (typeof window === 'undefined') return;
       const params = new URLSearchParams(window.location.search);
-      const isStripeReturn = params.get('stripe_return') === '1';
       const isSquareReturn = params.get('square_return') === '1';
       const returnedIntentId = params.get('intent_id');
-      if ((isStripeReturn || isSquareReturn) && returnedIntentId) {
-        setStripeReturnIntentId(returnedIntentId);
+      if (isSquareReturn && returnedIntentId) {
+        setPaymentReturnIntentId(returnedIntentId);
         setPaymentModalTab('store');
         setPaymentModalOpen(true);
       }
       if (
-        isStripeReturn ||
         isSquareReturn ||
         returnedIntentId ||
-        params.get('payment_intent') ||
-        params.get('payment_intent_client_secret') ||
-        params.get('redirect_status') ||
         params.get('payment_success') ||
         params.get('payment_cancelled') ||
         params.get('session_id') ||
@@ -4815,14 +4810,14 @@ export default function App() {
             onClose={() => {
               setPaymentModalOpen(false);
               setSelectedStorePackage(null);
-              setStripeReturnIntentId(null);
+              setPaymentReturnIntentId(null);
               setLowBalanceOfferOpen(false);
               lastLowBalanceOfferTimeRef.current = Date.now();
               syncFromServer();
             }}
             initialTab={paymentModalTab}
             initialPackage={selectedStorePackage}
-            initialIntentId={stripeReturnIntentId}
+            initialIntentId={paymentReturnIntentId}
             onPurchaseSuccess={handlePurchaseSuccess}
             onBalanceSync={handleCashierBalanceSync}
           />

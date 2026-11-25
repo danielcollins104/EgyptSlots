@@ -215,14 +215,6 @@ function Overview({ data, act, canFinance }) {
       <table className="ad-table">
         <thead><tr><th>Provider</th><th>Env</th><th>Status</th><th>Details</th></tr></thead>
         <tbody>
-          {p.stripe && (
-            <tr>
-              <td><b>Stripe</b></td>
-              <td>{p.stripe.mode} ({p.stripe.apiVersion})</td>
-              <td><span className={`ad-badge ${p.stripe.configured && p.stripe.enabled ? 'ok' : p.stripe.enabled ? 'warn' : 'off'}`}>{p.stripe.configured && p.stripe.enabled ? 'READY' : p.stripe.enabled ? 'INCOMPLETE' : 'OFF'}</span></td>
-              <td>Methods: {p.stripe.methods.join(', ') || 'none'} · PubKey:{p.stripe.hasPublishableKey ? '✓' : '✗'} · SecretKey:{p.stripe.hasSecretKey ? '✓' : '✗'} · Webhook:{p.stripe.hasWebhookSecret ? '✓' : '✗'}</td>
-            </tr>
-          )}
           <tr>
             <td><b>Square</b></td>
             <td>{p.square.environment} ({p.square.apiVersion})</td>
@@ -342,24 +334,15 @@ function Purchases({ rows, q, setQ, status, setStatus, onSearch, act, canFinance
                 <td>{r.status}{r.failure_reason && <div className="ad-flag">{r.failure_reason}</div>}</td>
                 <td>{new Date(r.created_at).toLocaleString()}</td>
                 <td>
-                  {canFinance && r.status === 'succeeded' && (r.provider === 'square' || r.provider === 'stripe') && r.provider_ref && (
+                  {canFinance && r.status === 'succeeded' && r.provider === 'square' && r.provider_ref && (
                     <button
                       className="ad-btn red"
                       onClick={() => {
-                        const label = r.provider === 'stripe' ? 'Stripe' : 'Square';
-                        const reason = window.prompt(`Refund reason (recorded in ${label} & audit log):`);
-                        if (reason) act(() => api.admin.post(`payments/${r.id}/refund`, { reason }), `Refund initiated with ${label}.`);
+                        const reason = window.prompt('Refund reason (recorded in Square & audit log):');
+                        if (reason) act(() => api.admin.post(`payments/${r.id}/refund`, { reason }), 'Refund initiated with Square.');
                       }}
                     >
                       Refund
-                    </button>
-                  )}
-                  {canFinance && r.provider === 'stripe' && r.provider_ref && ['pending', 'expired', 'review'].includes(r.status) && (
-                    <button
-                      className="ad-btn blue"
-                      onClick={() => act(() => api.admin.post(`payments/${r.id}/stripe/sync`, {}), 'Stripe payment status synced.')}
-                    >
-                      ↻ Sync Stripe
                     </button>
                   )}
                   {canFinance && r.provider === 'nowpayments' && r.provider_ref && ['pending', 'expired', 'review'].includes(r.status) && (

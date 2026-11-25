@@ -10,7 +10,6 @@ import { createFinance } from '../server/finance/index.js';
 import { ApiRouter } from '../server/apiRouter.js';
 import { signSandboxWebhook } from '../server/finance/providers.js';
 import { signNowPaymentsIpn, isValidNowPaymentsAddress } from '../server/finance/nowpayments.js';
-import { signStripeWebhook, verifyStripeSignature, encodeStripeForm } from '../server/finance/stripe.js';
 import { keccak256, isValidEvmAddress } from '../server/finance/keccak.js';
 import { TRANSFER_TOPIC, formatUnits } from '../server/finance/crypto.js';
 import { CRYPTO_NETWORKS } from '../server/finance/config.js';
@@ -1470,38 +1469,29 @@ test('DurableObjectDb + FinanceApiRouter run register, login, daily AMOE, NOWPay
   assert.equal(recon.trialBalance.balanced, true);
 });
 
-console.log('\n--- 23. Stripe Payment Element & Entertainment-Only Gold Coins Store ---');
-const stripeLiveCfg = {
-  secretKey: 'sk_live_test_secret_key_0001',
-  publishableKey: 'pk_live_test_pub_key_0001',
-  webhookSecret: 'whsec_test_stripe_webhook_secret_0001',
-  statementDescriptorSuffix: 'EGYPT SLOTS!@#',
-};
-
-test('Stripe config guards reject missing secrets or live/test mismatch and accept valid keys', () => {
-  const missing = fresh({ providers: { enabled: ['stripe'], stripe: { secretKey: 'sk_live_x', publishableKey: 'pk_live_x' } } });
-  assert.equal(missing.payments.providers.has('stripe'), false);
-
-  const mismatch = fresh({
-    providers: {
-      enabled: ['stripe'],
-      stripe: { secretKey: 'sk_live_abc', publishableKey: 'pk_test_abc', webhookSecret: 'whsec_abc' },
+console.log('\n--- 23. Entertainment-Only Gold Coins Store, Square CSP & Disabled Stripe Enforcement ---');
+test('Stripe provider is permanently disabled and cannot be registered even if requested in config/env', () => {
+  const f = createFinance({
+    dbFile: ':memory:',
+    env: {
+      NODE_ENV: 'development',
+      DC_PAYMENT_PROVIDERS: 'stripe,square',
+      STRIPE_SECRET_KEY: 'sk_live_ignored_key_0001',
+      STRIPE_PUBLISHABLE_KEY: 'pk_live_ignored_key_0001',
+      STRIPE_WEBHOOK_SECRET: 'whsec_ignored_0001',
     },
+    config: { providers: { enabled: ['stripe', 'square'], square: squareCfg } },
   });
-  assert.equal(mismatch.payments.providers.has('stripe'), false);
-
-  const valid = fresh({ providers: { enabled: ['stripe'], stripe: stripeLiveCfg } });
-  const prov = valid.payments.providers.get('stripe');
-  assert.ok(prov);
-  assert.equal(prov.mode, 'live');
-  assert.deepEqual(prov.methods, ['payment_element', 'cashapp']);
+  assert.equal(f.payments.providers.has('stripe'), false, 'Stripe must never be registered');
+  assert.equal(f.payments.providers.has('square'), true, 'Square remains enabled');
+  assert.equal('stripe' in f.admin.providerStatus(), false, 'Admin provider status excludes Stripe');
 });
 
 test('Entertainment-only GC mode zeroes SC across packages, AMOE, redemptions, and SC spins', async () => {
   const f = createFinance({
     dbFile: ':memory:',
-    env: { NODE_ENV: 'development', DC_STORE_MODE: 'gc_only', DC_PAYMENT_PROVIDERS: 'stripe' },
-    config: { providers: { enabled: ['stripe'], stripe: stripeLiveCfg } },
+    env: { NODE_ENV: 'development', DC_STORE_MODE: 'gc_only', DC_PAYMENT_PROVIDERS: 'square' },
+    config: { providers: { enabled: ['square'], square: squareCfg } },
   });
   const router = new ApiRouter({ finance: f });
   assert.equal(f.config.store.mode, 'gc_only');
@@ -1522,7 +1512,7 @@ test('Entertainment-only GC mode zeroes SC across packages, AMOE, redemptions, a
 
   const methRes = await router.handleRequest('GET', '/api/payments/methods');
   assert.equal(methRes.body.entertainmentOnly, true);
-  assert.equal(methRes.body.providers[0].provider, 'stripe');
+  assert.equal(methRes.body.providers[0].provider, 'square');
 
   const u = agedUser(f);
   const daily = f.accounts.claimDaily(user(f, u.id));
@@ -1537,260 +1527,24 @@ test('Entertainment-only GC mode zeroes SC across packages, AMOE, redemptions, a
   assert.throws(() => f.spins.spin(user(f, u.id), { currency: 'SC', lines: 15, lineBet: 0.25, idempotencyKey: 'spin-gc-only-1' }), (e) => e.code === 'SC_PLAY_DISABLED');
 });
 
-test('Stripe webhook signature verification accepts rolled v1 + debug metadata and rejects forged, v0-only, or stale', () => {
-  const raw = JSON.stringify({ id: 'evt_sig_1', type: 'payment_intent.succeeded' });
-  const now = Math.floor(Date.now() / 1000);
-  const validSig = signStripeWebhook(stripeLiveCfg.webhookSecret, raw, now);
-  const rolledHeader = `t=${now},v0=${'a'.repeat(64)},v1=${'b'.repeat(64)},${validSig.split(',')[1]},secret=whsec_***,destination=we_123,payload=deadbeef`;
-  assert.equal(verifyStripeSignature(raw, rolledHeader, stripeLiveCfg.webhookSecret).timestamp, now);
-
-  assert.throws(() => verifyStripeSignature(raw, `t=${now},v0=${'a'.repeat(64)}`, stripeLiveCfg.webhookSecret), /malformed|missing/i);
-  assert.throws(() => verifyStripeSignature(raw, `t=${now},v1=${'0'.repeat(64)}`, stripeLiveCfg.webhookSecret), /mismatch/i);
-  assert.throws(() => verifyStripeSignature(raw, signStripeWebhook(stripeLiveCfg.webhookSecret, raw, now - 600), stripeLiveCfg.webhookSecret), /tolerance/i);
-  assert.equal(encodeStripeForm({ a: { b: true }, c: 'x y' }), 'a%5Bb%5D=true&c=x%20y');
-});
-
-test('Stripe PaymentIntent creation, signed webhook + independent re-fetch, amount mismatch review, failure, and replay safety', async () => {
-  let createCalls = 0;
-  let lastCreateBody = null;
-  let lastCreateHeaders = null;
-  let verifyCalls = 0;
-  let piResponse = { id: 'pi_stripe_100', object: 'payment_intent', status: 'succeeded', amount: 499, amount_received: 499, currency: 'usd', metadata: {} };
-
-  const f = fresh(
-    { store: { mode: 'gc_only' }, providers: { enabled: ['stripe'], stripe: stripeLiveCfg } },
-    {
-      fetchImpl: async (url, opts = {}) => {
-        if (url === 'https://api.stripe.com/v1/payment_intents' && opts.method === 'POST') {
-          createCalls++;
-          lastCreateBody = opts.body;
-          lastCreateHeaders = opts.headers;
-          const params = new URLSearchParams(opts.body);
-          const intentId = params.get('metadata[intent_id]');
-          const pid = createCalls === 1 ? 'pi_stripe_100' : `pi_stripe_fail_${createCalls}`;
-          piResponse = {
-            id: pid,
-            object: 'payment_intent',
-            status: 'succeeded',
-            amount: Number(params.get('amount') || 499),
-            amount_received: Number(params.get('amount') || 499),
-            currency: 'usd',
-            client_secret: `${pid}_secret_live_abc`,
-            metadata: { intent_id: intentId },
-          };
-          return { ok: true, json: async () => piResponse };
-        }
-        if (url === 'https://api.stripe.com/v1/payment_intents/pi_stripe_100' && opts.method === 'GET') {
-          verifyCalls++;
-          return { ok: true, json: async () => piResponse };
-        }
-        throw new Error(`Unexpected Stripe fetch ${opts.method} ${url}`);
-      },
-    }
-  );
-  const router = new ApiRouter({ finance: f });
-  const u = mkUser(f);
-  const login = f.accounts.login({ email: u.email, password: PW }, '5.5.5.5');
-  const auth = { authorization: `Bearer ${login.token}`, 'content-type': 'application/json' };
-  const idem = crypto.randomUUID();
-
-  // Create intent (client tries to override price -> ignored)
-  const created = await router.handleRequest(
-    'POST', '/api/payments/intents',
-    { ...auth, 'idempotency-key': idem },
-    JSON.stringify({ packageId: 'pkg_starter', provider: 'stripe', method: 'payment_element', amountUsd: 0.01 })
-  );
-  assert.equal(created.status, 200);
-  assert.equal(createCalls, 1);
-  assert.equal(created.body.intent.amountUsd, 4.99);
-  assert.equal(created.body.intent.sc, 0);
-  assert.equal(created.body.clientAction.type, 'stripe_payment_element');
-  assert.equal(created.body.clientAction.publishableKey, stripeLiveCfg.publishableKey);
-  assert.equal(created.body.clientAction.clientSecret, 'pi_stripe_100_secret_live_abc');
-  assert.ok(!JSON.stringify(created.body).includes(stripeLiveCfg.secretKey));
-  const form = new URLSearchParams(lastCreateBody);
-  assert.equal(form.get('amount'), '499');
-  assert.equal(form.get('currency'), 'usd');
-  assert.equal(form.get('automatic_payment_methods[enabled]'), 'true');
-  assert.equal(form.get('statement_descriptor_suffix'), 'EGYPT SLOTS');
-  assert.equal(lastCreateHeaders['Idempotency-Key'], `intent:${created.body.intent.id}`);
-
-  // Idempotent replay returns cached clientSecret without hitting Stripe again
-  const replay = await router.handleRequest(
-    'POST', '/api/payments/intents',
-    { ...auth, 'idempotency-key': idem },
-    JSON.stringify({ packageId: 'pkg_starter', provider: 'stripe', method: 'payment_element' })
-  );
-  assert.equal(replay.body.replayed, true);
-  assert.equal(replay.body.clientAction.clientSecret, 'pi_stripe_100_secret_live_abc');
-  assert.equal(createCalls, 1);
-
-  const intentId = created.body.intent.id;
-
-  // Forged signature rejected
-  const badRaw = JSON.stringify({ id: 'evt_bad', type: 'payment_intent.succeeded', data: { object: piResponse } });
-  const badWh = await router.handleRequest('POST', '/api/payments/webhook/stripe', { 'stripe-signature': 't=1,v1=' + '0'.repeat(64) }, badRaw);
-  assert.equal(badWh.status, 400);
-
-  // Amount mismatch on re-fetch parks intent as review without crediting
-  piResponse.amount_received = 100;
-  piResponse.amount = 100;
-  const mismatchRaw = JSON.stringify({ id: 'evt_mismatch', type: 'payment_intent.succeeded', data: { object: { ...piResponse, amount: 499, amount_received: 499 } } });
-  const mismatchWh = await router.handleRequest('POST', '/api/payments/webhook/stripe', { 'stripe-signature': signStripeWebhook(stripeLiveCfg.webhookSecret, mismatchRaw) }, mismatchRaw);
-  assert.equal(mismatchWh.status, 200);
-  assert.equal(mismatchWh.body.status, 'review');
-  assert.equal(f.accounts.balance(u.id).gc, f.config.compliance.welcomeGc);
-
-  // Restore exact server amount -> valid webhook re-fetches and credits GC only
-  piResponse.amount = 499;
-  piResponse.amount_received = 499;
-  const okRaw = JSON.stringify({ id: 'evt_ok_1', type: 'payment_intent.succeeded', data: { object: piResponse } });
-  const okSig = signStripeWebhook(stripeLiveCfg.webhookSecret, okRaw);
-  const okWh = await router.handleRequest('POST', '/api/payments/webhook/stripe', { 'stripe-signature': okSig }, okRaw);
-  assert.equal(okWh.status, 200);
-  assert.equal(okWh.body.status, 'credited');
-  assert.equal(f.accounts.balance(u.id).gc, f.config.compliance.welcomeGc + 10000);
-  assert.equal(f.accounts.balance(u.id).sc, 0);
-  assert.equal(f.admin.reconciliation().ok, true);
-
-  // Duplicate webhook does not double credit or re-fetch
-  const beforeVerifyCalls = verifyCalls;
-  const dupWh = await router.handleRequest('POST', '/api/payments/webhook/stripe', { 'stripe-signature': okSig }, okRaw);
-  assert.equal(dupWh.body.status, 'duplicate');
-  assert.equal(verifyCalls, beforeVerifyCalls);
-
-  // Failed payment intent webhook marks failed
-  const { intent: failIntent } = await f.payments.createIntent(user(f, u.id), { packageId: 'pkg_bronze', provider: 'stripe', method: 'payment_element', idempotencyKey: crypto.randomUUID() });
-  const failPid = f.db.get('SELECT provider_ref r FROM payment_intents WHERE id = ?', failIntent.id).r;
-  const failRaw = JSON.stringify({ id: 'evt_fail_2', type: 'payment_intent.payment_failed', data: { object: { id: failPid, amount: 999, currency: 'usd', metadata: { intent_id: failIntent.id } } } });
-  const failRes = await router.handleRequest('POST', '/api/payments/webhook/stripe', { 'stripe-signature': signStripeWebhook(stripeLiveCfg.webhookSecret, failRaw) }, failRaw);
-  assert.equal(failRes.body.status, 'failed');
-  assert.equal(f.db.get('SELECT status FROM payment_intents WHERE id = ?', failIntent.id).status, 'failed');
-  void intentId;
-});
-
-test('Stripe admin refund, charge.refunded / charge.dispute.created clawbacks, and staff stripe/sync reconciliation', async () => {
-  let refundCalls = 0;
-  let lastRefundBody = null;
-  let piState = { id: 'pi_sync_1', object: 'payment_intent', status: 'processing', amount: 499, amount_received: 0, currency: 'usd', client_secret: 'pi_sync_1_secret_x', metadata: {} };
-
-  const f = fresh(
-    { store: { mode: 'gc_only' }, providers: { enabled: ['stripe'], stripe: stripeLiveCfg } },
-    {
-      fetchImpl: async (url, opts = {}) => {
-        if (url === 'https://api.stripe.com/v1/payment_intents' && opts.method === 'POST') {
-          const p = new URLSearchParams(opts.body);
-          const idx = createCount++;
-          const pid = idx === 0 ? 'pi_ref_1' : 'pi_sync_1';
-          piState = {
-            id: pid,
-            object: 'payment_intent',
-            status: 'processing',
-            amount: Number(p.get('amount')),
-            amount_received: 0,
-            currency: 'usd',
-            client_secret: `${pid}_secret_xyz`,
-            metadata: { intent_id: p.get('metadata[intent_id]') },
-          };
-          return { ok: true, json: async () => piState };
-        }
-        if (url.startsWith('https://api.stripe.com/v1/payment_intents/') && opts.method === 'GET') {
-          const id = decodeURIComponent(url.split('/').pop());
-          return { ok: true, json: async () => ({ ...piState, id }) };
-        }
-        if (url === 'https://api.stripe.com/v1/refunds' && opts.method === 'POST') {
-          refundCalls++;
-          lastRefundBody = opts.body;
-          return { ok: true, json: async () => ({ id: 're_stripe_1', status: 'succeeded' }) };
-        }
-        throw new Error(`Unexpected fetch ${opts.method} ${url}`);
-      },
-    }
-  );
-  let createCount = 0;
-  const router = new ApiRouter({ finance: f });
-  const u = mkUser(f);
-  const finId = f.accounts.createStaff({ email: 'finst@casino.test', password: PW, role: 'FINANCE', name: 'FinSt' });
-  assert.ok(finId);
-  const fLogin = f.accounts.login({ email: 'finst@casino.test', password: PW }, '10.0.0.9');
-  f.accounts.stepUp(fLogin.token, PW);
-  const fAuth = { authorization: `Bearer ${fLogin.token}`, 'content-type': 'application/json' };
-
-  // Intent 1: credit via webhook, refund via admin API, clawback on charge.refunded webhook
-  const { intent: i1 } = await f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'stripe', method: 'payment_element', idempotencyKey: crypto.randomUUID() });
-  piState = { id: 'pi_ref_1', object: 'payment_intent', status: 'succeeded', amount: 499, amount_received: 499, currency: 'usd', metadata: { intent_id: i1.id } };
-  const sRaw = JSON.stringify({ id: 'evt_ref_ok', type: 'payment_intent.succeeded', data: { object: piState } });
-  await router.handleRequest('POST', '/api/payments/webhook/stripe', { 'stripe-signature': signStripeWebhook(stripeLiveCfg.webhookSecret, sRaw) }, sRaw);
-  const gcAfterBuy = f.accounts.balance(u.id).gc;
-  assert.equal(gcAfterBuy, f.config.compliance.welcomeGc + 10000);
-
-  const refRes = await router.handleRequest('POST', `/api/admin/payments/${i1.id}/refund`, fAuth, JSON.stringify({ reason: 'Customer changed mind' }));
-  assert.equal(refRes.status, 200);
-  assert.equal(refRes.body.refund.refundId, 're_stripe_1');
-  assert.equal(refundCalls, 1);
-  assert.equal(new URLSearchParams(lastRefundBody).get('payment_intent'), 'pi_ref_1');
-  // Duplicate refund blocked
-  const refDup = await router.handleRequest('POST', `/api/admin/payments/${i1.id}/refund`, fAuth, JSON.stringify({ reason: 'again' }));
-  assert.equal(refDup.status, 409);
-  // Balance unchanged until webhook arrives
-  assert.equal(f.accounts.balance(u.id).gc, gcAfterBuy);
-
-  const chgRefRaw = JSON.stringify({ id: 'evt_chg_ref_1', type: 'charge.refunded', data: { object: { id: 'ch_1', payment_intent: 'pi_ref_1', currency: 'usd', refunds: { data: [{ id: 're_stripe_1' }] } } } });
-  const chgRefRes = await router.handleRequest('POST', '/api/payments/webhook/stripe', { 'stripe-signature': signStripeWebhook(stripeLiveCfg.webhookSecret, chgRefRaw) }, chgRefRaw);
-  assert.equal(chgRefRes.body.status, 'clawback');
-  assert.equal(f.accounts.balance(u.id).gc, f.config.compliance.welcomeGc);
-
-  // Intent 2: pending -> staff /api/admin/payments/:id/stripe/sync -> credited once -> charge.dispute.created freezes on shortfall
-  const { intent: i2 } = await f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'stripe', method: 'payment_element', idempotencyKey: crypto.randomUUID() });
-  piState = { id: 'pi_sync_1', object: 'payment_intent', status: 'succeeded', amount: 499, amount_received: 499, currency: 'usd', metadata: { intent_id: i2.id } };
-  const sync1 = await router.handleRequest('POST', `/api/admin/payments/${i2.id}/stripe/sync`, fAuth, '{}');
-  assert.equal(sync1.status, 200);
-  assert.equal(sync1.body.status, 'succeeded');
-  assert.equal(sync1.body.alreadyCredited, false);
-  const sync2 = await router.handleRequest('POST', `/api/admin/payments/${i2.id}/stripe/sync`, fAuth, '{}');
-  assert.equal(sync2.body.alreadyCredited, true);
-
-  // Spend GC below 10,000 so dispute creates shortfall and freezes account
-  f.db.tx(() => f.ledger.post({ userId: u.id, type: 'BET', currency: 'GC', amount: -15000, idempotencyKey: 'spend-before-dispute-1' }));
-  const dispRaw = JSON.stringify({ id: 'evt_disp_1', type: 'charge.dispute.created', data: { object: { id: 'dp_1', payment_intent: 'pi_sync_1', currency: 'usd' } } });
-  const dispRes = await router.handleRequest('POST', '/api/payments/webhook/stripe', { 'stripe-signature': signStripeWebhook(stripeLiveCfg.webhookSecret, dispRaw) }, dispRaw);
-  assert.equal(dispRes.body.status, 'clawback');
-  assert.equal(dispRes.body.shortfall, true);
-  assert.equal(user(f, u.id).status, 'frozen');
-
-  // Secret hygiene on admin provider status and failed-payments
-  f.db.run("UPDATE payment_intents SET status = 'failed' WHERE id = ?", i1.id);
-  const provStatus = await router.handleRequest('GET', '/api/admin/providers/status', fAuth);
-  const failedList = await router.handleRequest('GET', '/api/admin/failed-payments', fAuth);
-  const combined = JSON.stringify({ provStatus: provStatus.body, failedList: failedList.body });
-  assert.ok(!combined.includes(stripeLiveCfg.secretKey), 'secretKey never leaked');
-  assert.ok(!combined.includes(stripeLiveCfg.webhookSecret), 'webhookSecret never leaked');
-  assert.ok(!combined.includes(stripeLiveCfg.publishableKey), 'publishableKey never leaked to admin dump');
-  assert.ok(!combined.includes('_secret_'), 'clientSecret never leaked in failed-payments');
-  assert.equal(provStatus.body.providers.stripe.configured, true);
-  assert.equal(provStatus.body.providers.entertainmentOnly, true);
-});
-
-test('CSP whitelists Stripe and Link origins only when Stripe is configured', async () => {
+test('CSP whitelists Square & Cash App Pay origins only when Square is configured and never emits Stripe domains', async () => {
   process.env.DC_SERVER_NO_LISTEN = '1';
   process.env.DC_DB_PATH = ':memory:';
   const { buildCsp } = await import('../server/server.js');
   const baseCfg = fresh().config;
-  const withoutStripe = buildCsp({ ...baseCfg, providers: { ...baseCfg.providers, enabled: [], stripe: {} }, corsOrigins: [] });
-  assert.ok(!withoutStripe.includes('js.stripe.com'));
-  assert.ok(!withoutStripe.includes('api.stripe.com'));
+  const withoutSquare = buildCsp({ ...baseCfg, providers: { ...baseCfg.providers, enabled: [], square: {} }, corsOrigins: [] });
+  assert.ok(!withoutSquare.includes('stripe.com'));
+  assert.ok(!withoutSquare.includes('cash.app'));
 
-  const withStripe = buildCsp({ ...baseCfg, providers: { ...baseCfg.providers, enabled: ['stripe'], stripe: stripeLiveCfg }, corsOrigins: [] });
-  assert.ok(/script-src[^;]*https:\/\/js\.stripe\.com/.test(withStripe));
-  assert.ok(/script-src[^;]*https:\/\/\*\.js\.stripe\.com/.test(withStripe));
-  assert.ok(/connect-src[^;]*https:\/\/api\.stripe\.com/.test(withStripe));
-  assert.ok(/connect-src[^;]*https:\/\/\*\.link\.com/.test(withStripe));
-  assert.ok(/frame-src[^;]*https:\/\/hooks\.stripe\.com/.test(withStripe));
-  assert.ok(/frame-src[^;]*https:\/\/\*\.link\.com/.test(withStripe));
-  assert.ok(/img-src[^;]*https:\/\/\*\.stripe\.com/.test(withStripe));
+  const withSquare = buildCsp({ ...baseCfg, providers: { ...baseCfg.providers, enabled: ['square'], square: { ...squareCfg, environment: 'production' } }, corsOrigins: [] });
+  assert.ok(!withSquare.includes('stripe.com'));
+  assert.ok(/script-src[^;]*https:\/\/web\.squarecdn\.com/.test(withSquare));
+  assert.ok(/connect-src[^;]*https:\/\/connect\.squareup\.com/.test(withSquare));
+  assert.ok(/connect-src[^;]*https:\/\/api\.cash\.app/.test(withSquare));
+  assert.ok(/frame-src[^;]*https:\/\/cash\.app/.test(withSquare));
 });
 
-test('DurableObjectDb + FinanceApiRouter complete end-to-end Stripe GC-only checkout and pass reconciliation', async () => {
+test('DurableObjectDb + FinanceApiRouter complete end-to-end Square GC-only checkout and pass reconciliation', async () => {
   const { DatabaseSync } = await import('node:sqlite');
   const { DurableObjectDb } = await import('../server/finance/doDb.js');
   const { createFinanceWithDb } = await import('../server/finance/core.js');
@@ -1828,6 +1582,8 @@ test('DurableObjectDb + FinanceApiRouter complete end-to-end Stripe GC-only chec
   };
 
   let lastIntentId = null;
+  const sqDoUrl = 'https://oopsiwon.com/api/payments/webhook/square';
+  const sqDoWhKey = 'sq_do_wh_secret_1';
   const f = createFinanceWithDb({
     db: new DurableObjectDb(fakeStorage),
     env: {
@@ -1835,55 +1591,42 @@ test('DurableObjectDb + FinanceApiRouter complete end-to-end Stripe GC-only chec
       DC_LEDGER_SECRET: '0123456789abcdef0123456789abcdef',
       DC_CORS_ORIGINS: 'https://oopsiwon.com',
       DC_STORE_MODE: 'gc_only',
-      DC_PAYMENT_PROVIDERS: 'stripe',
-      STRIPE_SECRET_KEY: stripeLiveCfg.secretKey,
-      STRIPE_PUBLISHABLE_KEY: stripeLiveCfg.publishableKey,
-      STRIPE_WEBHOOK_SECRET: stripeLiveCfg.webhookSecret,
+      DC_PAYMENT_PROVIDERS: 'square',
+      SQUARE_ENVIRONMENT: 'sandbox',
+      SQUARE_ACCESS_TOKEN: squareCfg.accessToken,
+      SQUARE_APPLICATION_ID: squareCfg.applicationId,
+      SQUARE_LOCATION_ID: squareCfg.locationId,
+      SQUARE_WEBHOOK_SIGNATURE_KEY: sqDoWhKey,
+      SQUARE_WEBHOOK_URL: sqDoUrl,
     },
     fetchImpl: async (url, opts = {}) => {
-      if (url === 'https://api.stripe.com/v1/payment_intents' && opts.method === 'POST') {
-        lastIntentId = new URLSearchParams(opts.body).get('metadata[intent_id]');
+      if (url.endsWith('/v2/customers/search')) return { ok: true, json: async () => ({ customers: [{ id: 'SQ_DO_CUST' }] }) };
+      if (url.endsWith('/v2/orders')) return { ok: true, json: async () => ({ order: { id: 'SQ_DO_ORD' } }) };
+      if (url.endsWith('/v2/payments') && opts.method === 'POST') return { ok: true, json: async () => ({ payment: { id: 'SQ_DO_PAY_1' } }) };
+      if (url.endsWith('/v2/payments/SQ_DO_PAY_1')) {
         return {
           ok: true,
-          json: async () => ({
-            id: 'pi_do_1',
-            object: 'payment_intent',
-            status: 'requires_payment_method',
-            amount: 499,
-            amount_received: 0,
-            currency: 'usd',
-            client_secret: 'pi_do_1_secret_do',
-            metadata: { intent_id: lastIntentId },
-          }),
-        };
-      }
-      if (url === 'https://api.stripe.com/v1/payment_intents/pi_do_1') {
-        return {
-          ok: true,
-          json: async () => ({
-            id: 'pi_do_1',
-            object: 'payment_intent',
-            status: 'succeeded',
-            amount: 499,
-            amount_received: 499,
-            currency: 'usd',
-            metadata: { intent_id: lastIntentId },
-          }),
+          json: async () => ({ payment: { id: 'SQ_DO_PAY_1', status: 'COMPLETED', reference_id: lastIntentId, amount_money: { amount: 499, currency: 'USD' } } }),
         };
       }
       throw new Error(`Unexpected DO fetch ${url}`);
     },
   });
   const router = new FinanceApiRouter({ finance: f });
-  const reg = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json', origin: 'https://oopsiwon.com' }, JSON.stringify({ email: 'stripe-do@example.com', password: PW, dob: '1991-04-04', state: 'TX' }), {}, { ip: '1.1.1.2' });
+  const reg = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json', origin: 'https://oopsiwon.com' }, JSON.stringify({ email: 'square-do@example.com', password: PW, dob: '1991-04-04', state: 'TX' }), {}, { ip: '1.1.1.2' });
   assert.equal(reg.status, 200);
   const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
-  const intentRes = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_starter', provider: 'stripe', method: 'payment_element' }));
+  const intentRes = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_starter', provider: 'square', method: 'cashapp' }));
   assert.equal(intentRes.status, 200);
-  assert.equal(intentRes.body.clientAction.type, 'stripe_payment_element');
+  assert.equal(intentRes.body.clientAction.type, 'square_web_payments');
+  lastIntentId = intentRes.body.intent.id;
 
-  const whBody = JSON.stringify({ id: 'evt_do_stripe_1', type: 'payment_intent.succeeded', data: { object: { id: 'pi_do_1', amount: 499, amount_received: 499, currency: 'usd', metadata: { intent_id: lastIntentId } } } });
-  const whRes = await router.handleRequest('POST', '/api/payments/webhook/stripe', { 'stripe-signature': signStripeWebhook(stripeLiveCfg.webhookSecret, whBody) }, whBody);
+  const chRes = await router.handleRequest('POST', `/api/payments/intents/${lastIntentId}/charge`, auth, JSON.stringify({ sourceId: 'cnon:cashapp-do-nonce' }));
+  assert.equal(chRes.status, 200);
+
+  const whBody = JSON.stringify({ event_id: 'evt_do_sq_1', type: 'payment.updated', data: { object: { payment: { id: 'SQ_DO_PAY_1', status: 'COMPLETED', reference_id: lastIntentId, amount_money: { amount: 499, currency: 'USD' } } } } });
+  const whSig = crypto.createHmac('sha256', sqDoWhKey).update(sqDoUrl + whBody).digest('base64');
+  const whRes = await router.handleRequest('POST', '/api/payments/webhook/square', { 'x-square-signature': whSig }, whBody);
   assert.equal(whRes.status, 200);
   assert.equal(whRes.body.status, 'credited');
   assert.equal(f.accounts.balance(reg.body.user.id).gc, f.config.compliance.welcomeGc + 10000);
@@ -2099,21 +1842,18 @@ test('all distinct bonus games unlock via server reel combinations and resolve c
   assert.equal(f.admin.reconciliation().ok, true);
 });
 
-test('nearest-whole-dollar SC crediting across all packages, custom USD amounts & all providers in sweepstakes mode', async () => {
+test('nearest-whole-dollar SC crediting across all packages, custom USD amounts & active providers in sweepstakes mode', async () => {
   const sqKey = 'sq_swp_sig_key';
   const sqUrl = 'https://casino.test/api/payments/webhook/square';
-  let stripeCreateBody = null;
-  let lastStripeIntentId = null;
 
   const f = fresh(
     {
       store: { mode: 'sweepstakes' },
       game: { scPlayEnabled: true, minSpinIntervalMs: 0 },
       providers: {
-        enabled: ['sandbox', 'nowpayments', 'square', 'stripe'],
+        enabled: ['sandbox', 'nowpayments', 'square'],
         nowpayments: npCfg,
         square: { ...squareCfg, webhookSignatureKey: sqKey, webhookUrl: sqUrl },
-        stripe: stripeLiveCfg,
       },
     },
     {
@@ -2157,37 +1897,6 @@ test('nearest-whole-dollar SC crediting across all packages, custom USD amounts 
           return {
             ok: true,
             json: async () => ({ payment: { id: 'SQPAY_SWP_1', status: 'COMPLETED', amount_money: { amount: 4999, currency: 'USD' } } }),
-          };
-        }
-        if (url === 'https://api.stripe.com/v1/payment_intents' && opts.method === 'POST') {
-          stripeCreateBody = opts.body;
-          lastStripeIntentId = new URLSearchParams(opts.body).get('metadata[intent_id]');
-          return {
-            ok: true,
-            json: async () => ({
-              id: 'pi_stripe_swp_1',
-              object: 'payment_intent',
-              status: 'requires_payment_method',
-              amount: 1999,
-              amount_received: 0,
-              currency: 'usd',
-              client_secret: 'pi_stripe_swp_1_secret_x',
-              metadata: { intent_id: lastStripeIntentId },
-            }),
-          };
-        }
-        if (url === 'https://api.stripe.com/v1/payment_intents/pi_stripe_swp_1') {
-          return {
-            ok: true,
-            json: async () => ({
-              id: 'pi_stripe_swp_1',
-              object: 'payment_intent',
-              status: 'succeeded',
-              amount: 1999,
-              amount_received: 1999,
-              currency: 'usd',
-              metadata: { intent_id: lastStripeIntentId },
-            }),
           };
         }
         throw new Error(`Unexpected fetch ${opts.method || 'GET'} ${url}`);
@@ -2247,25 +1956,14 @@ test('nearest-whole-dollar SC crediting across all packages, custom USD amounts 
   const sqWh = await router.handleRequest('POST', '/api/payments/webhook/square', { 'x-square-signature': crypto.createHmac('sha256', sqKey).update(sqUrl + sqRaw).digest('base64') }, sqRaw, {}, { ip: '3.3.3.1' });
   assert.equal(sqWh.body.status, 'credited');
 
-  // 4. Stripe $19.99 in sweepstakes mode -> 20 SC + store_mode metadata
-  const stCr = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_silver', provider: 'stripe', method: 'payment_element' }), {}, { ip: '3.3.3.1' });
-  assert.equal(stCr.status, 200);
-  assert.equal(stCr.body.intent.sc, 20);
-  const stForm = new URLSearchParams(stripeCreateBody);
-  assert.equal(stForm.get('metadata[store_mode]'), 'sweepstakes');
-  assert.equal(stForm.get('metadata[sc_bonus_cents]'), '2000');
-  const stRaw = JSON.stringify({ id: 'evt_st_swp_1999', type: 'payment_intent.succeeded', data: { object: { id: 'pi_stripe_swp_1', amount: 1999, amount_received: 1999, currency: 'usd', metadata: { intent_id: stCr.body.intent.id } } } });
-  const stWh = await router.handleRequest('POST', '/api/payments/webhook/stripe', { 'stripe-signature': signStripeWebhook(stripeLiveCfg.webhookSecret, stRaw) }, stRaw, {}, { ip: '3.3.3.1' });
-  assert.equal(stWh.body.status, 'credited');
-
-  // Exact ledger, wallet, and trial balance verification (20 + 19 + 20 + 20 + 50 + 20 = 149 SC)
+  // Exact ledger, wallet, and trial balance verification (20 + 19 + 20 + 20 + 50 = 129 SC)
   const bal = f.accounts.balance(uid);
-  assert.equal(bal.sc, 149);
-  assert.equal(bal.scUnplayed, 149);
+  assert.equal(bal.sc, 129);
+  assert.equal(bal.scUnplayed, 129);
   const tb = f.ledger.trialBalance();
   assert.equal(tb.balanced, true);
   const promoScAcct = tb.accounts.find((x) => x.account === 'ISSUED:PROMO_SC' && x.currency === 'SC')?.balance;
-  assert.equal(promoScAcct, -14900);
+  assert.equal(promoScAcct, -12900);
   assert.equal(f.admin.reconciliation().ok, true);
 });
 
@@ -2826,55 +2524,28 @@ test('blacklight_turbo unlocks organically with 5 or 10 spins, rejects tampering
   assert.equal(recon.trialBalance.balanced, true);
 });
 
-console.log('\n--- 22. Cash App Pay (Square & Stripe), Cancel Flow, Simultaneous Purchases, Payout Adapters & Admin CSV Export ---');
-test('Cash App Pay (Square + Stripe), player cancel, simultaneous limit enforcement, payout adapters & CSV export', async () => {
+console.log('\n--- 22. Cash App Pay (Square & BTC), Cancel Flow, Simultaneous Purchases, Payout Adapters & Admin CSV Export ---');
+test('Cash App Pay (Square), player cancel, simultaneous limit enforcement, payout adapters & CSV export', async () => {
   const sqWhSecret = 'sq_cashapp_wh_secret';
   const sqWhUrl = 'https://casino.test/api/payments/webhook/square';
-  const stripeBodies = [];
-  const canceledRefs = [];
   const f = fresh(
     {
       store: { mode: 'sweepstakes' },
       purchases: { dailyLimitUsdCents: 1000 }, // allows $4.99 twice, blocks 3rd
       redemptions: { enabledMethods: ['nowpayments'], destinationCoolingHours: 0, minAccountAgeHours: 0 },
       providers: {
-        enabled: ['square', 'stripe', 'nowpayments'],
+        enabled: ['square', 'nowpayments'],
         square: { ...squareCfg, webhookSignatureKey: sqWhSecret, webhookUrl: sqWhUrl },
-        stripe: stripeLiveCfg,
         nowpayments: { ...npCfg, payoutsEnabled: true, payoutCurrencies: ['btc', 'usdcbase'] },
       },
     },
     {
-      fetchImpl: async (url, opts = {}) => {
-        // Square Cash App Pay endpoints
+      fetchImpl: async (url) => {
         if (url.endsWith('/v2/customers/search')) return { ok: true, json: async () => ({ customers: [{ id: 'SQC1' }] }) };
         if (url.endsWith('/v2/orders')) return { ok: true, json: async () => ({ order: { id: 'SQO1' } }) };
         if (url.endsWith('/v2/payments')) return { ok: true, json: async () => ({ payment: { id: 'SQPAY_CASHAPP_1' } }) };
         if (url.endsWith('/v2/payments/SQPAY_CASHAPP_1')) {
           return { ok: true, json: async () => ({ payment: { id: 'SQPAY_CASHAPP_1', status: 'COMPLETED', reference_id: f._lastSqIntent, amount_money: { amount: 499, currency: 'USD' } } }) };
-        }
-        // Stripe Cash App Pay endpoints
-        if (url === 'https://api.stripe.com/v1/payment_intents' && opts.method === 'POST') {
-          stripeBodies.push(String(opts.body || ''));
-          return { ok: true, json: async () => ({ id: 'pi_stripe_cashapp_1', client_secret: 'pi_stripe_cashapp_1_secret_x', status: 'requires_action' }) };
-        }
-        if (url === 'https://api.stripe.com/v1/payment_intents/pi_stripe_cashapp_1/cancel') {
-          canceledRefs.push('pi_stripe_cashapp_1');
-          return { ok: true, json: async () => ({ id: 'pi_stripe_cashapp_1', status: 'canceled' }) };
-        }
-        if (url === 'https://api.stripe.com/v1/payment_intents/pi_stripe_cashapp_1') {
-          return {
-            ok: true,
-            json: async () => ({
-              id: 'pi_stripe_cashapp_1',
-              object: 'payment_intent',
-              status: 'succeeded',
-              amount: 499,
-              amount_received: 499,
-              currency: 'usd',
-              metadata: { intent_id: f._lastStripeIntent },
-            }),
-          };
         }
         return { ok: true, json: async () => ({}) };
       },
@@ -2890,15 +2561,6 @@ test('Cash App Pay (Square + Stripe), player cancel, simultaneous limit enforcem
   assert.equal(directAdapter.enabled, false);
   assert.equal(directAdapter.configured, false);
 
-  const reg = await router.handleRequest(
-    'POST',
-    '/api/auth/register',
-    { 'content-type': 'application/json' },
-    JSON.stringify({ email: '=cashapp-csv@example.com', name: '+FormulaTest', password: PW, dob: '1990-01-01', state: 'TX' }),
-    {},
-    { ip: '7.7.7.1' }
-  );
-  // Note: email regex rejects '=', so register cleanly and test CSV formula safety via Admin audit/export
   const reg2 = await router.handleRequest(
     'POST',
     '/api/auth/register',
@@ -2912,22 +2574,21 @@ test('Cash App Pay (Square + Stripe), player cancel, simultaneous limit enforcem
   const auth = { authorization: `Bearer ${reg2.body.token}`, 'content-type': 'application/json' };
   f.db.run("UPDATE users SET kyc_status = 'verified', created_at = ? WHERE id = ?", iso(Date.now() - 30 * 86400e3), uid);
 
-  // 1. Stripe Cash App Pay creates PaymentIntent with payment_method_types[0]=cashapp, and player cancel flow works
-  const stCa = await router.handleRequest(
+  // 1. Player cancel flow on pending Square Cash App Pay intent
+  const sqCancelIntent = await router.handleRequest(
     'POST',
     '/api/payments/intents',
-    { ...auth, 'idempotency-key': 'st-cashapp-cancel-1' },
-    JSON.stringify({ packageId: 'pkg_starter', provider: 'stripe', method: 'cashapp' }),
+    { ...auth, 'idempotency-key': 'sq-cashapp-cancel-1' },
+    JSON.stringify({ packageId: 'pkg_starter', provider: 'square', method: 'cashapp' }),
     {},
     { ip: '7.7.7.2' }
   );
-  assert.equal(stCa.status, 200);
-  assert.equal(stCa.body.clientAction.preferredMethod, 'cashapp');
-  assert.ok(stripeBodies[0].includes('payment_method_types%5B0%5D=cashapp'), 'Stripe Cash App Pay enforces cashapp method');
+  assert.equal(sqCancelIntent.status, 200);
+  assert.equal(sqCancelIntent.body.clientAction.type, 'square_web_payments');
 
   const canceled = await router.handleRequest(
     'POST',
-    `/api/payments/intents/${stCa.body.intent.id}/cancel`,
+    `/api/payments/intents/${sqCancelIntent.body.intent.id}/cancel`,
     auth,
     '{}',
     {},
@@ -2936,7 +2597,6 @@ test('Cash App Pay (Square + Stripe), player cancel, simultaneous limit enforcem
   assert.equal(canceled.status, 200);
   assert.equal(canceled.body.intent.status, 'failed');
   assert.equal(canceled.body.intent.failureReason, 'player_canceled');
-  assert.ok(canceledRefs.includes('pi_stripe_cashapp_1'));
   assert.equal(f.accounts.balance(uid).gc, f.config.compliance.welcomeGc, 'canceled intent credits 0 GC');
 
   // 2. Square Cash App Pay: intent -> charge -> signed webhook -> independent re-fetch -> atomic credit

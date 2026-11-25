@@ -257,7 +257,6 @@ export class FinanceApiRouter {
     this._r('POST', '/api/admin/payments/catalog/sync', FS, async ({ f }) => ({ result: await f.squareCatalog.sync(f.db) }));
     this._r('GET', '/api/admin/payments/catalog', S, ({ f }) => ({ items: f.db.all('SELECT * FROM square_catalog_items ORDER BY price_cents') }));
     this._r('POST', '/api/admin/payments/:id/refund', FS, async ({ f, user, params, body }) => ({ refund: await f.payments.refundIntent(params.id, { reason: body.reason, actor: user.id }) }));
-    this._r('POST', '/api/admin/payments/:id/stripe/sync', FS, async ({ f, user, params }) => f.payments.syncStripeIntent(params.id, { actor: user.id }));
     this._r('POST', '/api/admin/payments/:id/nowpayments/sync', FS, async ({ f, user, params }) => f.payments.syncNowPaymentsIntent(params.id, { actor: user.id }));
     this._r('GET', '/api/admin/nowpayments/balance', F, async ({ f }) => ({ balances: await f.nowpaymentsPayouts.getBalance() }));
     this._r('GET', '/api/admin/audit', F, ({ f }) => ({ audit: f.admin.auditTrail(200) }));

@@ -117,14 +117,6 @@ export function loadConfig(env = process.env, overrides = {}) {
       // 'sandbox' is hard-disabled in production by the registry regardless of this flag.
       enabled: list(env.DC_PAYMENT_PROVIDERS, isProd ? [] : ['sandbox']),
       sandboxWebhookSecret: env.DC_SANDBOX_WEBHOOK_SECRET || (isProd ? null : 'dev-only-sandbox-webhook-secret'),
-      stripe: {
-        secretKey: env.STRIPE_SECRET_KEY || null,
-        publishableKey: env.STRIPE_PUBLISHABLE_KEY || null,
-        webhookSecret: env.STRIPE_WEBHOOK_SECRET || null,
-        apiVersion: env.STRIPE_API_VERSION || null,
-        apiBase: env.STRIPE_API_BASE || 'https://api.stripe.com',
-        statementDescriptorSuffix: env.STRIPE_STATEMENT_DESCRIPTOR_SUFFIX || 'EGYPTSLOTS',
-      },
       square: {
         environment: env.SQUARE_ENVIRONMENT || 'sandbox',
         accessToken: env.SQUARE_ACCESS_TOKEN || null,
@@ -175,7 +167,7 @@ export function loadConfig(env = process.env, overrides = {}) {
   } else if (rawMode === 'sweepstakes' || rawMode === 'dual') {
     entertainmentOnly = false;
   } else {
-    entertainmentOnly = isProd || merged.providers.enabled.includes('stripe');
+    entertainmentOnly = isProd;
   }
 
   merged.store = {

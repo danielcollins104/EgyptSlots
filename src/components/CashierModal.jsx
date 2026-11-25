@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { X, ShieldCheck, Wallet, Clock, CheckCircle2, AlertTriangle, Copy, LogOut } from 'lucide-react';
 import { api, ApiError } from '../services/cashierApi';
 import SquareCheckout from './SquareCheckout';
-import StripeCheckout from './StripeCheckout';
 import Readable from './Readable';
 
 /**
@@ -90,7 +89,7 @@ const resolveMethodIcon = (provider, method, metaIcon) => {
   if (CRYPTO_ICON_MAP[key]) return CRYPTO_ICON_MAP[key];
   if (key.startsWith('usdc')) return '/assets/crypto/usdc.svg';
   if (key.startsWith('usdt')) return '/assets/crypto/usdt.svg';
-  if (provider === 'stripe' || provider === 'square') return '/assets/crypto/card.svg';
+  if (provider === 'square') return '/assets/crypto/card.svg';
   return '/assets/crypto/card.svg';
 };
 
@@ -483,12 +482,12 @@ function StorePanel({
     api.payment(initialIntentId)
       .then((d) => {
         if (!alive || !d?.payment) return;
-        setActive({ intent: d.payment, clientAction: { type: d.payment.provider === 'stripe' ? 'stripe_return' : d.payment.provider } });
+        setActive({ intent: d.payment, clientAction: { type: d.payment.provider === 'square' ? 'square_return' : d.payment.provider } });
         setStatus(d.payment);
         if (d.payment.status === 'succeeded') {
           handleSucceeded(d.payment);
         } else if (d.payment.status === 'pending') {
-          startPolling(d.payment.id, d.payment.provider === 'stripe' ? 3000 : 6000);
+          startPolling(d.payment.id, d.payment.provider === 'square' ? 3000 : 6000);
         }
       })
       .catch((e) => { if (alive) flash('err', errText(e)); });
@@ -514,23 +513,18 @@ function StorePanel({
     for (const p of methods.providers || []) {
       if (p.provider === 'crypto') continue;
       const SQUARE_LABELS = { card: 'Credit / Debit Card', applepay: 'Apple Pay', googlepay: 'Google Pay', cashapp: 'Cash App Pay' };
-      const STRIPE_LABELS = { payment_element: 'Card & Digital Wallet', cashapp: 'Cash App Pay' };
       for (const m of p.methods) {
         const meta = p.methodMeta?.[m];
         if (m === 'cashapp') hasDirectCashApp = true;
         if (p.provider === 'nowpayments' && m === 'btc') hasNowPaymentsBtc = true;
         const label =
-          p.provider === 'stripe'
-            ? (STRIPE_LABELS[m] || 'Card & Digital Wallet')
-            : p.provider === 'square'
+          p.provider === 'square'
             ? (SQUARE_LABELS[m] || 'Card')
             : p.provider === 'nowpayments'
             ? (meta?.label || m.toUpperCase())
             : p.label;
         const subtitle =
-          p.provider === 'stripe'
-            ? (m === 'cashapp' ? 'Instant Cash App QR / App Approval' : 'Apple Pay · Google Pay · Cash App Pay · Link')
-            : p.provider === 'nowpayments'
+          p.provider === 'nowpayments'
             ? (m === 'btc' ? 'Bitcoin (Works with Cash App BTC) · Instant' : `${meta?.networkLabel || 'Crypto'} · Instant`)
             : p.provider === 'square'
             ? (m === 'cashapp' ? 'Instant Cash App QR / App Approval' : 'Secure Card Checkout')
@@ -583,7 +577,7 @@ function StorePanel({
       setActive(d);
       setStatus(d.intent);
       setNeedsStateChange(false);
-      startPolling(d.intent.id, o.provider === 'stripe' ? 3000 : 6000);
+      startPolling(d.intent.id, o.provider === 'square' ? 4000 : 6000);
       flash('', '');
     } catch (e) {
       if (e instanceof ApiError && e.code === 'RESTRICTED_JURISDICTION') {
@@ -628,17 +622,9 @@ function StorePanel({
           Order {active.intent.id} · ${active.intent.amountUsd.toFixed(2)} · {active.intent.gc.toLocaleString()} GC
           {showScLine ? ` + ${fmtSc(active.intent.sc)} free promotional SC` : ''}
         </p>
-        {a.type === 'stripe_payment_element' && status?.status === 'pending' && (
-          <StripeCheckout
-            intent={active.intent}
-            clientAction={a}
-            userEmail={user?.email || ''}
-            onSubmitted={() => pollNow(active.intent.id)}
-          />
-        )}
-        {a.type === 'stripe_return' && status?.status === 'pending' && (
+        {a.type === 'square_return' && status?.status === 'pending' && (
           <div className="cx-ok" role="status">
-            Confirming your Stripe payment and crediting your Gold Coins…
+            Confirming your payment and crediting your Gold Coins…
           </div>
         )}
         {a.type === 'crypto' && (
