@@ -354,4 +354,19 @@ CREATE TABLE IF NOT EXISTS daily_missions (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, date_key)
 );
+
+CREATE TABLE IF NOT EXISTS geo_checks (
+  session_token_hash TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  country TEXT,
+  state TEXT,
+  in_us INTEGER NOT NULL DEFAULT 1 CHECK (in_us IN (0,1)),
+  source TEXT NOT NULL,
+  lat REAL,
+  lng REAL,
+  accuracy REAL,
+  blocked INTEGER NOT NULL DEFAULT 0 CHECK (blocked IN (0,1)),
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_geo_checks_user ON geo_checks(user_id, updated_at);
 `;

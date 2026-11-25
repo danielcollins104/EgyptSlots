@@ -87,7 +87,11 @@ export default function CelestialOverloadBonusModal({
         const b = res?.bonus;
         const board = b?.result?.board || [];
         const picks = b?.result?.picks || [];
-        serverMetaRef.current = { totalWin: b?.totalWin ?? 0, balance: b?.balance ?? null };
+        serverMetaRef.current = {
+          totalWin: b?.totalWin ?? 0,
+          balance: b?.balance ?? null,
+          currency: b?.currency || currencyMode,
+        };
         serverPicksRef.current = picks;
         pickIdxRef.current = 0;
 
@@ -366,6 +370,7 @@ export default function CelestialOverloadBonusModal({
     onComplete?.({
       totalWin: meta?.totalWin ?? 0,
       balance: meta?.balance ?? null,
+      currency: meta?.currency || currencyMode,
       mode: 'celestial_overload',
     });
   };

@@ -71,8 +71,8 @@ export class FinanceLedgerDO extends DurableObject {
   }
 
   /** RPC entrypoint called by the edge Worker for all `/api/*` requests. */
-  async handleApi({ method, pathWithQuery, headers, rawBody, ip }) {
-    return this.router.handleRequest(method, pathWithQuery, headers || {}, rawBody || '', {}, { ip: ip || 'unknown' });
+  async handleApi({ method, pathWithQuery, headers, rawBody, ip, geo }) {
+    return this.router.handleRequest(method, pathWithQuery, headers || {}, rawBody || '', {}, { ip: ip || 'unknown', geo: geo || null });
   }
 
   /** Periodic background cleanup for expired payment intents. */
@@ -129,6 +129,16 @@ export default {
       const headers = {};
       for (const [k, v] of request.headers.entries()) headers[k.toLowerCase()] = v;
       const ip = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+      const cf = request.cf || null;
+      const geo = cf
+        ? {
+            source: 'cloudflare_edge',
+            country: cf.country ? String(cf.country).toUpperCase() : null,
+            state: cf.regionCode ? String(cf.regionCode).toUpperCase() : null,
+            region: cf.region ? String(cf.region) : null,
+            city: cf.city ? String(cf.city) : null,
+          }
+        : null;
 
       try {
         const stub = env.FINANCE_DO.getByName(LEDGER_OBJECT_NAME);
@@ -138,6 +148,7 @@ export default {
           headers,
           rawBody,
           ip,
+          geo,
         });
         return new Response(res.body !== null ? JSON.stringify(res.body) : null, {
           status: res.status,
@@ -159,7 +170,7 @@ export default {
       newHeaders.set('X-Content-Type-Options', 'nosniff');
       newHeaders.set('X-Frame-Options', 'SAMEORIGIN');
       newHeaders.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-      newHeaders.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+      newHeaders.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
       return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers: newHeaders });
     }
 

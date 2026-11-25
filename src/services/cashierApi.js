@@ -68,6 +68,8 @@ export const api = {
   async logout() { try { await request('POST', '/api/auth/logout', {}); } finally { sessionStore.set(null); } },
   stepUp: (password) => request('POST', '/api/auth/step-up', { password }),
   me: () => request('GET', '/api/me'),
+  geoStatus: () => request('GET', '/api/geo/status'),
+  verifyGeo: ({ lat, lng, accuracy = null }) => request('POST', '/api/geo/verify', { lat, lng, accuracy }),
   dailyFree: () => request('POST', '/api/promo/daily', {}),
   selfExclude: (days) => request('POST', '/api/account/self-exclude', { days }),
   updateState: (state) => request('POST', '/api/account/state', { state }),

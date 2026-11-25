@@ -110,13 +110,13 @@ export class PaymentService {
     }));
   }
 
-  createIntent(user, { packageId, customUsd, provider, method, network, token, idempotencyKey }) {
-    this.accounts.assertCanPurchase(user);
+  createIntent(user, { packageId, customUsd, provider, method, network, token, idempotencyKey }, { geo = null } = {}) {
+    this.accounts.assertCanPurchase(user, geo);
     if (!idempotencyKey || !/^[A-Za-z0-9_-]{8,80}$/.test(String(idempotencyKey))) throw bad('IDEMPOTENCY_KEY_REQUIRED', 'A valid Idempotency-Key is required.');
     const prov = this.providers.get(provider);
     if (!prov) throw bad('PROVIDER_DISABLED', 'This payment method is not available.');
     if (!prov.methods.includes(method)) throw bad('METHOD_UNSUPPORTED', 'Unsupported payment method.');
-    const gcOnly = Boolean(this.config.store?.entertainmentOnly || provider === 'stripe');
+    const gcOnly = Boolean(this.config.store?.entertainmentOnly);
     const pkg = resolvePackage(packageId, customUsd, this.config.purchases.maxUsdCents, { entertainmentOnly: gcOnly });
     const p = this.config.purchases;
     if (pkg.amountUsdCents < p.minUsdCents || pkg.amountUsdCents > p.maxUsdCents) throw bad('INVALID_AMOUNT', 'Amount outside allowed range.');

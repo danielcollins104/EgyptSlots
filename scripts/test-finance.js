@@ -15,6 +15,7 @@ import { keccak256, isValidEvmAddress } from '../server/finance/keccak.js';
 import { TRANSFER_TOPIC, formatUnits } from '../server/finance/crypto.js';
 import { CRYPTO_NETWORKS } from '../server/finance/config.js';
 import { deriveOutcome } from '../server/finance/spin.js';
+import { lookupGeoFromCoords } from '../server/finance/geo.js';
 import { SlotMathEngine } from '../src/engine/math/SlotMathEngine.js';
 
 let passed = 0;
@@ -64,12 +65,35 @@ test('keccak256 / EIP-55 vectors', () => {
   assert.ok(!isValidEvmAddress(TREASURY.replace('F97', 'f97')), 'bad checksum rejected');
   assert.ok(!isValidEvmAddress('0x123'));
 });
-test('registration enforces age, state, password; welcome GC lands in ledger', () => {
+test('registration enforces age, password; restricted states register for GC play only; welcome GC lands in ledger', () => {
   const f = fresh();
   assert.throws(() => f.accounts.register({ email: 'a@b.co', password: PW, dob: '2015-01-01', state: 'TX' }), (e) => e.code === 'UNDERAGE');
-  assert.throws(() => f.accounts.register({ email: 'a@b.co', password: PW, dob: '1990-01-01', state: 'MN' }), (e) => e.code === 'RESTRICTED_JURISDICTION');
   assert.throws(() => f.accounts.register({ email: 'a@b.co', password: 'short', dob: '1990-01-01', state: 'TX' }), (e) => e.code === 'WEAK_PASSWORD');
   assert.throws(() => f.accounts.register({ email: 'a@b.co', password: PW, dob: '1990-02-31', state: 'TX' }), (e) => e.code === 'INVALID_DOB');
+
+  // Minnesota (MN) is an eligible state for both GC & SC play; restricted states (WA) may register and play GC only
+  const mnReg = f.accounts.register({ email: 'mn-eligible@b.co', password: PW, dob: '1990-01-01', state: 'MN' });
+  assert.equal(mnReg.user.state, 'MN');
+  assert.equal(f.accounts.getJurisdictionStatus(mnReg.user, {}).scAllowed, true);
+
+  const waReg = f.accounts.register({ email: 'wa-gc@b.co', password: PW, dob: '1990-01-01', state: 'WA' });
+  assert.equal(waReg.user.state, 'WA');
+  assert.equal(f.accounts.getJurisdictionStatus(waReg.user, {}).scAllowed, false);
+  assert.equal(f.accounts.balance(waReg.user.id).gc, f.config.compliance.welcomeGc);
+  const waGcSpin = f.spins.spin(user(f, waReg.user.id), { currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: 'wa-gc-spin-1' });
+  assert.equal(waGcSpin.currency, 'GC');
+  assert.throws(
+    () => f.spins.spin(user(f, waReg.user.id), { currency: 'SC', lines: 15, lineBet: 0.25, idempotencyKey: 'wa-sc-spin-1' }),
+    (e) => e.code === 'RESTRICTED_JURISDICTION'
+  );
+  const waDaily = f.accounts.claimDaily(user(f, waReg.user.id));
+  assert.ok(waDaily.gc > 0, 'restricted state still receives daily GC reward');
+  assert.equal(waDaily.sc, 0, 'restricted state receives 0 SC on daily claim');
+  assert.throws(
+    () => f.payments.createIntent(user(f, waReg.user.id), { packageId: 'pkg_starter', provider: 'sandbox', method: 'sandbox', idempotencyKey: 'wa-buy-1' }),
+    (e) => e.code === 'RESTRICTED_JURISDICTION'
+  );
+
   const u = mkUser(f);
   assert.equal(f.accounts.balance(u.id).gc, f.config.compliance.welcomeGc);
   assert.equal(f.accounts.balance(u.id).sc, 0, 'no free SC at registration');
@@ -226,7 +250,7 @@ test('daily purchase limit & restricted/frozen accounts blocked', () => {
   g.db.run("UPDATE users SET status = 'frozen' WHERE id = ?", v.id);
   assert.throws(() => buy(g, v), (e) => e.code === 'ACCOUNT_RESTRICTED');
   const h = fresh(); const w = mkUser(h);
-  h.db.run("UPDATE users SET state = 'MN' WHERE id = ?", w.id);
+  h.db.run("UPDATE users SET state = 'WA' WHERE id = ?", w.id);
   assert.throws(() => buy(h, w), (e) => e.code === 'RESTRICTED_JURISDICTION');
 });
 test('refund/chargeback claws back; shortfall freezes the account; never negative', async () => {
@@ -2013,15 +2037,15 @@ test('account state switcher: exposes blockedStates, blocks restricted/invalid s
 
   const pkgRes = await router.handleRequest('GET', '/api/payments/packages');
   assert.equal(pkgRes.status, 200);
-  assert.ok(Array.isArray(pkgRes.body.blockedStates) && pkgRes.body.blockedStates.includes('MN'));
+  assert.ok(Array.isArray(pkgRes.body.blockedStates) && !pkgRes.body.blockedStates.includes('MN') && pkgRes.body.blockedStates.includes('WA'));
 
   // Register initially in TX, then simulate an account whose state became restricted
   const reg = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json' }, JSON.stringify({ email: 'state-switch@example.com', password: PW, dob: '1990-01-01', state: 'TX' }), {}, { ip: '2.2.2.9' });
   assert.equal(reg.status, 200);
   const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
-  f.db.run("UPDATE users SET state = 'MN', kyc_status = 'verified' WHERE id = ?", reg.body.user.id);
+  f.db.run("UPDATE users SET state = 'NY', kyc_status = 'verified' WHERE id = ?", reg.body.user.id);
 
-  // Checkout is blocked while state is MN
+  // Checkout is blocked while state is NY
   const blockedBuy = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_starter', provider: 'sandbox', method: 'sandbox' }), {}, { ip: '2.2.2.9' });
   assert.equal(blockedBuy.status, 403);
   assert.equal(blockedBuy.body.error.code, 'RESTRICTED_JURISDICTION');
@@ -2073,6 +2097,733 @@ test('all distinct bonus games unlock via server reel combinations and resolve c
     assert.ok(seen.has(r), `expected reel-combination bonus [${r}] to unlock within 1500 spins; saw ${[...seen].join(', ')}`);
   }
   assert.equal(f.admin.reconciliation().ok, true);
+});
+
+test('nearest-whole-dollar SC crediting across all packages, custom USD amounts & all providers in sweepstakes mode', async () => {
+  const sqKey = 'sq_swp_sig_key';
+  const sqUrl = 'https://casino.test/api/payments/webhook/square';
+  let stripeCreateBody = null;
+  let lastStripeIntentId = null;
+
+  const f = fresh(
+    {
+      store: { mode: 'sweepstakes' },
+      game: { scPlayEnabled: true, minSpinIntervalMs: 0 },
+      providers: {
+        enabled: ['sandbox', 'nowpayments', 'square', 'stripe'],
+        nowpayments: npCfg,
+        square: { ...squareCfg, webhookSignatureKey: sqKey, webhookUrl: sqUrl },
+        stripe: stripeLiveCfg,
+      },
+    },
+    {
+      fetchImpl: async (url, opts = {}) => {
+        if (url === 'https://api.nowpayments.io/v1/payment' && opts.method === 'POST') {
+          const b = JSON.parse(opts.body);
+          return {
+            ok: true,
+            json: async () => ({
+              payment_id: '88221100',
+              payment_status: 'waiting',
+              pay_address: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh',
+              pay_amount: 0.00025,
+              pay_currency: 'btc',
+              price_amount: b.price_amount,
+              price_currency: 'usd',
+              order_id: b.order_id,
+            }),
+          };
+        }
+        if (url === 'https://api.nowpayments.io/v1/payment/88221100') {
+          return {
+            ok: true,
+            json: async () => ({
+              payment_id: '88221100',
+              payment_status: 'finished',
+              price_amount: 19.99,
+              price_currency: 'usd',
+              pay_amount: 0.00025,
+              actually_paid: 0.00025,
+              pay_currency: 'btc',
+            }),
+          };
+        }
+        if (url.endsWith('/v2/customers/search')) return { ok: true, json: async () => ({ customers: [{ id: 'SQCUST_SWP' }] }) };
+        if (url.endsWith('/v2/orders')) return { ok: true, json: async () => ({ order: { id: 'SQORD_SWP' } }) };
+        if (url.endsWith('/v2/payments') && opts.method === 'POST') {
+          return { ok: true, json: async () => ({ payment: { id: 'SQPAY_SWP_1' } }) };
+        }
+        if (url.endsWith('/v2/payments/SQPAY_SWP_1')) {
+          return {
+            ok: true,
+            json: async () => ({ payment: { id: 'SQPAY_SWP_1', status: 'COMPLETED', amount_money: { amount: 4999, currency: 'USD' } } }),
+          };
+        }
+        if (url === 'https://api.stripe.com/v1/payment_intents' && opts.method === 'POST') {
+          stripeCreateBody = opts.body;
+          lastStripeIntentId = new URLSearchParams(opts.body).get('metadata[intent_id]');
+          return {
+            ok: true,
+            json: async () => ({
+              id: 'pi_stripe_swp_1',
+              object: 'payment_intent',
+              status: 'requires_payment_method',
+              amount: 1999,
+              amount_received: 0,
+              currency: 'usd',
+              client_secret: 'pi_stripe_swp_1_secret_x',
+              metadata: { intent_id: lastStripeIntentId },
+            }),
+          };
+        }
+        if (url === 'https://api.stripe.com/v1/payment_intents/pi_stripe_swp_1') {
+          return {
+            ok: true,
+            json: async () => ({
+              id: 'pi_stripe_swp_1',
+              object: 'payment_intent',
+              status: 'succeeded',
+              amount: 1999,
+              amount_received: 1999,
+              currency: 'usd',
+              metadata: { intent_id: lastStripeIntentId },
+            }),
+          };
+        }
+        throw new Error(`Unexpected fetch ${opts.method || 'GET'} ${url}`);
+      },
+    }
+  );
+  const router = new ApiRouter({ finance: f });
+
+  // Verify storefront packages advertise exact nearest-whole-dollar SC
+  const pkgRes = await router.handleRequest('GET', '/api/payments/packages', {}, '', {}, { ip: '3.3.3.1' });
+  assert.equal(pkgRes.status, 200);
+  assert.equal(pkgRes.body.entertainmentOnly, false);
+  assert.equal(pkgRes.body.scPlayEnabled, true);
+  assert.ok(pkgRes.body.packages.length >= 6);
+  for (const p of pkgRes.body.packages) {
+    assert.equal(p.sc, Math.round(p.priceUsd), `store package $${p.priceUsd} -> ${Math.round(p.priceUsd)} SC`);
+  }
+
+  const reg = await router.handleRequest(
+    'POST', '/api/auth/register',
+    { 'content-type': 'application/json' },
+    JSON.stringify({ email: 'whole-sc@example.com', password: PW, dob: '1990-01-01', state: 'TX' }),
+    {}, { ip: '3.3.3.1' }
+  );
+  const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
+  const uid = reg.body.user.id;
+
+  // 1. Sandbox $19.99 -> 20 SC, custom $19.49 -> 19 SC, custom $19.50 -> 20 SC
+  for (const [body, expectedCents, expectedSc, evtId] of [
+    [{ packageId: 'pkg_silver', provider: 'sandbox', method: 'sandbox' }, 1999, 20, 'evt_sbx_1999'],
+    [{ packageId: 'pkg_custom', customUsd: 19.49, provider: 'sandbox', method: 'sandbox' }, 1949, 19, 'evt_sbx_1949'],
+    [{ packageId: 'pkg_custom', customUsd: 19.5, provider: 'sandbox', method: 'sandbox' }, 1950, 20, 'evt_sbx_1950'],
+  ]) {
+    const cr = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify(body), {}, { ip: '3.3.3.1' });
+    assert.equal(cr.status, 200);
+    assert.equal(cr.body.intent.sc, expectedSc);
+    const ref = f.db.get('SELECT provider_ref r FROM payment_intents WHERE id = ?', cr.body.intent.id).r;
+    const [sbRaw, sbHeaders] = sandboxEvent(f, { id: evtId, type: 'payment.succeeded', providerRef: ref, amountUsdCents: expectedCents });
+    const wh = await router.handleRequest('POST', '/api/payments/webhook/sandbox', sbHeaders, sbRaw, {}, { ip: '3.3.3.1' });
+    assert.equal(wh.body.status, 'credited');
+  }
+
+  // 2. NOWPayments $19.99 -> 20 SC
+  const npCr = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_silver', provider: 'nowpayments', method: 'btc' }), {}, { ip: '3.3.3.1' });
+  assert.equal(npCr.status, 200);
+  assert.equal(npCr.body.intent.sc, 20);
+  const npPayload = { payment_id: 88221100, payment_status: 'finished', order_id: npCr.body.intent.id, price_amount: 19.99, price_currency: 'usd', pay_amount: 0.00025, actually_paid: 0.00025, pay_currency: 'btc' };
+  const npWh = await router.handleRequest('POST', '/api/payments/webhook/nowpayments', { 'x-nowpayments-sig': signNowPaymentsIpn(npCfg.ipnSecret, npPayload) }, JSON.stringify(npPayload), {}, { ip: '3.3.3.1' });
+  assert.equal(npWh.body.status, 'credited');
+
+  // 3. Square $49.99 -> 50 SC
+  const sqCr = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_gold', provider: 'square', method: 'card' }), {}, { ip: '3.3.3.1' });
+  assert.equal(sqCr.status, 200);
+  assert.equal(sqCr.body.intent.sc, 50);
+  await router.handleRequest('POST', `/api/payments/intents/${sqCr.body.intent.id}/charge`, auth, JSON.stringify({ sourceId: 'cnon:card-nonce-ok' }), {}, { ip: '3.3.3.1' });
+  const sqRaw = JSON.stringify({ event_id: 'evt_sq_4999', type: 'payment.updated', data: { object: { payment: { id: 'SQPAY_SWP_1', status: 'COMPLETED', reference_id: sqCr.body.intent.id, amount_money: { amount: 4999, currency: 'USD' } } } } });
+  const sqWh = await router.handleRequest('POST', '/api/payments/webhook/square', { 'x-square-signature': crypto.createHmac('sha256', sqKey).update(sqUrl + sqRaw).digest('base64') }, sqRaw, {}, { ip: '3.3.3.1' });
+  assert.equal(sqWh.body.status, 'credited');
+
+  // 4. Stripe $19.99 in sweepstakes mode -> 20 SC + store_mode metadata
+  const stCr = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_silver', provider: 'stripe', method: 'payment_element' }), {}, { ip: '3.3.3.1' });
+  assert.equal(stCr.status, 200);
+  assert.equal(stCr.body.intent.sc, 20);
+  const stForm = new URLSearchParams(stripeCreateBody);
+  assert.equal(stForm.get('metadata[store_mode]'), 'sweepstakes');
+  assert.equal(stForm.get('metadata[sc_bonus_cents]'), '2000');
+  const stRaw = JSON.stringify({ id: 'evt_st_swp_1999', type: 'payment_intent.succeeded', data: { object: { id: 'pi_stripe_swp_1', amount: 1999, amount_received: 1999, currency: 'usd', metadata: { intent_id: stCr.body.intent.id } } } });
+  const stWh = await router.handleRequest('POST', '/api/payments/webhook/stripe', { 'stripe-signature': signStripeWebhook(stripeLiveCfg.webhookSecret, stRaw) }, stRaw, {}, { ip: '3.3.3.1' });
+  assert.equal(stWh.body.status, 'credited');
+
+  // Exact ledger, wallet, and trial balance verification (20 + 19 + 20 + 20 + 50 + 20 = 149 SC)
+  const bal = f.accounts.balance(uid);
+  assert.equal(bal.sc, 149);
+  assert.equal(bal.scUnplayed, 149);
+  const tb = f.ledger.trialBalance();
+  assert.equal(tb.balanced, true);
+  const promoScAcct = tb.accounts.find((x) => x.account === 'ISSUED:PROMO_SC' && x.currency === 'SC')?.balance;
+  assert.equal(promoScAcct, -14900);
+  assert.equal(f.admin.reconciliation().ok, true);
+});
+
+test('all SC games live end-to-end: DO production sweepstakes env, SC spins, all 6 bonus games, 4-chamber doors tour & guardian climax', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { DurableObjectDb } = await import('../server/finance/doDb.js');
+  const { createFinanceWithDb } = await import('../server/finance/core.js');
+  const { FinanceApiRouter } = await import('../server/finance/router.js');
+
+  const rawSql = new DatabaseSync(':memory:');
+  const fakeStorage = {
+    sql: {
+      exec(query, ...params) {
+        if (/^\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i.test(query)) throw new Error('Raw tx SQL prohibited');
+        if (params.length === 0 && /;\s*\S/.test(query.trim())) {
+          rawSql.exec(query);
+          return { rowsWritten: 0, toArray: () => [], one: () => undefined };
+        }
+        const stmt = rawSql.prepare(query);
+        if (/^\s*(SELECT|PRAGMA|WITH)\b/i.test(query)) {
+          const rows = stmt.all(...params);
+          return { rowsWritten: 0, toArray: () => rows, one: () => rows[0] };
+        }
+        const info = stmt.run(...params);
+        return { rowsWritten: Number(info.changes || 0), toArray: () => [], one: () => undefined };
+      },
+    },
+    transactionSync(fn) {
+      rawSql.exec('BEGIN IMMEDIATE');
+      try {
+        const res = fn();
+        rawSql.exec('COMMIT');
+        return res;
+      } catch (e) {
+        try { rawSql.exec('ROLLBACK'); } catch {}
+        throw e;
+      }
+    },
+  };
+
+  let lastOrderId = null;
+  const f = createFinanceWithDb({
+    db: new DurableObjectDb(fakeStorage),
+    env: {
+      NODE_ENV: 'production',
+      DC_LEDGER_SECRET: '0123456789abcdef0123456789abcdef',
+      DC_CORS_ORIGINS: 'https://oopsiwon.com',
+      DC_STORE_MODE: 'sweepstakes',
+      DC_SC_PLAY_ENABLED: 'true',
+      DC_PAYMENT_PROVIDERS: 'nowpayments',
+      DC_MIN_SPIN_INTERVAL_MS: '0',
+      NOWPAYMENTS_ENVIRONMENT: 'production',
+      NOWPAYMENTS_API_KEY: npCfg.apiKey,
+      NOWPAYMENTS_IPN_SECRET: npCfg.ipnSecret,
+      NOWPAYMENTS_IPN_URL: npCfg.ipnUrl,
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url === 'https://api.nowpayments.io/v1/payment' && opts.method === 'POST') {
+        lastOrderId = JSON.parse(opts.body).order_id;
+        return {
+          ok: true,
+          json: async () => ({
+            payment_id: '77441199',
+            payment_status: 'waiting',
+            pay_address: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh',
+            pay_amount: 0.00025,
+            pay_currency: 'btc',
+            price_amount: 19.99,
+            price_currency: 'usd',
+            order_id: lastOrderId,
+          }),
+        };
+      }
+      if (url === 'https://api.nowpayments.io/v1/payment/77441199') {
+        return {
+          ok: true,
+          json: async () => ({
+            payment_id: '77441199',
+            payment_status: 'finished',
+            price_amount: 19.99,
+            price_currency: 'usd',
+            pay_amount: 0.00025,
+            actually_paid: 0.00025,
+            pay_currency: 'btc',
+            order_id: lastOrderId,
+          }),
+        };
+      }
+      throw new Error(`Unexpected DO SC fetch ${url}`);
+    },
+  });
+  const router = new FinanceApiRouter({ finance: f });
+
+  const reg = await router.handleRequest(
+    'POST', '/api/auth/register',
+    { 'content-type': 'application/json', origin: 'https://oopsiwon.com' },
+    JSON.stringify({ email: 'sc-all-games@example.com', password: PW, dob: '1990-01-01', state: 'TX' }),
+    {}, { ip: '4.4.4.1' }
+  );
+  assert.equal(reg.status, 200);
+  const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
+  const uid = reg.body.user.id;
+  const usr = user(f, uid);
+
+  const st = await router.handleRequest('GET', '/api/game/state', auth, '', {}, { ip: '4.4.4.1' });
+  assert.equal(st.status, 200);
+  assert.equal(st.body.state.scPlayEnabled, true);
+  assert.equal(st.body.state.entertainmentOnly, false);
+
+  // Fund player with $19.99 purchase (+20 SC) + test bankroll so 1500+ SC spins can run
+  const npIntent = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_silver', provider: 'nowpayments', method: 'btc' }), {}, { ip: '4.4.4.1' });
+  const ipn = { payment_id: 77441199, payment_status: 'finished', order_id: npIntent.body.intent.id, price_amount: 19.99, price_currency: 'usd', pay_amount: 0.00025, actually_paid: 0.00025, pay_currency: 'btc' };
+  await router.handleRequest('POST', '/api/payments/webhook/nowpayments', { 'x-nowpayments-sig': signNowPaymentsIpn(npCfg.ipnSecret, ipn) }, JSON.stringify(ipn), {}, { ip: '4.4.4.1' });
+  assert.equal(f.accounts.balance(uid).sc, 20);
+  giveSc(f, uid, 500000);
+
+  // Spin in SC mode until all 6 distinct reel-combination bonus games trigger & resolve
+  const required = [
+    'free_spins',
+    'celestial_overload',
+    'bonus_chamber:vault',
+    'bonus_chamber:wheel',
+    'bonus_chamber:holdspin',
+    'bonus_chamber:ascension',
+  ];
+  const seen = new Set();
+  for (let i = 0; i < 1500 && required.some((r) => !seen.has(r)); i++) {
+    const s = f.spins.spin(usr, { currency: 'SC', lines: 15, lineBet: 0.25, idempotencyKey: `scgame-${i}-abcdefgh` });
+    assert.equal(s.currency, 'SC');
+    if (s.bonusTrigger) {
+      const bt = s.bonusTrigger;
+      const key = bt.type === 'bonus_chamber' ? `${bt.type}:${bt.defaultGame}` : bt.type;
+      seen.add(key);
+      assert.equal(bt.currency, 'SC');
+      const mode = bt.type === 'guardian_climax' ? 'free_spins' : bt.type;
+      const balBefore = f.accounts.balance(uid).sc;
+      const res = f.spins.resolveBonus(usr, bt.sessionId, { mode, game: bt.defaultGame });
+      assert.equal(res.currency, 'SC');
+      assert.equal(res.replayed, false);
+      assert.ok(res.totalWin >= 0);
+      assert.equal(f.accounts.balance(uid).sc, Number((balBefore + res.totalWin).toFixed(2)));
+      const replay = f.spins.resolveBonus(usr, bt.sessionId, { mode, game: bt.defaultGame });
+      assert.equal(replay.replayed, true);
+      assert.equal(f.accounts.balance(uid).sc, Number((balBefore + res.totalWin).toFixed(2)), 'bonus replay must not double-credit SC');
+    }
+  }
+  for (const r of required) {
+    assert.ok(seen.has(r), `expected SC bonus [${r}] to unlock cleanly; saw ${[...seen].join(', ')}`);
+  }
+
+  // Verify Collector Meter 36/36 triggers 4-Chamber Doors Tour in SC mode
+  f.db.run('UPDATE player_game_state SET bonus_meter = 35 WHERE user_id = ?', uid);
+  let doorsSession = null;
+  for (let i = 0; i < 60 && !doorsSession; i++) {
+    const s = f.spins.spin(usr, { currency: 'SC', lines: 15, lineBet: 0.25, idempotencyKey: `scdoors-${i}-abcdef` });
+    if (s.bonusTrigger?.type === 'bonus_chamber' && s.bonusTrigger?.defaultGame === 'doors') {
+      doorsSession = s.bonusTrigger;
+    } else if (s.bonusTrigger) {
+      f.spins.resolveBonus(usr, s.bonusTrigger.sessionId, { mode: s.bonusTrigger.type === 'guardian_climax' ? 'free_spins' : s.bonusTrigger.type, game: s.bonusTrigger.defaultGame });
+    }
+  }
+  assert.ok(doorsSession, 'SC 36/36 collector triggers 4-chamber doors tour');
+  const doorsRes = f.spins.resolveBonus(usr, doorsSession.sessionId, { mode: 'bonus_chamber', game: 'doors' });
+  assert.equal(doorsRes.currency, 'SC');
+  assert.ok(doorsRes.result.vault && doorsRes.result.wheel && doorsRes.result.holdspin && doorsRes.result.ascension);
+
+  // Verify 4/4 Dual Guardian Apex Climax triggers & resolves in SC mode
+  f.db.run('UPDATE player_game_state SET anubis_charge = 4, bastet_charge = 4 WHERE user_id = ?', uid);
+  let climaxSession = null;
+  for (let i = 0; i < 80 && !climaxSession; i++) {
+    const s = f.spins.spin(usr, { currency: 'SC', lines: 15, lineBet: 0.25, idempotencyKey: `scclimax-${i}-abcde` });
+    if (s.bonusTrigger?.type === 'guardian_climax') {
+      climaxSession = s.bonusTrigger;
+    } else if (s.bonusTrigger) {
+      f.spins.resolveBonus(usr, s.bonusTrigger.sessionId, { mode: s.bonusTrigger.type, game: s.bonusTrigger.defaultGame });
+    }
+  }
+  assert.ok(climaxSession, 'SC 4/4 Dual Guardians trigger guardian_climax');
+  const climaxRes = f.spins.resolveBonus(usr, climaxSession.sessionId, { mode: 'bonus_chamber', game: 'doors' });
+  assert.equal(climaxRes.currency, 'SC');
+  assert.ok(climaxRes.totalWin >= 0);
+
+  const recon = f.admin.reconciliation();
+  assert.equal(recon.ok, true);
+  assert.equal(recon.trialBalance.balanced, true);
+});
+
+console.log('\n--- 20. Geo sensors: Edge GeoIP + GPS geofence block SC in restricted states while allowing GC ---');
+test('lookupGeoFromCoords classifies all 13 restricted states, legal US neighbors (including MN), and non-US coordinates', () => {
+  const restrictedCities = [
+    ['WA', 47.6062, -122.3321], // Seattle, WA
+    ['ID', 43.6150, -116.2023], // Boise, ID
+    ['MI', 42.3314, -83.0458], // Detroit, MI
+    ['NV', 36.1699, -115.1398], // Las Vegas, NV
+    ['MT', 46.5891, -112.0391], // Helena, MT
+    ['CT', 41.7658, -72.6734], // Hartford, CT
+    ['NY', 40.7128, -74.0060], // New York, NY
+    ['NJ', 40.2206, -74.7597], // Trenton, NJ
+    ['DE', 39.1582, -75.5244], // Dover, DE
+    ['LA', 29.9511, -90.0715], // New Orleans, LA
+    ['CA', 34.0522, -118.2437], // Los Angeles, CA
+    ['MD', 39.2904, -76.6122], // Baltimore, MD
+    ['WV', 38.3498, -81.6326], // Charleston, WV
+  ];
+  for (const [expectedState, lat, lng] of restrictedCities) {
+    const r = lookupGeoFromCoords(lat, lng);
+    assert.equal(r.valid, true, expectedState);
+    assert.equal(r.inUs, true, expectedState);
+    assert.equal(r.state, expectedState, `expected ${expectedState} for (${lat}, ${lng}), got ${r.state}`);
+  }
+
+  const legalUsCities = [
+    ['Minneapolis, MN', 44.9778, -93.2650],
+    ['Austin, TX', 30.2672, -97.7431],
+    ['Miami, FL', 25.7617, -80.1918],
+    ['Chicago, IL', 41.8781, -87.6298],
+    ['Portland, OR', 45.5152, -122.6784],
+    ['Phoenix, AZ', 33.4484, -112.0740],
+    ['Fargo, ND', 46.8772, -96.7898],
+    ['Milwaukee, WI', 43.0389, -87.9065],
+    ['Richmond, VA', 37.5407, -77.4360],
+    ['Philadelphia, PA', 39.9526, -75.1652],
+  ];
+  for (const [label, lat, lng] of legalUsCities) {
+    const r = lookupGeoFromCoords(lat, lng);
+    assert.equal(r.valid, true, label);
+    assert.equal(r.inUs, true, label);
+    assert.equal(r.country, 'US', label);
+    assert.equal(r.state, null, `${label} must not falsely trigger restricted state`);
+  }
+
+  const foreignCities = [
+    ['Toronto, CA', 43.6532, -79.3832],
+    ['London, UK', 51.5074, -0.1278],
+  ];
+  for (const [label, lat, lng] of foreignCities) {
+    const r = lookupGeoFromCoords(lat, lng);
+    assert.equal(r.valid, true, label);
+    assert.equal(r.inUs, false, label);
+    assert.equal(r.country, 'NON_US', label);
+  }
+});
+
+test('Edge GeoIP (Worker request.cf) blocks SC gameplay/bonuses/checkout/redemptions/promos while allowing full GC play', async () => {
+  const f = fresh({
+    compliance: { welcomeGc: 500000, entertainmentOnly: false, scPlayEnabled: true, redemptionsEnabled: true },
+    providers: { enabled: ['sandbox'] },
+  });
+  const router = new ApiRouter({ finance: f });
+
+  // Register eligible TX player while visiting from TX
+  const reg = await router.handleRequest(
+    'POST',
+    '/api/auth/register',
+    { 'content-type': 'application/json' },
+    JSON.stringify({ email: 'edge-geo-tx@example.com', password: PW, dob: '1990-01-01', state: 'TX' }),
+    {},
+    { ip: '9.9.9.1', geo: { country: 'US', state: 'TX', region: 'Texas' } }
+  );
+  assert.equal(reg.status, 200);
+  assert.equal(reg.body.geo.scAllowed, true);
+  const uid = reg.body.user.id;
+  giveSc(f, uid, 10000, true);
+  f.db.run("UPDATE users SET created_at = ?, kyc_status = 'verified' WHERE id = ?", iso(Date.now() - 30 * 86400e3), uid);
+  const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
+
+  // Seed a pending SC bonus session so we verify resolveBonus also blocks SC when traveling into NY
+  const pendingScBonus = {
+    sessionId: 'geo-sc-bonus-1',
+    type: 'free_spins',
+    defaultGame: 'anubis',
+    maxPayout: 1000,
+    betPerLine: 25,
+    lines: 15,
+    seed: 'seed-geo-test',
+  };
+  f.db.run(
+    "INSERT INTO bonus_sessions (id, user_id, spin_id, currency, type, lines, line_bet, bet_units, status, config_json, created_at) VALUES (?, ?, ?, 'SC', 'free_spins', 15, '0.25', 375, 'open', ?, ?)",
+    pendingScBonus.sessionId,
+    uid,
+    'spin-geo-seed-1',
+    JSON.stringify(pendingScBonus),
+    iso(Date.now())
+  );
+
+  // Player travels across border into NY (Edge GeoIP = US-NY)
+  const nyCtx = { ip: '9.9.9.2', geo: { country: 'US', state: 'NY', region: 'New York' } };
+
+  const statusRes = await router.handleRequest('GET', '/api/geo/status', auth, '', {}, nyCtx);
+  assert.equal(statusRes.status, 200);
+  assert.equal(statusRes.body.geo.scAllowed, false);
+  assert.equal(statusRes.body.geo.state, 'NY');
+  assert.equal(statusRes.body.geo.source, 'cloudflare_edge');
+
+  // All SC paths must reject with 403 RESTRICTED_JURISDICTION
+  const scSpin = await router.handleRequest('POST', '/api/game/spin', auth, JSON.stringify({ currency: 'SC', lines: 15, lineBet: 0.25, idempotencyKey: 'ny-sc-geo-1' }), {}, nyCtx);
+  assert.equal(scSpin.status, 403);
+  assert.equal(scSpin.body.error.code, 'RESTRICTED_JURISDICTION');
+
+  const scBonus = await router.handleRequest('POST', `/api/game/bonus/${pendingScBonus.sessionId}/resolve`, auth, JSON.stringify({ mode: 'free_spins', game: 'anubis' }), {}, nyCtx);
+  assert.equal(scBonus.status, 403);
+  assert.equal(scBonus.body.error.code, 'RESTRICTED_JURISDICTION');
+
+  const scBuy = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_starter', provider: 'sandbox', method: 'sandbox' }), {}, nyCtx);
+  assert.equal(scBuy.status, 403);
+  assert.equal(scBuy.body.error.code, 'RESTRICTED_JURISDICTION');
+
+  const stepUp = await router.handleRequest('POST', '/api/auth/step-up', auth, JSON.stringify({ password: PW }), {}, nyCtx);
+  assert.equal(stepUp.status, 200);
+  const scDest = await router.handleRequest('POST', '/api/redemptions/destinations', auth, JSON.stringify({ method: 'crypto_usdc', network: 'polygon', address: '0x6258e488F97617cc103838746955CB81a1d3E3af' }), {}, nyCtx);
+  assert.equal(scDest.status, 403);
+  assert.equal(scDest.body.error.code, 'RESTRICTED_JURISDICTION');
+
+  // Promotional claims still work for GC only (0 SC)
+  const scBeforeDaily = f.accounts.balance(uid).sc;
+  const dailyNy = await router.handleRequest('POST', '/api/promo/daily', auth, '{}', {}, nyCtx);
+  assert.equal(dailyNy.status, 200);
+  assert.ok(dailyNy.body.granted.gc > 0);
+  assert.equal(dailyNy.body.granted.sc, 0);
+  assert.equal(f.accounts.balance(uid).sc, scBeforeDaily);
+
+  // GC spins & GC bonus rounds continue to work seamlessly inside NY
+  for (let i = 0; i < 3; i++) {
+    const gcSpin = await router.handleRequest('POST', '/api/game/spin', auth, JSON.stringify({ currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: `ny-gc-http-${i}` }), {}, nyCtx);
+    assert.equal(gcSpin.status, 200);
+    assert.equal(gcSpin.body.spin.currency, 'GC');
+    if (gcSpin.body.spin.bonusTrigger) {
+      const bRes = await router.handleRequest('POST', `/api/game/bonus/${gcSpin.body.spin.bonusTrigger.sessionId}/resolve`, auth, JSON.stringify({ mode: gcSpin.body.spin.bonusTrigger.type === 'guardian_climax' ? 'free_spins' : gcSpin.body.spin.bonusTrigger.type, game: gcSpin.body.spin.bonusTrigger.defaultGame }), {}, nyCtx);
+      assert.equal(bRes.status, 200);
+      assert.equal(bRes.body.bonus.currency, 'GC');
+    }
+  }
+  const nyUser = user(f, uid);
+  for (let i = 3; i < 50; i++) {
+    const s = f.spins.spin(nyUser, { currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: `ny-gc-svc-${i}` }, { geo: { edgeGeo: { ...nyCtx.geo, source: 'cloudflare_edge' } } });
+    if (s.bonusTrigger) {
+      f.spins.resolveBonus(nyUser, s.bonusTrigger.sessionId, { mode: s.bonusTrigger.type === 'guardian_climax' ? 'free_spins' : s.bonusTrigger.type, game: s.bonusTrigger.defaultGame }, { geo: { edgeGeo: { ...nyCtx.geo, source: 'cloudflare_edge' } } });
+    }
+  }
+  const mClaim = await router.handleRequest('POST', '/api/missions/claim', auth, JSON.stringify({ missionId: 'spin_50' }), {}, nyCtx);
+  assert.equal(mClaim.status, 200);
+  assert.equal(mClaim.body.reward.gc, 2000);
+  assert.equal(mClaim.body.reward.sc, 0);
+
+  // Non-US IP must also block SC while allowing GC
+  const ukCtx = { ip: '9.9.9.3', geo: { country: 'GB', state: 'LND' } };
+  const ukSc = await router.handleRequest('POST', '/api/game/spin', auth, JSON.stringify({ currency: 'SC', lines: 15, lineBet: 0.25, idempotencyKey: 'uk-sc-geo-1' }), {}, ukCtx);
+  assert.equal(ukSc.status, 403);
+  assert.equal(ukSc.body.error.code, 'RESTRICTED_JURISDICTION');
+  const ukGc = await router.handleRequest('POST', '/api/game/spin', auth, JSON.stringify({ currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: 'uk-gc-geo-1' }), {}, ukCtx);
+  assert.equal(ukGc.status, 200);
+});
+
+test('GPS device geo sensor (/api/geo/verify) blocks SC on VPN bypass & ignores untrusted geo headers', async () => {
+  const f = fresh({
+    compliance: { welcomeGc: 500000, entertainmentOnly: false, scPlayEnabled: true, redemptionsEnabled: true },
+    trustProxy: false,
+  });
+  const router = new ApiRouter({ finance: f });
+
+  const reg = await router.handleRequest(
+    'POST',
+    '/api/auth/register',
+    { 'content-type': 'application/json' },
+    JSON.stringify({ email: 'gps-sensor@example.com', password: PW, dob: '1990-01-01', state: 'TX' }),
+    {},
+    { ip: '8.8.8.1' }
+  );
+  const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
+  giveSc(f, reg.body.user.id, 5000, true);
+
+  // Untrusted client proxy headers must be ignored when trustProxy is false
+  const spoofCheck = await router.handleRequest(
+    'GET',
+    '/api/geo/status',
+    { ...auth, 'cf-region-code': 'WA', 'cf-ipcountry': 'US' },
+    '',
+    {},
+    { ip: '8.8.8.1' }
+  );
+  assert.equal(spoofCheck.status, 200);
+  assert.equal(spoofCheck.body.geo.scAllowed, true);
+
+  // Device GPS reports Los Angeles, CA -> session becomes SC-restricted even with TX account
+  const laVerify = await router.handleRequest(
+    'POST',
+    '/api/geo/verify',
+    auth,
+    JSON.stringify({ lat: 34.0522, lng: -118.2437, accuracy: 25 }),
+    {},
+    { ip: '8.8.8.1' }
+  );
+  assert.equal(laVerify.status, 200);
+  assert.equal(laVerify.body.scAllowed, false);
+  assert.equal(laVerify.body.geo.state, 'CA');
+  assert.equal(laVerify.body.geo.source, 'device_gps');
+
+  const blockedSc = await router.handleRequest('POST', '/api/game/spin', auth, JSON.stringify({ currency: 'SC', lines: 15, lineBet: 0.25, idempotencyKey: 'gps-ca-sc-1' }), {}, { ip: '8.8.8.1' });
+  assert.equal(blockedSc.status, 403);
+  assert.equal(blockedSc.body.error.code, 'RESTRICTED_JURISDICTION');
+
+  // GC spins still succeed while device GPS is inside CA
+  const allowedGc = await router.handleRequest('POST', '/api/game/spin', auth, JSON.stringify({ currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: 'gps-ca-gc-1' }), {}, { ip: '8.8.8.1' });
+  assert.equal(allowedGc.status, 200);
+  assert.equal(allowedGc.body.spin.currency, 'GC');
+
+  // Moving back to Austin, TX clears the session device geo block
+  const txVerify = await router.handleRequest(
+    'POST',
+    '/api/geo/verify',
+    auth,
+    JSON.stringify({ lat: 30.2672, lng: -97.7431, accuracy: 15 }),
+    {},
+    { ip: '8.8.8.1' }
+  );
+  assert.equal(txVerify.status, 200);
+  assert.equal(txVerify.body.scAllowed, true);
+
+  const okSc = await router.handleRequest('POST', '/api/game/spin', auth, JSON.stringify({ currency: 'SC', lines: 15, lineBet: 0.25, idempotencyKey: 'gps-tx-sc-1' }), {}, { ip: '8.8.8.1' });
+  assert.equal(okSc.status, 200);
+  assert.equal(okSc.body.spin.currency, 'SC');
+});
+
+console.log('\n--- 21. UV Blacklight Turbo Free Spins Bonus (5 or 10 Spins + Security Hardening) ---');
+test('blacklight_turbo unlocks organically with 5 or 10 spins, rejects tampering/mode-escalation, and reconciles ledger', async () => {
+  const f = fresh({
+    compliance: { welcomeGc: 5000000, entertainmentOnly: false, scPlayEnabled: true, redemptionsEnabled: true },
+    game: { minSpinIntervalMs: 0 },
+  });
+  const router = new ApiRouter({ finance: f });
+  const reg = await router.handleRequest(
+    'POST',
+    '/api/auth/register',
+    { 'content-type': 'application/json' },
+    JSON.stringify({ email: 'blacklight-bonus@example.com', password: PW, dob: '1990-01-01', state: 'TX' }),
+    {},
+    { ip: '6.6.6.1', geo: { country: 'US', state: 'TX', region: 'Texas' } }
+  );
+  assert.equal(reg.status, 200);
+  const uid = reg.body.user.id;
+  const usr = user(f, uid);
+  const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
+  giveSc(f, uid, 50000, true);
+
+  let foundBlacklight = null;
+  let foundStandardFs = null;
+  for (let i = 0; i < 600 && (!foundBlacklight || !foundStandardFs); i++) {
+    const s = f.spins.spin(usr, { currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: `bl-scan-${i}-abcdef` });
+    if (s.bonusTrigger) {
+      if (s.bonusTrigger.type === 'blacklight_turbo' && !foundBlacklight) {
+        foundBlacklight = s.bonusTrigger;
+      } else if (s.bonusTrigger.type === 'free_spins' && !foundStandardFs) {
+        foundStandardFs = s.bonusTrigger;
+      } else {
+        const m = s.bonusTrigger.type === 'guardian_climax' ? 'free_spins' : s.bonusTrigger.type;
+        f.spins.resolveBonus(usr, s.bonusTrigger.sessionId, { mode: m, game: s.bonusTrigger.defaultGame });
+      }
+    }
+  }
+
+  assert.ok(foundBlacklight, 'blacklight_turbo bonus unlocks organically within 600 base spins');
+  assert.ok([5, 10].includes(foundBlacklight.initialSpins), `expected 5 or 10 initial spins, got ${foundBlacklight.initialSpins}`);
+  assert.equal(foundBlacklight.turboLocked, true);
+  assert.equal(foundBlacklight.blacklightTheme, true);
+  assert.equal(foundBlacklight.startingMultiplier, 3);
+
+  // Security: escalating a standard free_spins session into blacklight_turbo must fail with 400 MODE_MISMATCH
+  if (foundStandardFs) {
+    const escalateRes = await router.handleRequest(
+      'POST',
+      `/api/game/bonus/${foundStandardFs.sessionId}/resolve`,
+      auth,
+      JSON.stringify({ mode: 'blacklight_turbo', initialSpins: 35, totalWin: 999999 }),
+      {},
+      { ip: '6.6.6.1' }
+    );
+    assert.equal(escalateRes.status, 400);
+    assert.equal(escalateRes.body.error.code, 'MODE_MISMATCH');
+    f.spins.resolveBonus(usr, foundStandardFs.sessionId, { mode: 'free_spins' });
+  }
+
+  // Security: client-injected initialSpins / startingMultiplier / totalWin on blacklight_turbo must be completely ignored
+  const blRes = await router.handleRequest(
+    'POST',
+    `/api/game/bonus/${foundBlacklight.sessionId}/resolve`,
+    auth,
+    JSON.stringify({ mode: 'blacklight_turbo', initialSpins: 999, startingMultiplier: 50, totalWin: 8888888 }),
+    {},
+    { ip: '6.6.6.1' }
+  );
+  assert.equal(blRes.status, 200);
+  assert.equal(blRes.body.bonus.mode, 'blacklight_turbo');
+  assert.equal(blRes.body.bonus.result.variant, 'blacklight_turbo');
+  assert.equal(blRes.body.bonus.result.turboLocked, true);
+  assert.equal(blRes.body.bonus.result.blacklightTheme, true);
+  assert.equal(blRes.body.bonus.result.initialSpins, foundBlacklight.initialSpins);
+  assert.ok(blRes.body.bonus.result.spins.length >= foundBlacklight.initialSpins);
+  assert.ok(blRes.body.bonus.totalWin !== 8888888, 'forged client payout ignored');
+
+  // Replay is idempotent and credits zero extra balance
+  const balAfter = f.accounts.balance(uid).gc;
+  const replay = await router.handleRequest(
+    'POST',
+    `/api/game/bonus/${foundBlacklight.sessionId}/resolve`,
+    auth,
+    JSON.stringify({ mode: 'blacklight_turbo' }),
+    {},
+    { ip: '6.6.6.1' }
+  );
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.bonus.replayed, true);
+  assert.equal(f.accounts.balance(uid).gc, balAfter);
+
+  // Guardian Apex Overcharge (4/4 Dual Guardians) also permits selecting 10 Blacklight Turbo Spins
+  f.db.run('UPDATE player_game_state SET anubis_charge = 4, bastet_charge = 4 WHERE user_id = ?', uid);
+  let climaxSession = null;
+  for (let i = 0; i < 80 && !climaxSession; i++) {
+    const s = f.spins.spin(usr, { currency: 'SC', lines: 15, lineBet: 0.25, idempotencyKey: `bl-climax-${i}-abc` });
+    if (s.bonusTrigger?.type === 'guardian_climax') {
+      climaxSession = s.bonusTrigger;
+    } else if (s.bonusTrigger) {
+      const m = s.bonusTrigger.type;
+      f.spins.resolveBonus(usr, s.bonusTrigger.sessionId, { mode: m, game: s.bonusTrigger.defaultGame });
+    }
+  }
+  assert.ok(climaxSession, 'guardian_climax triggered within 80 spins');
+
+  // Geo sensor check still applies when resolving SC blacklight_turbo inside a restricted state
+  const nyBlock = await router.handleRequest(
+    'POST',
+    `/api/game/bonus/${climaxSession.sessionId}/resolve`,
+    auth,
+    JSON.stringify({ mode: 'blacklight_turbo' }),
+    {},
+    { ip: '6.6.6.2', geo: { country: 'US', state: 'NY' } }
+  );
+  assert.equal(nyBlock.status, 403);
+  assert.equal(nyBlock.body.error.code, 'RESTRICTED_JURISDICTION');
+
+  // Eligible TX resolution succeeds with 10 UV Blacklight Turbo Spins in SC mode
+  const climaxOk = await router.handleRequest(
+    'POST',
+    `/api/game/bonus/${climaxSession.sessionId}/resolve`,
+    auth,
+    JSON.stringify({ mode: 'blacklight_turbo' }),
+    {},
+    { ip: '6.6.6.1', geo: { country: 'US', state: 'TX' } }
+  );
+  assert.equal(climaxOk.status, 200);
+  assert.equal(climaxOk.body.bonus.mode, 'blacklight_turbo');
+  assert.equal(climaxOk.body.bonus.currency, 'SC');
+  assert.equal(climaxOk.body.bonus.result.initialSpins, 10);
+  assert.equal(climaxOk.body.bonus.result.blacklightTheme, true);
+  assert.equal(climaxOk.body.bonus.result.turboLocked, true);
+
+  const recon = f.admin.reconciliation();
+  assert.equal(recon.ok, true);
+  assert.equal(recon.trialBalance.balanced, true);
 });
 
 await runAll();

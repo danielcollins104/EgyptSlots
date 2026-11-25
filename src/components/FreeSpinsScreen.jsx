@@ -9,7 +9,12 @@ import {
   RotateCw,
   FastForward,
 } from 'lucide-react';
-import { FREE_SPINS_CONFIG, PAYLINES, THEME_ASSETS } from '../config/slotConfig';
+import {
+  FREE_SPINS_CONFIG,
+  BLACKLIGHT_FREE_SPINS_CONFIG,
+  PAYLINES,
+  THEME_ASSETS,
+} from '../config/slotConfig';
 import { soundEngine } from '../audio/soundEngine';
 import { api } from '../services/cashierApi';
 import PsdGoldNumber from './PsdGoldNumber';
@@ -38,6 +43,8 @@ function generateFreeSpinsGrid() {
 export default function FreeSpinsScreen({
   isOpen,
   bonusSessionId = null,
+  bonusMode = 'free_spins',
+  blacklightLocked = false,
   initialSpins = 10,
   betAmount = 1,
   coinValue = 1.0,
@@ -46,7 +53,12 @@ export default function FreeSpinsScreen({
   lineBet = null,
   onComplete,
   onTriggerNestedBonus,
+  onBlacklightChange,
 }) {
+  const isBlacklightSession = bonusMode === 'blacklight_turbo' || Boolean(blacklightLocked);
+  const initialMultValue = isBlacklightSession
+    ? (BLACKLIGHT_FREE_SPINS_CONFIG.winMultiplier || 3)
+    : (FREE_SPINS_CONFIG.winMultiplier || 2);
   const [spinsRemaining, setSpinsRemaining] = useState(initialSpins);
   const [totalSpinsAwarded, setTotalSpinsAwarded] = useState(initialSpins);
   const [totalAccumulatedWin, setTotalAccumulatedWin] = useState(0);
@@ -63,13 +75,12 @@ export default function FreeSpinsScreen({
   const [subBonusEvent, setSubBonusEvent] = useState(null);
   const [nestedPortalUnlocked, setNestedPortalUnlocked] = useState(false);
   const nestedPortalUnlockedRef = useRef(false);
-  const [sessionMultiplier, setSessionMultiplier] = useState(
-    FREE_SPINS_CONFIG.winMultiplier || 2
-  );
-  const sessionMultiplierRef = useRef(FREE_SPINS_CONFIG.winMultiplier || 2);
+  const [sessionMultiplier, setSessionMultiplier] = useState(initialMultValue);
+  const sessionMultiplierRef = useRef(initialMultValue);
   const [stageShake, setStageShake] = useState(false);
-  const [turboBonus, setTurboBonus] = useState(false);
-  const turboBonusRef = useRef(false);
+  const [turboBonus, setTurboBonus] = useState(() => isBlacklightSession);
+  const turboBonusRef = useRef(isBlacklightSession);
+  const isBlacklightActive = Boolean(isBlacklightSession || turboBonus);
   const [isCompleted, setIsCompleted] = useState(false);
   const [countdown, setCountdown] = useState(1); // Snappy 1-sec intro countdown
   const [winStreak, setWinStreak] = useState(0);
@@ -82,14 +93,28 @@ export default function FreeSpinsScreen({
   onCompleteRef.current = onComplete;
   const onTriggerNestedBonusRef = useRef(onTriggerNestedBonus);
   onTriggerNestedBonusRef.current = onTriggerNestedBonus;
+  const onBlacklightChangeRef = useRef(onBlacklightChange);
+  onBlacklightChangeRef.current = onBlacklightChange;
 
   const isSC = currencyMode === 'SC';
   const autoLoopTimerRef = useRef(null);
   const multiplier = sessionMultiplier;
 
   useEffect(() => {
-    turboBonusRef.current = turboBonus;
-  }, [turboBonus]);
+    const activeTurbo = isBlacklightSession ? true : turboBonus;
+    turboBonusRef.current = activeTurbo;
+    if (isBlacklightSession && !turboBonus) {
+      setTurboBonus(true);
+    }
+  }, [turboBonus, isBlacklightSession]);
+
+  useEffect(() => {
+    const enabled = Boolean(isOpen && (isBlacklightSession || turboBonus));
+    onBlacklightChangeRef.current?.(enabled);
+    return () => {
+      onBlacklightChangeRef.current?.(false);
+    };
+  }, [isOpen, isBlacklightSession, turboBonus]);
 
   const rollTape = useMemo(() => {
     const list = FREE_SPINS_CONFIG.symbols;
@@ -278,7 +303,7 @@ export default function FreeSpinsScreen({
     spinsLeftRef.current = Math.max(0, serverSpins.length - (frameIdx + 1));
     setSpinsRemaining(spinsLeftRef.current);
 
-    const isFast = turboBonusRef.current;
+    const isFast = turboBonusRef.current || isBlacklightSession;
     const fallbackSym = FREE_SPINS_CONFIG.symbols[FREE_SPINS_CONFIG.symbols.length - 1];
     const nextGrid = (frame.grid || []).map((col) =>
       col.map((id) => symbolById.get(id) || fallbackSym)
@@ -289,8 +314,8 @@ export default function FreeSpinsScreen({
       setSessionMultiplier(frame.multiplier);
     }
 
-    const stopDelays = isFast ? [80, 130, 180, 230, 280] : [160, 240, 320, 400, 480];
-    const evalDelay = isFast ? 310 : 520;
+    const stopDelays = isFast ? [65, 110, 155, 200, 245] : [160, 240, 320, 400, 480];
+    const evalDelay = isFast ? 265 : 520;
 
     stopDelays.forEach((delay, colIdx) => {
       const stopTm = setTimeout(() => {
@@ -336,6 +361,12 @@ export default function FreeSpinsScreen({
 
       if (triggeredSubBonus) {
         setSubBonusEvent(triggeredSubBonus);
+        if (triggeredSubBonus.type === 'blacklight_spin_upgrade') {
+          totalAwardedRef.current = serverSpins.length;
+          setTotalSpinsAwarded(serverSpins.length);
+          spinsLeftRef.current = Math.max(0, serverSpins.length - serverSpinIdxRef.current);
+          setSpinsRemaining(spinsLeftRef.current);
+        }
         triggerStageImpact();
         try {
           soundEngine.playThunderStrike?.();
@@ -456,7 +487,7 @@ export default function FreeSpinsScreen({
       }
     }, evalDelay);
     spinTimeoutsRef.current.push(evalTm);
-  }, [isSC, betAmount, symbolById, triggerStageImpact]);
+  }, [isSC, betAmount, symbolById, triggerStageImpact, isBlacklightSession]);
 
   executeAutoSpinRef.current = executeAutoSpin;
 
@@ -466,9 +497,11 @@ export default function FreeSpinsScreen({
     onCompleteRef.current?.({
       totalWin: meta?.totalWin ?? 0,
       balance: meta?.balance ?? null,
-      mode: 'free_spins',
+      currency: meta?.currency || currencyMode,
+      mode: isBlacklightSession ? 'blacklight_turbo' : 'free_spins',
+      totalSpinsPlayed: totalAwardedRef.current,
     });
-  }, []);
+  }, [currencyMode, isBlacklightSession]);
 
   // Resolve server-authoritative Free Spins payload once on open, then animate each server spin frame.
   useEffect(() => {
@@ -487,6 +520,10 @@ export default function FreeSpinsScreen({
     hasStartedRef.current = true;
 
     let cancelled = false;
+    const resolveMode = isBlacklightSession ? 'blacklight_turbo' : 'free_spins';
+    const baseMult = isBlacklightSession
+      ? (BLACKLIGHT_FREE_SPINS_CONFIG.winMultiplier || 3)
+      : (FREE_SPINS_CONFIG.winMultiplier || 2);
     spinsLeftRef.current = initialSpins;
     totalAwardedRef.current = initialSpins;
     isSpinningRef.current = false;
@@ -494,11 +531,15 @@ export default function FreeSpinsScreen({
     winStreakRef.current = 0;
     subBonusesTriggeredRef.current = 0;
     nestedPortalUnlockedRef.current = false;
-    sessionMultiplierRef.current = FREE_SPINS_CONFIG.winMultiplier || 2;
+    sessionMultiplierRef.current = baseMult;
     serverSpinsRef.current = [];
     serverSpinIdxRef.current = 0;
     serverBonusMetaRef.current = null;
 
+    if (isBlacklightSession) {
+      turboBonusRef.current = true;
+      setTurboBonus(true);
+    }
     setSpinsRemaining(initialSpins);
     setTotalSpinsAwarded(initialSpins);
     setTotalAccumulatedWin(0);
@@ -507,7 +548,7 @@ export default function FreeSpinsScreen({
     setWinStreak(0);
     setSubBonusEvent(null);
     setNestedPortalUnlocked(false);
-    setSessionMultiplier(FREE_SPINS_CONFIG.winMultiplier || 2);
+    setSessionMultiplier(baseMult);
     setIsCompleted(false);
     setCollectCountdown(2);
     setCountdown(1);
@@ -519,15 +560,22 @@ export default function FreeSpinsScreen({
         return;
       }
       try {
-        const res = await api.resolveBonus(bonusSessionId, { mode: 'free_spins' });
+        const res = await api.resolveBonus(bonusSessionId, { mode: resolveMode });
         if (cancelled) return;
         const b = res?.bonus;
         const frames = b?.result?.spins || [];
-        serverBonusMetaRef.current = { totalWin: b?.totalWin ?? 0, balance: b?.balance ?? null };
+        const firstMult = frames[0]?.multiplier || baseMult;
+        serverBonusMetaRef.current = {
+          totalWin: b?.totalWin ?? 0,
+          balance: b?.balance ?? null,
+          currency: b?.currency || currencyMode,
+        };
         serverSpinsRef.current = frames;
         serverSpinIdxRef.current = 0;
         spinsLeftRef.current = frames.length;
         totalAwardedRef.current = frames.length;
+        sessionMultiplierRef.current = firstMult;
+        setSessionMultiplier(firstMult);
         setSpinsRemaining(frames.length);
         setTotalSpinsAwarded(frames.length);
 
@@ -535,7 +583,7 @@ export default function FreeSpinsScreen({
           if (cancelled) return;
           setCountdown(0);
           executeAutoSpinRef.current?.();
-        }, 650);
+        }, isBlacklightSession ? 450 : 650);
       } catch (e) {
         if (!cancelled) {
           onCompleteRef.current?.({ totalWin: 0, balance: null, error: e?.message || 'Unable to verify bonus round.' });
@@ -548,7 +596,7 @@ export default function FreeSpinsScreen({
       if (launchTm) clearTimeout(launchTm);
       if (autoLoopTimerRef.current) clearTimeout(autoLoopTimerRef.current);
     };
-  }, [isOpen, bonusSessionId, initialSpins, clearAllSpinTimeouts]);
+  }, [isOpen, bonusSessionId, initialSpins, isBlacklightSession, currencyMode, clearAllSpinTimeouts]);
 
   // Automatic Collect Countdown when Free Spins Complete (Snappy 2s countdown)
   useEffect(() => {
@@ -575,7 +623,25 @@ export default function FreeSpinsScreen({
   const hasWinningHighlight = winningCells.size > 0;
 
   return (
-    <div className={`free-spins-stage-container ${stageShake ? 'fs-stage-impact-shake' : ''}`}>
+    <div
+      className={`free-spins-stage-container ${stageShake ? 'fs-stage-impact-shake' : ''} ${
+        isBlacklightActive ? 'fs-blacklight-active' : ''
+      }`}
+    >
+      {/* Blacklight UV Neon Dripping Curtain & Cosmic Glow Field */}
+      {isBlacklightActive && (
+        <div className="fs-blacklight-field" aria-hidden="true">
+          <div className="fs-blacklight-drip-bar">
+            {Array.from({ length: 14 }, (_, i) => (
+              <span key={i} className={`fs-blacklight-drip drip-${(i % 6) + 1}`} />
+            ))}
+          </div>
+          <div className="fs-blacklight-orb orb-uv-1" />
+          <div className="fs-blacklight-orb orb-uv-2" />
+          <div className="fs-blacklight-orb orb-uv-3" />
+        </div>
+      )}
+
       {/* Background Animated Rays & Stars */}
       <img
         src="/assets/psd/fx_rays.png"
@@ -602,20 +668,35 @@ export default function FreeSpinsScreen({
         <div className="fs-brand-tag">
           <Flame size={20} className="fs-flame-icon" />
           <div className="fs-title-group">
-            <h2 className="fs-title">{FREE_SPINS_CONFIG.title}</h2>
-            <p className="fs-subtitle">{FREE_SPINS_CONFIG.subTitle}</p>
+            <h2 className="fs-title">
+              {isBlacklightActive ? BLACKLIGHT_FREE_SPINS_CONFIG.title : FREE_SPINS_CONFIG.title}
+            </h2>
+            <p className="fs-subtitle">
+              {isBlacklightActive ? BLACKLIGHT_FREE_SPINS_CONFIG.subTitle : FREE_SPINS_CONFIG.subTitle}
+            </p>
           </div>
           <button
             type="button"
-            className={`bonus-autoplay-toggle-pill ${turboBonus ? 'autoplay-on' : 'autoplay-off'}`}
+            className={`bonus-autoplay-toggle-pill ${isBlacklightActive ? 'autoplay-on' : 'autoplay-off'}`}
             onClick={() => {
-              soundEngine.playButtonClick?.(680);
+              soundEngine.playButtonClick?.(isBlacklightActive ? 880 : 680);
+              if (isBlacklightSession) return;
               setTurboBonus((prev) => !prev);
             }}
-            title="Toggle 2× Hyper-Speed Bonus Spins"
+            title={
+              isBlacklightSession
+                ? 'UV Blacklight Turbo Speed Locked ON for this bonus!'
+                : 'Toggle Turbo Speed + Blacklight UV Mode'
+            }
           >
             <FastForward size={14} />
-            <span>{turboBonus ? '⚡ 2× HYPER SPEED: ON' : '⚡ 2× HYPER SPEED'}</span>
+            <span>
+              {isBlacklightSession
+                ? '⚡ UV BLACKLIGHT TURBO: LOCKED'
+                : turboBonus
+                ? '⚡ TURBO + BLACKLIGHT: ON'
+                : '⚡ TURBO BLACKLIGHT'}
+            </span>
           </button>
         </div>
 
@@ -1004,10 +1085,16 @@ export default function FreeSpinsScreen({
               >
                 <div className="fs-intro-content">
                   <Flame size={48} className="intro-flame-icon" />
-                  <h3 className="intro-title">LAUNCHING SOLAR FREE SPINS!</h3>
+                  <h3 className="intro-title">
+                    {isBlacklightActive
+                      ? 'ENTERING UV BLACKLIGHT TURBO MODE!'
+                      : 'LAUNCHING SOLAR FREE SPINS!'}
+                  </h3>
                   <div className="intro-countdown-num">{countdown}</div>
                   <p className="intro-sub">
-                    {initialSpins} FAST FREE SPINS • {multiplier}× MULTIPLIER • EXPLODING WINS!
+                    {isBlacklightActive
+                      ? `${initialSpins} TURBO BLACKLIGHT SPINS • ${multiplier}× UV MULTIPLIER • NEON OVERDRIVE!`
+                      : `${initialSpins} FAST FREE SPINS • ${multiplier}× MULTIPLIER • EXPLODING WINS!`}
                   </p>
                 </div>
               </div>

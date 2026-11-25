@@ -53,6 +53,7 @@ import {
 } from './config/slotConfig';
 import { SWEEPSTAKES_CONFIG } from './config/sweepstakesConfig';
 import { api, ApiError, sessionStore } from './services/cashierApi';
+import { probeSilentDeviceGeo, verifyDeviceGeoInteractive } from './services/geoSensor';
 import { soundEngine } from './audio/soundEngine';
 import SplashScreen from './components/SplashScreen';
 import WinCelebrationSplash from './components/WinCelebrationSplash';
@@ -312,6 +313,15 @@ export default function App() {
   const [authModalReason, setAuthModalReason] = useState('spin_required');
   const [entertainmentOnly, setEntertainmentOnly] = useState(true);
   const [scPlayEnabled, setScPlayEnabled] = useState(false);
+  const [geoStatus, setGeoStatus] = useState({
+    scAllowed: true,
+    blocked: false,
+    state: null,
+    country: null,
+    reason: null,
+    source: null,
+    message: null,
+  });
   const [currencyMode, setCurrencyMode] = useState('GC');
   const [goldCoins, setGoldCoins] = useState(0);
   const [sweepsCoins, setSweepsCoins] = useState(0);
@@ -572,7 +582,15 @@ export default function App() {
   const [celestialBonusOpen, setCelestialBonusOpen] = useState(false);
   const [celestialBonusBet, setCelestialBonusBet] = useState(15);
   const [freeSpinsOpen, setFreeSpinsOpen] = useState(false);
+  const [freeSpinsMode, setFreeSpinsMode] = useState('free_spins');
   const [freeSpinsCount, setFreeSpinsCount] = useState(10);
+  const [blacklightModeActive, setBlacklightModeActive] = useState(false);
+  useEffect(() => {
+    document.body.classList.toggle('uv-blacklight-body', blacklightModeActive);
+    return () => {
+      document.body.classList.remove('uv-blacklight-body');
+    };
+  }, [blacklightModeActive]);
   const [guardianAction, setGuardianAction] = useState(false);
   // Guardian eye blink runs on a pure CSS animation cycle (no React state / re-renders).
   // Dynamic 5-Tier Guardian Progressive Escalation System:
@@ -855,34 +873,6 @@ export default function App() {
     }
   }, [triggerAnubisPowerUp, triggerBastetPowerUp, triggerGuardianClimax]);
 
-  const handleStartFreeSpinsFromGuardians = useCallback(() => {
-    setGuardianBonusCelebrationOpen(false);
-    setMajorIlluminationActive(false);
-    if (!pendingBonusTrigger?.sessionId) return;
-    setAutoPlayCount(0);
-    setFreeSpinsSessionId(pendingBonusTrigger.sessionId);
-    setFreeSpinsCount(pendingBonusTrigger.initialSpins || 6);
-    setFreeSpinsOpen(true);
-    soundEngine.playBonusTrigger?.();
-  }, [pendingBonusTrigger]);
-
-  const handleEnterBonusVaultFromGuardians = useCallback(() => {
-    setGuardianBonusCelebrationOpen(false);
-    setMajorIlluminationActive(false);
-    if (!pendingBonusTrigger?.sessionId) return;
-    setAutoPlayCount(0);
-    setBonusSession({
-      sessionId: pendingBonusTrigger.sessionId,
-      triggerReason: pendingBonusTrigger.triggerReason || 'Guardian Apex Overcharge 3D Vault',
-      initialPicks: pendingBonusTrigger.initialPicks || 5,
-      wheelSpins: pendingBonusTrigger.wheelSpins || 3,
-      startingMultiplier: pendingBonusTrigger.startingMultiplier || 2,
-      scatterWinCoins: 0,
-      defaultGame: pendingBonusTrigger.defaultGame || 'doors',
-    });
-    soundEngine.playBonusTrigger?.();
-  }, [pendingBonusTrigger]);
-
   const [guardianMartialMove, setGuardianMartialMove] = useState(null);
   const [guardianStrikeEvent, setGuardianStrikeEvent] = useState(null);
   const landedSymbolsByColRef = useRef([null, null, null, null, null]);
@@ -998,6 +988,51 @@ export default function App() {
     soundEngine.playBonusTrigger?.();
   }, [pendingBonusTrigger, currentBet]);
 
+  const handleStartFreeSpinsFromGuardians = useCallback(() => {
+    setGuardianBonusCelebrationOpen(false);
+    setMajorIlluminationActive(false);
+    if (!pendingBonusTrigger?.sessionId) return;
+    setAutoPlayCount(0);
+    setFreeSpinsSessionId(pendingBonusTrigger.sessionId);
+    setFreeSpinsMode('free_spins');
+    setFreeSpinsCount(pendingBonusTrigger.initialSpins || 8);
+    setBlacklightModeActive(false);
+    setFreeSpinsOpen(true);
+    soundEngine.playBonusTrigger?.();
+  }, [pendingBonusTrigger]);
+
+  const handleStartBlacklightFromGuardians = useCallback(() => {
+    setGuardianBonusCelebrationOpen(false);
+    setMajorIlluminationActive(false);
+    if (!pendingBonusTrigger?.sessionId) return;
+    setAutoPlayCount(0);
+    setFreeSpinsSessionId(pendingBonusTrigger.sessionId);
+    setFreeSpinsMode('blacklight_turbo');
+    setFreeSpinsCount(pendingBonusTrigger.blacklightSpins || 10);
+    setBlacklightModeActive(true);
+    setFreeSpinsOpen(true);
+    soundEngine.playBonusTrigger?.();
+  }, [pendingBonusTrigger]);
+
+  const handleEnterBonusVaultFromGuardians = useCallback(() => {
+    setGuardianBonusCelebrationOpen(false);
+    setMajorIlluminationActive(false);
+    if (!pendingBonusTrigger?.sessionId) return;
+    setAutoPlayCount(0);
+    setBonusSession({
+      sessionId: pendingBonusTrigger.sessionId,
+      currency: pendingBonusTrigger.currency || currencyMode,
+      bet: pendingBonusTrigger.bet || currentBet,
+      triggerReason: pendingBonusTrigger.triggerReason || 'Guardian Apex Overcharge 3D Vault',
+      initialPicks: pendingBonusTrigger.initialPicks || 5,
+      wheelSpins: pendingBonusTrigger.wheelSpins || 3,
+      startingMultiplier: pendingBonusTrigger.startingMultiplier || 2,
+      scatterWinCoins: 0,
+      defaultGame: pendingBonusTrigger.defaultGame || 'doors',
+    });
+    soundEngine.playBonusTrigger?.();
+  }, [pendingBonusTrigger, currencyMode, currentBet]);
+
   // Authoritative Server Synchronization: loads user, wallet balance, progression, VIP & active bonus session.
   // Zero localStorage trust — server SQLite ledger is the single source of truth.
   const syncFromServer = useCallback(async () => {
@@ -1018,10 +1053,27 @@ export default function App() {
       const st = stateRes?.state || null;
       setCurrentUser(u);
       applyServerBalance(st?.balance || meRes?.balance);
-      if (typeof meRes?.entertainmentOnly === 'boolean') setEntertainmentOnly(meRes.entertainmentOnly);
-      if (typeof meRes?.scPlayEnabled === 'boolean') {
-        setScPlayEnabled(meRes.scPlayEnabled);
-        if (!meRes.scPlayEnabled) setCurrencyMode('GC');
+      const resolvedEntertainmentOnly =
+        typeof meRes?.entertainmentOnly === 'boolean'
+          ? meRes.entertainmentOnly
+          : typeof st?.entertainmentOnly === 'boolean'
+          ? st.entertainmentOnly
+          : null;
+      const resolvedScPlayEnabled =
+        typeof meRes?.scPlayEnabled === 'boolean'
+          ? meRes.scPlayEnabled
+          : typeof st?.scPlayEnabled === 'boolean'
+          ? st.scPlayEnabled
+          : null;
+      if (resolvedEntertainmentOnly !== null) setEntertainmentOnly(resolvedEntertainmentOnly);
+      if (resolvedScPlayEnabled !== null) {
+        setScPlayEnabled(resolvedScPlayEnabled);
+        if (!resolvedScPlayEnabled) setCurrencyMode('GC');
+      }
+      const resolvedGeo = meRes?.geo || st?.geo || null;
+      if (resolvedGeo) {
+        setGeoStatus(resolvedGeo);
+        if (resolvedGeo.scAllowed === false) setCurrencyMode('GC');
       }
       if (st) {
         setBonusMeter(st.bonusMeter ?? 0);
@@ -1036,7 +1088,27 @@ export default function App() {
           setVipProg({ ...st.vip, dailyStreak: st.dailyStreak || 0 });
         }
         setPendingBonusTrigger(st.activeBonusSession || null);
+        if (st.activeBonusSession?.sessionId) {
+          if (
+            st.activeBonusSession.currency === 'SC' &&
+            resolvedScPlayEnabled !== false &&
+            resolvedGeo?.scAllowed !== false
+          ) {
+            setCurrencyMode('SC');
+          }
+          setStatusMessage(
+            `UNCLAIMED ${st.activeBonusSession.currency || 'GC'} BONUS READY — TAP THE COLLECTOR METER TO RESUME!`
+          );
+        }
       }
+      probeSilentDeviceGeo()
+        .then((geoRes) => {
+          if (geoRes?.geo) {
+            setGeoStatus(geoRes.geo);
+            if (geoRes.geo.scAllowed === false) setCurrencyMode('GC');
+          }
+        })
+        .catch(() => {});
       return meRes;
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -1073,6 +1145,10 @@ export default function App() {
         setScPlayEnabled(data.scPlayEnabled);
         if (!data.scPlayEnabled) setCurrencyMode('GC');
       }
+      if (data.geo) {
+        setGeoStatus(data.geo);
+        if (data.geo.scAllowed === false) setCurrencyMode('GC');
+      }
     },
     [applyServerBalance]
   );
@@ -1088,6 +1164,18 @@ export default function App() {
         if (typeof d?.scPlayEnabled === 'boolean') {
           setScPlayEnabled(d.scPlayEnabled);
           if (!d.scPlayEnabled) setCurrencyMode('GC');
+        }
+        if (d?.geo) {
+          setGeoStatus(d.geo);
+          if (d.geo.scAllowed === false) setCurrencyMode('GC');
+        }
+      })
+      .catch(() => {});
+    probeSilentDeviceGeo()
+      .then((geoRes) => {
+        if (geoRes?.geo) {
+          setGeoStatus(geoRes.geo);
+          if (geoRes.geo.scAllowed === false) setCurrencyMode('GC');
         }
       })
       .catch(() => {});
@@ -1663,13 +1751,20 @@ export default function App() {
     }
 
     // Server-Issued Bonus Round Launchers (only triggered by server bonus_sessions rows)
-    if (bonusTrigger?.type === 'free_spins') {
+    if (bonusTrigger?.type === 'free_spins' || bonusTrigger?.type === 'blacklight_turbo') {
+      const isBl = bonusTrigger.type === 'blacklight_turbo';
       setAutoPlayCount(0);
       setTimeout(() => {
         soundEngine.playBonusTrigger();
-        setStatusMessage(`🌟 BONUS UNLOCKED: ${bonusTrigger.triggerReason || 'SOLAR FREE SPINS'}!`);
+        setStatusMessage(
+          isBl
+            ? `UV BLACKLIGHT TURBO UNLOCKED: ${bonusTrigger.triggerReason || `${bonusTrigger.initialSpins || 5} TURBO SPINS`}!`
+            : `🌟 BONUS UNLOCKED: ${bonusTrigger.triggerReason || 'SOLAR FREE SPINS'}!`
+        );
         setFreeSpinsSessionId(bonusTrigger.sessionId);
-        setFreeSpinsCount(bonusTrigger.initialSpins || 10);
+        setFreeSpinsMode(isBl ? 'blacklight_turbo' : 'free_spins');
+        setFreeSpinsCount(bonusTrigger.initialSpins || (isBl ? 5 : 10));
+        setBlacklightModeActive(isBl);
         setFreeSpinsOpen(true);
       }, 900);
     } else if (bonusTrigger?.type === 'celestial_overload') {
@@ -1695,6 +1790,8 @@ export default function App() {
           setStatusMessage(`👑 BONUS UNLOCKED: ${bonusTrigger.triggerReason || '3D ROYAL BONUS CHAMBER'}!`);
           setBonusSession({
             sessionId: bonusTrigger.sessionId,
+            currency: bonusTrigger.currency || s.currency || currencyMode,
+            bet: bonusTrigger.bet || spinBet || currentBet,
             triggerReason: bonusTrigger.triggerReason || BONUS_CONFIG.meterTriggerName,
             initialPicks: bonusTrigger.initialPicks || 3,
             wheelSpins: bonusTrigger.wheelSpins || 1,
@@ -1776,6 +1873,8 @@ export default function App() {
     if (!pendingBonusTrigger?.sessionId) return;
     setBonusSession({
       sessionId: pendingBonusTrigger.sessionId,
+      currency: pendingBonusTrigger.currency || currencyMode,
+      bet: pendingBonusTrigger.bet || currentBet,
       triggerReason: pendingBonusTrigger.triggerReason || BONUS_CONFIG.meterTriggerName,
       initialPicks: pendingBonusTrigger.initialPicks || 5,
       wheelSpins: pendingBonusTrigger.wheelSpins || 3,
@@ -1791,6 +1890,8 @@ export default function App() {
       if (pendingBonusTrigger.defaultGame && pendingBonusTrigger.defaultGame !== 'doors') {
         setBonusSession({
           sessionId: pendingBonusTrigger.sessionId,
+          currency: pendingBonusTrigger.currency || currencyMode,
+          bet: pendingBonusTrigger.bet || currentBet,
           triggerReason: pendingBonusTrigger.triggerReason || BONUS_CONFIG.meterTriggerName,
           initialPicks: pendingBonusTrigger.initialPicks || 3,
           wheelSpins: pendingBonusTrigger.wheelSpins || 1,
@@ -1806,9 +1907,12 @@ export default function App() {
       setCelestialSessionId(pendingBonusTrigger.sessionId);
       setCelestialBonusBet(pendingBonusTrigger.bet || currentBet || 15);
       setCelestialBonusOpen(true);
-    } else if (pendingBonusTrigger?.type === 'free_spins') {
+    } else if (pendingBonusTrigger?.type === 'free_spins' || pendingBonusTrigger?.type === 'blacklight_turbo') {
+      const isBl = pendingBonusTrigger.type === 'blacklight_turbo';
       setFreeSpinsSessionId(pendingBonusTrigger.sessionId);
-      setFreeSpinsCount(pendingBonusTrigger.initialSpins || 10);
+      setFreeSpinsMode(isBl ? 'blacklight_turbo' : 'free_spins');
+      setFreeSpinsCount(pendingBonusTrigger.initialSpins || (isBl ? 5 : 10));
+      setBlacklightModeActive(isBl);
       setFreeSpinsOpen(true);
     } else if (pendingBonusTrigger?.type === 'guardian_climax') {
       setGuardianBonusCelebrationOpen(true);
@@ -1833,7 +1937,7 @@ export default function App() {
       return;
     }
 
-    const isSC = currencyMode === 'SC';
+    const isSC = (payload?.currency || currencyMode) === 'SC';
     const bigWinThreshold = Math.max(currentBet, currentLineBet * 15) * 15;
     const cleanWon = isSC ? Number(totalBonusCoins.toFixed(2)) : Math.round(totalBonusCoins);
     setLastWinCoins(cleanWon);
@@ -1857,6 +1961,8 @@ export default function App() {
   const handleCompleteFreeSpins = (payload) => {
     setFreeSpinsOpen(false);
     setFreeSpinsSessionId(null);
+    setFreeSpinsMode('free_spins');
+    setBlacklightModeActive(false);
     setPendingBonusTrigger(null);
 
     const totalBonusWon = typeof payload === 'object' && payload !== null ? Number(payload.totalWin || 0) : 0;
@@ -1869,7 +1975,7 @@ export default function App() {
       return;
     }
 
-    const isSC = currencyMode === 'SC';
+    const isSC = (payload?.currency || currencyMode) === 'SC';
     const bigWinThreshold = Math.max(currentBet, currentLineBet * 15) * 15;
     const cleanWon = isSC ? Number(totalBonusWon.toFixed(2)) : Math.round(totalBonusWon);
 
@@ -1904,7 +2010,11 @@ export default function App() {
 
     if (addedGC > 0) {
       soundEngine.playWin(true);
-      setFloatingWinText('+' + addedGC.toLocaleString() + ' GC!');
+      setFloatingWinText(
+        creditedSC > 0
+          ? `+${addedGC.toLocaleString()} GC & +${Number.isInteger(creditedSC) ? creditedSC : creditedSC.toFixed(2)} SC!`
+          : `+${addedGC.toLocaleString()} GC!`
+      );
       setFloatingWinKey((k) => k + 1);
       triggerCabinetImpact('win');
       setStatusMessage(
@@ -2000,6 +2110,13 @@ export default function App() {
         setCurrencyMode('GC');
         effectiveCurrency = 'GC';
         setStatusMessage('PLAYING WITH SOCIAL GOLD COINS (GC) — SWEEPS COIN PLAY IS NOT ENABLED YET.');
+      } else if (effectiveCurrency === 'SC' && geoStatus?.scAllowed === false) {
+        setCurrencyMode('GC');
+        effectiveCurrency = 'GC';
+        setStatusMessage(
+          geoStatus?.message ||
+            'SWEEPS COINS UNAVAILABLE IN THIS LOCATION — PLAYING GOLD COINS (GC) SOCIAL MODE.'
+        );
       }
       const isSC = effectiveCurrency === 'SC';
       const liveSC = sweepsCoinsRef.current ?? sweepsCoins;
@@ -2125,6 +2242,17 @@ export default function App() {
             setScPlayEnabled(false);
             setCurrencyMode('GC');
             setStatusMessage(err.message || 'Sweeps Coin play is not enabled yet. Switched to Gold Coins.');
+          } else if (err.code === 'RESTRICTED_JURISDICTION') {
+            setAutoPlayCount(0);
+            isHoldingSpinRef.current = false;
+            setCurrencyMode('GC');
+            setGeoStatus((prev) => ({
+              ...(prev || {}),
+              scAllowed: false,
+              blocked: true,
+              message: err.message || prev?.message || 'Sweeps Coin mode is restricted in your location. Switched to Gold Coins (GC).',
+            }));
+            setStatusMessage(`🛡️ ${err.message || 'Sweeps Coin mode is restricted here. Switched to Gold Coins (GC).'}`);
           } else if (err.code === 'SELF_EXCLUDED' || err.code === 'ACCOUNT_RESTRICTED') {
             setAutoPlayCount(0);
             isHoldingSpinRef.current = false;
@@ -2616,8 +2744,55 @@ export default function App() {
     }
   };
 
+  const handleSwitchToSC = useCallback(async () => {
+    soundEngine.playButtonClick(880);
+    if (!currentUser) {
+      setAuthModalReason('sc_toggle');
+      setAuthModalOpen(true);
+      return;
+    }
+    if (entertainmentOnly || !scPlayEnabled) {
+      setStatusMessage(
+        'ENTERTAINMENT MODE ACTIVE — PLAYING WITH GOLD COINS (GC). SWEEPS COIN PLAY IS CURRENTLY DISABLED BY SERVER POLICY.'
+      );
+      return;
+    }
+    if (geoStatus?.scAllowed === false) {
+      setCurrencyMode('GC');
+      setStatusMessage(
+        geoStatus?.message ||
+          'SWEEPS COINS UNAVAILABLE IN YOUR JURISDICTION — PLAYING GOLD COINS (GC) SOCIAL MODE.'
+      );
+      return;
+    }
+    const geoCheck = await verifyDeviceGeoInteractive();
+    if (geoCheck?.geo) {
+      setGeoStatus(geoCheck.geo);
+      if (geoCheck.geo.scAllowed === false) {
+        setCurrencyMode('GC');
+        setStatusMessage(
+          geoCheck.geo.message ||
+            'LOCATION CHECK FAILED FOR SWEEPS MODE — PLAYING GOLD COINS (GC) SOCIAL MODE.'
+        );
+        return;
+      }
+    }
+    setCurrencyMode('SC');
+    if ((sweepsCoinsRef.current ?? sweepsCoins) < 0.25) {
+      setStatusMessage('OUT OF SWEEPS COINS! REFILL GOLD COINS TO CLAIM FREE BONUS SC.');
+      setLowBalanceOfferOpen(true);
+      lastLowBalanceOfferTimeRef.current = Date.now();
+    } else {
+      setStatusMessage('SWITCHED TO SWEEPS COINS (SC) • SERVER-VERIFIED PROMOTIONAL PLAY!');
+    }
+  }, [currentUser, entertainmentOnly, scPlayEnabled, geoStatus, sweepsCoins]);
+
   return (
-    <div className={`casino-app-root theme-${currentTheme.id} ${isTabletopPosture ? 'tabletop-posture-active' : ''}`}>
+    <div
+      className={`casino-app-root theme-${currentTheme.id} ${isTabletopPosture ? 'tabletop-posture-active' : ''} ${
+        blacklightModeActive ? 'blacklight-mode-active' : ''
+      }`}
+    >
       {/* Welcome Screen */}
       {showSplash && (
         <SplashScreen
@@ -2801,38 +2976,20 @@ export default function App() {
 
             <button
               className={`mode-switch-btn sc-mode ${currencyMode === 'SC' ? 'active' : ''}`}
-              onClick={() => {
-                soundEngine.playButtonClick(880);
-                if (!currentUser) {
-                  setAuthModalReason('sc_toggle');
-                  setAuthModalOpen(true);
-                  return;
-                }
-                if (entertainmentOnly || !scPlayEnabled) {
-                  setStatusMessage(
-                    'ENTERTAINMENT MODE ACTIVE — PLAYING WITH GOLD COINS (GC). SWEEPS COIN PLAY IS CURRENTLY DISABLED BY SERVER POLICY.'
-                  );
-                  return;
-                }
-                setCurrencyMode('SC');
-                if (sweepsCoins < 0.25) {
-                  setStatusMessage(
-                    'OUT OF SWEEPS COINS! REFILL GOLD COINS TO CLAIM FREE BONUS SC.'
-                  );
-                  setLowBalanceOfferOpen(true);
-                  lastLowBalanceOfferTimeRef.current = Date.now();
-                } else {
-                  setStatusMessage(
-                    'SWITCHED TO SWEEPS COINS (SC) • SERVER-VERIFIED PROMOTIONAL PLAY!'
-                  );
-                }
-              }}
+              title={
+                geoStatus?.scAllowed === false
+                  ? geoStatus?.message || 'Sweeps Coin mode unavailable in your location — Gold Coins (GC) active'
+                  : 'Switch to Sweeps Coins (SC) Promotional Play'
+              }
+              onClick={handleSwitchToSC}
             >
               <div className="mode-btn-content">
                 <div className="mode-label-row">
                   <span className="mode-badge-dot green" />
                   <span className="mode-name">SWEEPS COINS</span>
-                  <span className="mode-prize-tag">REAL PRIZES</span>
+                  <span className="mode-prize-tag">
+                    {geoStatus?.scAllowed === false ? 'GC ONLY' : 'REAL PRIZES'}
+                  </span>
                 </div>
                 <div className="mode-bal-val">
                   ${sweepsCoins.toFixed(2)} <span className="curr-unit">SC</span>
@@ -4451,10 +4608,12 @@ export default function App() {
           <GuardianBonusCelebrationModal
             isOpen={guardianBonusCelebrationOpen}
             onStartFreeSpins={handleStartFreeSpinsFromGuardians}
+            onStartBlacklightSpins={handleStartBlacklightFromGuardians}
             onEnterBonusVault={handleEnterBonusVaultFromGuardians}
             onLaunchCelestialOverload={() => handleLaunchCelestialOverload(0)}
             onClose={() => setGuardianBonusCelebrationOpen(false)}
-            initialSpins={6}
+            initialSpins={pendingBonusTrigger?.initialSpins || 8}
+            blacklightSpins={pendingBonusTrigger?.blacklightSpins || 10}
           />
         )}
 
@@ -4462,11 +4621,10 @@ export default function App() {
         {bonusSession && (
           <BonusGameModal
             bonusSession={bonusSession}
-            currentBet={currentBet}
+            currentBet={bonusSession.bet || currentBet}
             coinValue={coinValue}
-            currencyMode={currencyMode}
+            currencyMode={bonusSession.currency || currencyMode}
             onCompleteBonus={handleCompleteBonus}
-            onLaunchCelestialOverload={handleLaunchCelestialOverload}
           />
         )}
 
@@ -4476,7 +4634,7 @@ export default function App() {
             isOpen={celestialBonusOpen}
             bonusSessionId={celestialSessionId}
             currentBet={celestialBonusBet}
-            currencyMode={currencyMode}
+            currencyMode={pendingBonusTrigger?.currency || currencyMode}
             onComplete={(payload) => {
               setCelestialBonusOpen(false);
               setCelestialSessionId(null);
@@ -4489,7 +4647,7 @@ export default function App() {
               if (payload?.error) {
                 setStatusMessage(payload.error);
               } else {
-                const isSC = currencyMode === 'SC';
+                const isSC = (payload?.currency || currencyMode) === 'SC';
                 const bigWinThreshold = Math.max(currentBet, currentLineBet * 15) * 15;
                 const cleanWin = isSC ? Number(totalWinCoins.toFixed(2)) : Math.round(totalWinCoins);
                 if (cleanWin > 0) {
@@ -4679,17 +4837,20 @@ export default function App() {
           />
         )}
 
-        {/* Automated Celestial Free Spins Bonus Stage (Server-Authoritative) */}
+        {/* Automated Celestial / UV Blacklight Turbo Free Spins Bonus Stage (Server-Authoritative) */}
         {freeSpinsOpen && (
           <FreeSpinsScreen
             isOpen={freeSpinsOpen}
             bonusSessionId={freeSpinsSessionId}
+            bonusMode={freeSpinsMode}
+            blacklightLocked={freeSpinsMode === 'blacklight_turbo'}
             initialSpins={freeSpinsCount}
-            betAmount={currentBet}
+            betAmount={pendingBonusTrigger?.bet || currentBet}
             coinValue={coinValue}
-            currencyMode={currencyMode}
-            linesCount={selectedLines}
-            lineBet={currentLineBet}
+            currencyMode={pendingBonusTrigger?.currency || currencyMode}
+            linesCount={pendingBonusTrigger?.lines || selectedLines}
+            lineBet={pendingBonusTrigger?.lineBet || currentLineBet}
+            onBlacklightChange={setBlacklightModeActive}
             onComplete={handleCompleteFreeSpins}
           />
         )}
@@ -4770,31 +4931,19 @@ export default function App() {
           <div
             className={`mobile-dock-bal-card ${String(currencyMode || 'gc').toLowerCase()}-mode-bal`}
             onClick={() => {
-              soundEngine.playButtonClick(currencyMode === 'GC' ? 880 : 660);
               if (currencyMode === 'GC') {
-                if (!currentUser) {
-                  setAuthModalReason('sc_toggle');
-                  setAuthModalOpen(true);
-                  return;
-                }
-                if (entertainmentOnly || !scPlayEnabled) {
-                  setStatusMessage('ENTERTAINMENT MODE ACTIVE — PLAYING WITH GOLD COINS (GC).');
-                  return;
-                }
-                setCurrencyMode('SC');
-                if (sweepsCoins < 0.25) {
-                  setStatusMessage('OUT OF SWEEPS COINS! REFILL GOLD COINS TO CLAIM FREE BONUS SC.');
-                  setLowBalanceOfferOpen(true);
-                  lastLowBalanceOfferTimeRef.current = Date.now();
-                } else {
-                  setStatusMessage('SWITCHED TO SWEEPS COINS (SC) • SERVER-VERIFIED PROMOTIONAL PLAY!');
-                }
+                handleSwitchToSC();
               } else {
+                soundEngine.playButtonClick(660);
                 setCurrencyMode('GC');
                 setStatusMessage('SWITCHED TO GOLD COINS (GC) • PURE CASINO SOCIAL PLAY!');
               }
             }}
-            title="Tap to switch between Gold Coins (GC) and Sweeps Coins (SC)"
+            title={
+              geoStatus?.scAllowed === false
+                ? geoStatus?.message || 'Gold Coins (GC) social mode active in this region'
+                : 'Tap to switch between Gold Coins (GC) and Sweeps Coins (SC)'
+            }
             role="button"
             tabIndex={0}
           >
@@ -4813,7 +4962,9 @@ export default function App() {
                 {currencyMode === 'SC' ? `$${sweepsCoins.toFixed(2)}` : goldCoins.toLocaleString()}
               </span>
               <span className="mobile-bal-badge">{currencyMode}</span>
-              <span className="mobile-bal-switch-hint">⇄ SWITCH</span>
+              <span className="mobile-bal-switch-hint">
+                {geoStatus?.scAllowed === false ? 'GC ONLY' : '⇄ SWITCH'}
+              </span>
             </div>
           </div>
 

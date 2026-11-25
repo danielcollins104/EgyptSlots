@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { AppError, bad, forbidden, newId, nowIso } from './ledger.js';
 import { US_STATES } from './config.js';
+import { evaluateGeoEligibility, lookupGeoFromCoords } from './geo.js';
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const DUMMY_PASSWORD_HASH = `scrypt$${'00'.repeat(16)}$${'00'.repeat(64)}`;
@@ -36,9 +37,7 @@ export class Accounts {
     }
     const st = String(state || '').toUpperCase();
     if (!US_STATES.includes(st)) throw bad('INVALID_STATE', 'A valid US state of residence is required.');
-    if (this.config.compliance.blockedStates.includes(st)) {
-      throw forbidden('RESTRICTED_JURISDICTION', `Sorry, this service is not available in ${st}. Please pick a different eligible US state.`);
-    }
+    const restrictedState = this.config.compliance.blockedStates.includes(st);
     const age = ageFromDob(dob);
     if (age === null) throw bad('INVALID_DOB', 'Date of birth must be YYYY-MM-DD.');
     if (age < this.config.compliance.minAge) throw forbidden('UNDERAGE', `You must be at least ${this.config.compliance.minAge}.`);
@@ -60,7 +59,7 @@ export class Accounts {
       if (/UNIQUE/.test(String(e.message))) throw new AppError(409, 'EMAIL_TAKEN', 'Registration could not be completed.');
       throw e;
     }
-    this.audit.record({ actorId: id, actorRole: 'PLAYER', action: 'USER_REGISTERED', targetType: 'user', targetId: id, ip });
+    this.audit.record({ actorId: id, actorRole: 'PLAYER', action: 'USER_REGISTERED', targetType: 'user', targetId: id, ip, details: { state: st, scRestrictedState: restrictedState } });
     return { user: this.publicUser(this.getUser(id)), ...this.createSession(id, ip) };
   }
 
@@ -160,17 +159,116 @@ export class Accounts {
     return { id: u.id, email: u.email, name: u.name, role: u.role, state: u.state, kycStatus: u.kyc_status, status: u.status };
   }
 
-  // ---- compliance gates ----------------------------------------------------
-  assertCanPlay(user) {
+  // ---- geo sensor & compliance gates ---------------------------------------
+  getSessionGeo(sessionTokenHash) {
+    if (!sessionTokenHash) return null;
+    const row = this.db.get('SELECT * FROM geo_checks WHERE session_token_hash = ?', sessionTokenHash);
+    if (!row) return null;
+    return {
+      country: row.country || null,
+      state: row.state || null,
+      inUs: Boolean(row.in_us),
+      source: row.source || 'device_gps',
+      blocked: Boolean(row.blocked),
+      updatedAt: row.updated_at,
+    };
+  }
+
+  verifyGeoCoordinates({ session = null, user = null, lat, lng, accuracy = null, edgeGeo = null, ip = null }) {
+    const lookup = lookupGeoFromCoords(lat, lng);
+    if (!lookup.valid) throw bad('INVALID_COORDS', 'Valid latitude and longitude are required.');
+    const blockedFlag = (Boolean(lookup.state && this.config.compliance.blockedStates.includes(lookup.state)) || !lookup.inUs) ? 1 : 0;
+    const deviceGeo = {
+      country: lookup.country,
+      state: lookup.state,
+      inUs: Boolean(lookup.inUs),
+      source: 'device_gps',
+      blocked: Boolean(blockedFlag),
+    };
+    if (session?.token_hash && user?.id) {
+      this.db.run(
+        `INSERT INTO geo_checks (session_token_hash, user_id, country, state, in_us, source, lat, lng, accuracy, blocked, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(session_token_hash) DO UPDATE SET
+           country = excluded.country, state = excluded.state, in_us = excluded.in_us,
+           lat = excluded.lat, lng = excluded.lng, accuracy = excluded.accuracy,
+           blocked = excluded.blocked, updated_at = excluded.updated_at`,
+        session.token_hash, user.id, lookup.country, lookup.state, lookup.inUs ? 1 : 0, 'device_gps',
+        Number(lat), Number(lng), accuracy != null && Number.isFinite(Number(accuracy)) ? Number(accuracy) : null,
+        blockedFlag, nowIso()
+      );
+      if (blockedFlag) {
+        this.audit.record({
+          actorId: user.id,
+          actorRole: user.role,
+          action: 'GEO_SENSOR_RESTRICTED',
+          targetType: 'user',
+          targetId: user.id,
+          ip,
+          details: { state: lookup.state, country: lookup.country, inUs: lookup.inUs },
+        });
+      }
+    }
+    const status = this.getJurisdictionStatus(user, { edgeGeo, deviceGeo });
+    return {
+      deviceGeo,
+      geo: status,
+      status,
+      scAllowed: Boolean(status.scAllowed),
+    };
+  }
+
+  getJurisdictionStatus(user = null, geo = null) {
+    const edgeGeo = geo && ('edgeGeo' in geo || 'deviceGeo' in geo) ? (geo.edgeGeo || null) : geo;
+    const deviceGeo = geo && ('edgeGeo' in geo || 'deviceGeo' in geo) ? (geo.deviceGeo || null) : null;
+    return evaluateGeoEligibility({
+      user,
+      edgeGeo,
+      deviceGeo,
+      blockedStates: this.config.compliance.blockedStates,
+      entertainmentOnly: Boolean(this.config.store?.entertainmentOnly),
+      scPlayEnabled: Boolean(this.config.game?.scPlayEnabled),
+    });
+  }
+
+  assertCanPlay(user, { currency = 'GC', geo = null } = {}) {
     if (user.status !== 'active') throw forbidden('ACCOUNT_RESTRICTED', 'Account is restricted.');
     if (user.self_excluded_until && user.self_excluded_until > nowIso()) throw forbidden('SELF_EXCLUDED', 'Self-exclusion is active.');
-    if (user.role === 'PLAYER' && this.config.compliance.blockedStates.includes(user.state)) {
-      throw forbidden('RESTRICTED_JURISDICTION', `Not available in ${user.state}. Please pick a different eligible US state in your account settings.`);
+    if (currency === 'SC') {
+      this.assertCanPlaySc(user, geo);
     }
   }
-  assertCanPurchase(user) { this.assertCanPlay(user); }
-  assertCanRedeem(user) {
-    this.assertCanPlay(user);
+
+  assertCanPlaySc(user, geo = null) {
+    if (user.status !== 'active') throw forbidden('ACCOUNT_RESTRICTED', 'Account is restricted.');
+    if (user.self_excluded_until && user.self_excluded_until > nowIso()) throw forbidden('SELF_EXCLUDED', 'Self-exclusion is active.');
+    const edgeGeo = geo && ('edgeGeo' in geo || 'deviceGeo' in geo) ? (geo.edgeGeo || null) : geo;
+    const deviceGeo = geo && ('edgeGeo' in geo || 'deviceGeo' in geo) ? (geo.deviceGeo || null) : null;
+    const status = evaluateGeoEligibility({
+      user,
+      edgeGeo,
+      deviceGeo,
+      blockedStates: this.config.compliance.blockedStates,
+      entertainmentOnly: false,
+      scPlayEnabled: true,
+    });
+    if (!status.scAllowed) {
+      throw forbidden(
+        'RESTRICTED_JURISDICTION',
+        status.message || 'Sweeps Coin (SC) mode is not available in your jurisdiction. Gold Coins (GC) social play remains open.'
+      );
+    }
+  }
+
+  assertCanPurchase(user, geo = null) {
+    this.assertCanPlay(user, { currency: 'GC', geo });
+    if (!this.config.store?.entertainmentOnly) {
+      this.assertCanPlaySc(user, geo);
+    }
+  }
+
+  assertCanRedeem(user, geo = null) {
+    this.assertCanPlaySc(user, geo);
     if (user.kyc_status !== 'verified') throw forbidden('KYC_REQUIRED', 'Identity verification is required before redeeming.');
     const ageH = (Date.now() - Date.parse(user.created_at)) / 3600e3;
     if (ageH < this.config.redemptions.minAccountAgeHours) throw forbidden('ACCOUNT_TOO_NEW', 'Account is too new to redeem.');
@@ -220,10 +318,12 @@ export class Accounts {
     return !existing;
   }
 
-  /** Free Alternative Method of Entry - daily, no purchase necessary. */
-  claimDaily(user) {
-    this.assertCanPlay(user);
+  /** Free Alternative Method of Entry - daily, no purchase necessary. Restricted states receive GC only. */
+  claimDaily(user, { geo = null } = {}) {
+    this.assertCanPlay(user, { currency: 'GC', geo });
     const c = this.config.compliance;
+    const scAllowed = this.getJurisdictionStatus(user, geo).scAllowed;
+    const scCents = scAllowed ? c.amoeDailySc : 0;
     const now = nowIso();
     const period = now.slice(0, 10);
     const yesterday = new Date(Date.now() - 86400e3).toISOString().slice(0, 10);
@@ -232,7 +332,7 @@ export class Accounts {
       if (r.changes !== 1) throw new AppError(409, 'ALREADY_CLAIMED', 'Daily free entry already claimed.');
       const key = `amoe:${user.id}:${period}`;
       if (c.amoeDailyGc > 0) this.ledger.post({ userId: user.id, type: 'AMOE_GC', currency: 'GC', amount: c.amoeDailyGc, idempotencyKey: `${key}:GC`, refType: 'promo', refId: 'amoe_daily' });
-      if (c.amoeDailySc > 0) this.ledger.post({ userId: user.id, type: 'AMOE_SC', currency: 'SC', amount: c.amoeDailySc, unplayedDelta: c.amoeDailySc, idempotencyKey: `${key}:SC`, refType: 'promo', refId: 'amoe_daily' });
+      if (scCents > 0) this.ledger.post({ userId: user.id, type: 'AMOE_SC', currency: 'SC', amount: scCents, unplayedDelta: scCents, idempotencyKey: `${key}:SC`, refType: 'promo', refId: 'amoe_daily' });
       const gs = this.db.get('SELECT daily_streak, last_daily_date FROM player_game_state WHERE user_id = ?', user.id);
       const nextStreak = gs && gs.last_daily_date === yesterday ? (gs.daily_streak || 0) + 1 : 1;
       this.db.run(
@@ -240,7 +340,7 @@ export class Accounts {
          ON CONFLICT(user_id) DO UPDATE SET daily_streak = excluded.daily_streak, last_daily_date = excluded.last_daily_date, updated_at = excluded.updated_at`,
         user.id, nextStreak, period, now
       );
-      return { gc: c.amoeDailyGc, sc: c.amoeDailySc / 100, streakDays: nextStreak };
+      return { gc: c.amoeDailyGc, sc: scCents / 100, scAllowed, streakDays: nextStreak };
     });
   }
 

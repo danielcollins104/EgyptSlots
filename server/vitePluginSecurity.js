@@ -35,11 +35,12 @@ export function securityApiPlugin() {
   return {
     name: 'security-api-plugin',
     configureServer(server) {
-      // Dev API: local SQLite file, development defaults (entertainment-only GC store by default).
+      // Dev API: local SQLite file, sweepstakes & SC play enabled by default (override via .env.local).
       router = new ApiRouter({
         finance: createFinance({
           env: {
-            DC_STORE_MODE: process.env.DC_STORE_MODE || 'gc_only',
+            DC_STORE_MODE: process.env.DC_STORE_MODE || 'sweepstakes',
+            DC_SC_PLAY_ENABLED: process.env.DC_SC_PLAY_ENABLED || 'true',
             ...process.env,
             NODE_ENV: 'development',
           },

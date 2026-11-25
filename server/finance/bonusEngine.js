@@ -37,9 +37,13 @@ export function resolveFreeSpins({
   lineBetUnits,
   initialSpins = 10,
   startingMultiplier = FREE_SPINS_CONFIG.winMultiplier || 2,
+  variant = 'solar',
+  turboLocked = variant === 'blacklight_turbo',
+  blacklightTheme = variant === 'blacklight_turbo',
   seed = ServerRNG.generateSeed(),
 }) {
-  const rng = makeDeterministicRng(seed, 'free_spins');
+  const isBlacklight = variant === 'blacklight_turbo';
+  const rng = makeDeterministicRng(seed, isBlacklight ? 'blacklight_turbo' : 'free_spins');
   const pool = FREE_SPINS_CONFIG.symbols;
   const activePaylines = PAYLINES.slice(0, Math.min(Math.max(1, lines), PAYLINES.length));
   const unitBet = Math.max(1, Math.round(lineBetUnits || Math.max(1, Math.round(betUnits / Math.max(1, lines)))));
@@ -48,6 +52,7 @@ export function resolveFreeSpins({
   let spinsRemaining = Math.min(Math.max(1, initialSpins | 0), MAX_FREE_SPINS_TOTAL);
   let totalAwarded = spinsRemaining;
   let multiplier = Math.max(1, Math.min(6, startingMultiplier | 0));
+  const maxMult = isBlacklight ? 6 : 4;
   let totalWinUnits = 0;
   let subBonusesTriggered = 0;
   const spins = [];
@@ -74,31 +79,49 @@ export function resolveFreeSpins({
 
     // Rare sub-bonus (max 1 per session)
     let subBonus = null;
-    if (subBonusesTriggered < 1 && spinsRemaining >= 1 && rng() < 0.13) {
+    if (subBonusesTriggered < 1 && spinsRemaining >= 1 && rng() < (isBlacklight ? 0.22 : 0.13)) {
       subBonusesTriggered += 1;
       const roll = rng();
       const wildSym = pool.find((s) => s.isWild) || pool[0];
       const highSym = pool.find((s) => s.isHigh) || pool[2];
-      if (roll < 0.5 && wildSym && highSym) {
+      if (isBlacklight && totalAwarded === 5 && roll < 0.35) {
+        const upgradeAdd = Math.min(5, MAX_FREE_SPINS_TOTAL - totalAwarded);
+        spinsRemaining += upgradeAdd;
+        totalAwarded += upgradeAdd;
+        subBonus = {
+          type: 'blacklight_spin_upgrade',
+          title: `UV BLACKLIGHT OVERDRIVE: +${upgradeAdd} TURBO SPINS!`,
+          subtitle: `BLACKLIGHT RADIATION UPGRADED YOUR SESSION TO ${totalAwarded} TURBO SPINS!`,
+          cells: ['0-1', '1-1', '2-1', '3-1', '4-1'],
+        };
+      } else if (roll < 0.5 && wildSym && highSym) {
         grid[0][1] = highSym;
         grid[1][1] = wildSym;
         grid[2][1] = wildSym;
         subBonus = {
           type: 'wild_bomb',
-          title: 'BONUS WITHIN A BONUS: PHOENIX WILD BOMB!',
-          subtitle: 'ANUBIS & BASTET BLASTED 2x PHOENIX WILDS ONTO THE REELS!',
+          title: isBlacklight
+            ? 'UV BLACKLIGHT SURGE: NEON PHOENIX WILD BOMB!'
+            : 'BONUS WITHIN A BONUS: PHOENIX WILD BOMB!',
+          subtitle: isBlacklight
+            ? 'ULTRAVIOLET CHARGE BLASTED 2× WILD SYMBOLS ONTO THE TURBO REELS!'
+            : 'ANUBIS & BASTET BLASTED 2x PHOENIX WILDS ONTO THE REELS!',
           cells: ['0-1', '1-1', '2-1'],
         };
       } else {
-        multiplier = Math.min(4, multiplier + 1);
+        multiplier = Math.min(maxMult, multiplier + 1);
         if (totalAwarded < MAX_FREE_SPINS_TOTAL) {
           spinsRemaining += 1;
           totalAwarded += 1;
         }
         subBonus = {
           type: 'mult_surge',
-          title: `BONUS WITHIN A BONUS: ${multiplier}x SOLAR OVERDRIVE!`,
-          subtitle: `ALL WINS UPGRADED TO ${multiplier}x MULTIPLIER + 1 EXTRA FREE SPIN!`,
+          title: isBlacklight
+            ? `BLACKLIGHT REACTOR: ${multiplier}× UV OVERDRIVE!`
+            : `BONUS WITHIN A BONUS: ${multiplier}x SOLAR OVERDRIVE!`,
+          subtitle: isBlacklight
+            ? `UV TURBO MULTIPLIER BOOSTED TO ${multiplier}× + 1 EXTRA TURBO SPIN!`
+            : `ALL WINS UPGRADED TO ${multiplier}x MULTIPLIER + 1 EXTRA FREE SPIN!`,
           cells: ['1-1', '2-1', '3-1'],
         };
       }
@@ -206,7 +229,10 @@ export function resolveFreeSpins({
   }
 
   return {
-    type: 'free_spins',
+    type: isBlacklight ? 'blacklight_turbo' : 'free_spins',
+    variant: isBlacklight ? 'blacklight_turbo' : 'solar',
+    turboLocked: Boolean(turboLocked),
+    blacklightTheme: Boolean(blacklightTheme),
     initialSpins,
     totalSpinsPlayed: spins.length,
     finalMultiplier: multiplier,

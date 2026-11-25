@@ -1118,3 +1118,24 @@ export const FREE_SPINS_CONFIG = {
     },
   ],
 };
+
+// ============================================================================
+// UV BLACKLIGHT TURBO FREE SPINS BONUS CONFIGURATION
+// ============================================================================
+export const BLACKLIGHT_FREE_SPINS_CONFIG = {
+  id: 'blacklight_turbo',
+  title: 'UV BLACKLIGHT TURBO FREE SPINS',
+  subTitle: '5 OR 10 TURBO SPINS • 3× UV MULTIPLIER • BLACKLIGHT MODE ACTIVE!',
+  spinOptions: [5, 10],
+  winMultiplier: 3,
+  turboLocked: true,
+  blacklightTheme: true,
+  palette: {
+    backdrop: '#020008',
+    ultraviolet: '#b026ff',
+    magenta: '#ff00d4',
+    cyan: '#00f5ff',
+    lime: '#39ff14',
+    yellow: '#ffe600',
+  },
+};

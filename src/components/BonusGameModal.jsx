@@ -140,11 +140,18 @@ export default function BonusGameModal({
   const [activeWedgeIdx, setActiveWedgeIdx] = useState(null);
   const [wheelWinPop, setWheelWinPop] = useState(null);
 
-  const isSC = currencyMode === 'SC';
+  const effectiveCurrency = bonusSession?.currency || currencyMode;
+  const isSC = effectiveCurrency === 'SC';
+  const effectiveBet = Number(bonusSession?.bet || currentBet || (isSC ? 0.15 : 15));
   const roundWin = useCallback(
     (val) => roundCurrencyVal(val, isSC),
     [isSC]
   );
+  const formatAmt = useCallback(
+    (val) => (isSC ? Number(val || 0).toFixed(2) : Math.round(Number(val || 0)).toLocaleString()),
+    [isSC]
+  );
+  const unitLabel = isSC ? 'SC' : 'COINS';
 
   // Game 3: Pharaoh's Hold & Win Respins State (5x3 = 15 cells)
   const [hwCells, setHwCells] = useState([]);
@@ -271,7 +278,7 @@ export default function BonusGameModal({
     hwOverchargeUsedRef.current = false;
     setPicksLeft(bonusSession.initialPicks || 5);
     setVaultMultiplier(bonusSession.startingMultiplier || 1);
-    setVaultTiles(buildVaultBoard(currentBet, isSC));
+    setVaultTiles(buildVaultBoard(effectiveBet, isSC));
     setVaultWinCoins(0);
     setWonJackpots([]);
     setVaultBanner(
@@ -289,7 +296,7 @@ export default function BonusGameModal({
 
     // Initialize Hold & Win
     if (hwAutoTimerRef.current) clearTimeout(hwAutoTimerRef.current);
-    const hwInit = buildHoldSpinBoard(currentBet, isSC);
+    const hwInit = buildHoldSpinBoard(effectiveBet, isSC);
     hwCellsRef.current = hwInit.cells;
     hwSpinsLeftRef.current = 3;
     hwTotalWinRef.current = hwInit.initialWin;
@@ -345,7 +352,7 @@ export default function BonusGameModal({
                   betMult: item.betMult || 1,
                   label: item.label,
                   jackpotId: item.jackpotId || undefined,
-                  baseCoins: roundCurrencyVal(currentBet * (item.betMult || 1), isSC),
+                  baseCoins: roundCurrencyVal(effectiveBet * (item.betMult || 1), isSC),
                 },
                 picked: false,
                 awardedCoins: 0,
@@ -368,7 +375,7 @@ export default function BonusGameModal({
     return () => {
       cancelled = true;
     };
-  }, [bonusSession, currentBet, isSC]);
+  }, [bonusSession, effectiveBet, isSC]);
 
   useEffect(() => {
     if (activeTab === 'holdspin') {
@@ -520,9 +527,9 @@ export default function BonusGameModal({
   const jackpotsWithValues = useMemo(() => {
     return BONUS_JACKPOT_TIERS.map((tier) => ({
       ...tier,
-      coins: tier.baseMultiplier * currentBet,
+      coins: roundWin(tier.baseMultiplier * effectiveBet),
     }));
-  }, [currentBet]);
+  }, [effectiveBet, roundWin]);
 
   // Automatic Hold & Win Respin Sequence Loop when entering the Hold & Win tab
   useEffect(() => {
@@ -628,14 +635,29 @@ export default function BonusGameModal({
     }
   }, [bonusSession, activeTab, autoPlayBonus, jackpotCelebration, raFlying, raFlightsLeft, raCashedOut, raCrashed]);
 
-  // 5. BONUS CHAMBER COMPLETION & AUTO-COLLECT: Snappy 2s celebratory countdown and bank winnings
+  // 5. BONUS CHAMBER PROGRESSION & COMPLETION: Advance 4-Chamber Tour automatically, then bank winnings in 2s
+  const isMultiChamberTour = !bonusSession?.defaultGame || bonusSession.defaultGame === 'doors';
+  const currentChamberDone =
+    (activeTab === 'holdspin' && hwCompleted) ||
+    (activeTab === 'vault' && picksLeft <= 0) ||
+    (activeTab === 'wheel' && !wheelSpinning && wheelSpinsLeft <= 0) ||
+    (activeTab === 'ascension' && !raFlying && raFlightsLeft <= 0);
   const allChambersFinished =
     Boolean(bonusSession) &&
     !jackpotCelebration &&
-    ((activeTab === 'holdspin' && hwCompleted) ||
-      (activeTab === 'vault' && picksLeft <= 0) ||
-      (activeTab === 'wheel' && !wheelSpinning && wheelSpinsLeft <= 0) ||
-      (activeTab === 'ascension' && !raFlying && raFlightsLeft <= 0));
+    (isMultiChamberTour
+      ? hwCompleted && picksLeft <= 0 && !wheelSpinning && wheelSpinsLeft <= 0 && !raFlying && raFlightsLeft <= 0
+      : currentChamberDone);
+
+  useEffect(() => {
+    if (!bonusSession || !isMultiChamberTour || !autoPlayBonus || jackpotCelebration) return;
+    if (!currentChamberDone || !nextChamberId || activeTab === 'doors') return;
+    const tm = setTimeout(() => {
+      soundEngine.playButtonClick?.(620);
+      setActiveTab(nextChamberId);
+    }, 1200);
+    return () => clearTimeout(tm);
+  }, [bonusSession, isMultiChamberTour, autoPlayBonus, jackpotCelebration, currentChamberDone, nextChamberId, activeTab]);
 
   useEffect(() => {
     if (!allChambersFinished || !autoPlayBonus) {
@@ -766,7 +788,7 @@ export default function BonusGameModal({
         ? `+${prize.extraPicks} EXTRA PICKS!`
         : `${String(target?.title || 'SACRED RELIC').toUpperCase()} WIN!`;
 
-    spawnFloatingWinBurst(`+${wonCoins.toLocaleString()}`, pickSubtitle, {
+    spawnFloatingWinBurst(`+${formatAmt(wonCoins)}`, pickSubtitle, {
       x: spawnX,
       y: spawnY,
       isJackpot: prize.kind === 'jackpot' || chainBonusTargets.length > 0,
@@ -801,7 +823,7 @@ export default function BonusGameModal({
       setTimeout(() => {
         vaultRefillingRef.current = false;
         soundEngine.playBonusTrigger();
-        setVaultTiles(buildVaultBoard(currentBet, isSC));
+        setVaultTiles(buildVaultBoard(effectiveBet, isSC));
         spawnFloatingWinBurst('CHAMBER REFILLED!', `FRESH RELICS AT ${nextMult}× MULT!`, {
           variant: 'emerald',
         });
@@ -815,23 +837,23 @@ export default function BonusGameModal({
 
     if (chainBonusTargets.length > 0) {
       setVaultBanner(
-        `💣 BONUS WITHIN A BONUS! CHAIN-REACTION DYNAMITE DETONATED 3 CHESTS AT ONCE FOR +${wonCoins.toLocaleString()} COINS!`
+        `💣 BONUS WITHIN A BONUS! CHAIN-REACTION DYNAMITE DETONATED 3 CHESTS AT ONCE FOR +${formatAmt(wonCoins)} ${unitLabel}!`
       );
     } else if (prize.kind === 'multiplier') {
       setVaultBanner(
-        `⚡ ${prize.label} VAULT MULTIPLIER UPGRADED TO ${nextMult}× + ${wonCoins.toLocaleString()} COINS!`
+        `⚡ ${prize.label} VAULT MULTIPLIER UPGRADED TO ${nextMult}× + ${formatAmt(wonCoins)} ${unitLabel}!`
       );
     } else if (prize.kind === 'extra_picks') {
       setVaultBanner(
-        `✨ ${BONUS_CONFIG.vaultExtraPicksBlessing} ${prize.label} + ${wonCoins.toLocaleString()} COINS!`
+        `✨ ${BONUS_CONFIG.vaultExtraPicksBlessing} ${prize.label} + ${formatAmt(wonCoins)} ${unitLabel}!`
       );
     } else if (prize.kind === 'jackpot') {
       setVaultBanner(
-        `👑 JACKPOT UNLOCKED! ${prize.label} PAID ${wonCoins.toLocaleString()} COINS!`
+        `👑 JACKPOT UNLOCKED! ${prize.label} PAID ${formatAmt(wonCoins)} ${unitLabel}!`
       );
     } else {
       setVaultBanner(
-        `✨ REVEALED ${String(target?.title || 'RELIC').toUpperCase()}: +${wonCoins.toLocaleString()} COINS (${nextMult}× MULT)!`
+        `✨ REVEALED ${String(target?.title || 'RELIC').toUpperCase()}: +${formatAmt(wonCoins)} ${unitLabel} (${nextMult}× MULT)!`
       );
     }
   };
@@ -845,13 +867,12 @@ export default function BonusGameModal({
     setWheelSpinsLeft((prev) => Math.max(0, prev - 1));
     soundEngine.playSpinStart();
 
-    // Use server-determined wedge index when available
+    // Use server-determined wedge index & exact server spin record when available
     const srvWheelSpins = serverBonusRef.current?.result?.wheel?.spins || [];
-    let chosenIdx = 0;
-    if (serverWheelIdxRef.current < srvWheelSpins.length) {
-      chosenIdx = srvWheelSpins[serverWheelIdxRef.current].wedgeIndex % wedges.length;
-      serverWheelIdxRef.current += 1;
-    }
+    const hasServerWheel = srvWheelSpins.length > 0;
+    const srvSpin = serverWheelIdxRef.current < srvWheelSpins.length ? srvWheelSpins[serverWheelIdxRef.current] : null;
+    let chosenIdx = srvSpin ? (srvSpin.wedgeIndex % wedges.length) : 0;
+    if (srvSpin) serverWheelIdxRef.current += 1;
     const sliceDeg = 360 / wedges.length;
     const currentDeg = wheelRotationRef.current.deg;
     const targetMod = (360 - chosenIdx * sliceDeg) % 360;
@@ -887,34 +908,40 @@ export default function BonusGameModal({
         const wRect = wheelCanvasRef.current?.getBoundingClientRect();
         const wCenterX = wRect ? wRect.left + wRect.width / 2 : window.innerWidth * 0.4;
         const wCenterY = wRect ? wRect.top + wRect.height / 2 : window.innerHeight * 0.5;
+        const srvWinAmt = srvSpin
+          ? (isSC ? Number(((srvSpin.awardedUnits || 0) / 100).toFixed(2)) : Math.round(srvSpin.awardedUnits || 0))
+          : null;
 
         if (wedge.type === 'upgrade') {
           const nextWMult = wheelMultiplier * 2;
           setWheelMultiplier(nextWMult);
-          setWheelSpinsLeft((prev) => prev + 1);
+          if (!hasServerWheel) {
+            setWheelSpinsLeft((prev) => prev + 1);
+          }
           soundEngine.playBonusTrigger();
           setWheelWinPop({
             id: Date.now(),
             title: `WHEEL UPGRADED TO ${nextWMult}×!`,
-            subtitle: '+1 FREE BONUS RESPIN AWARDED!',
+            subtitle: hasServerWheel ? 'MULTIPLIER DOUBLED FOR NEXT WHEEL SPIN!' : '+1 FREE BONUS RESPIN AWARDED!',
             coins: 0,
             color: wedge.gemColor || '#34d399',
             type: 'upgrade',
           });
-          spawnFloatingWinBurst(`${nextWMult}× UPGRADE!`, '+1 FREE WHEEL SPIN!', {
+          spawnFloatingWinBurst(`${nextWMult}× UPGRADE!`, hasServerWheel ? 'MULTIPLIER DOUBLED!' : '+1 FREE WHEEL SPIN!', {
             x: wCenterX,
             y: wCenterY,
             variant: 'emerald',
           });
           setWheelBanner(
-            `${BONUS_CONFIG.wheelUpgradeBannerPrefix} ${nextWMult}× + 1 FREE RESPIN!`
+            hasServerWheel
+              ? `${BONUS_CONFIG.wheelUpgradeBannerPrefix} ${nextWMult}× MULTIPLIER!`
+              : `${BONUS_CONFIG.wheelUpgradeBannerPrefix} ${nextWMult}× + 1 FREE RESPIN!`
           );
         } else if (wedge.type === 'jackpot') {
-          const jpCoins = roundWin(wedge.mult * currentBet);
+          const jpCoins = srvWinAmt !== null ? srvWinAmt : roundWin(wedge.mult * effectiveBet);
           setWheelWinCoins((prev) => roundWin(prev + jpCoins));
           setWonJackpots((prev) => [...prev, wedge.jackpotId]);
-          // Solar Momentum: Mini & Minor Jackpots also award +1 Free Bonus Respin!
-          const awardsBonusSpin = wedge.jackpotId === 'mini' || wedge.jackpotId === 'minor';
+          const awardsBonusSpin = !hasServerWheel && (wedge.jackpotId === 'mini' || wedge.jackpotId === 'minor');
           if (awardsBonusSpin) {
             setWheelSpinsLeft((prev) => prev + 1);
           }
@@ -931,7 +958,7 @@ export default function BonusGameModal({
             type: 'jackpot',
           });
           spawnFloatingWinBurst(
-            `+${jpCoins.toLocaleString()}`,
+            `+${formatAmt(jpCoins)}`,
             awardsBonusSpin ? `${wedge.label} + 1 FREE SPIN!` : `${wedge.label} HIT!`,
             {
               x: wCenterX,
@@ -946,18 +973,18 @@ export default function BonusGameModal({
             amount: jpCoins,
           });
           setWheelBanner(
-            `${BONUS_CONFIG.wheelJackpotBannerPrefix} ${wedge.label} AWARDED +${jpCoins.toLocaleString()} COINS${
+            `${BONUS_CONFIG.wheelJackpotBannerPrefix} ${wedge.label} AWARDED +${formatAmt(jpCoins)} ${unitLabel}${
               awardsBonusSpin ? ' + 1 FREE RESPIN!' : '!'
             }`
           );
         } else {
-          const winAmt = roundWin(wedge.mult * wheelMultiplier * currentBet);
-          const awardsMomentumSpin = wedge.mult >= 8;
+          const winAmt = srvWinAmt !== null ? srvWinAmt : roundWin(wedge.mult * wheelMultiplier * effectiveBet);
+          const awardsMomentumSpin = !hasServerWheel && wedge.mult >= 8;
           if (awardsMomentumSpin) {
             setWheelSpinsLeft((prev) => prev + 1);
           }
           setWheelWinCoins((prev) => roundWin(prev + winAmt));
-          soundEngine.playWin(winAmt >= currentBet * 40);
+          soundEngine.playWin(winAmt >= effectiveBet * 40);
           setWheelWinPop({
             id: Date.now(),
             title: `${wedge.mult * wheelMultiplier}× BET WEDGE WIN!`,
@@ -969,7 +996,7 @@ export default function BonusGameModal({
             type: 'coins',
           });
           spawnFloatingWinBurst(
-            `+${winAmt.toLocaleString()}`,
+            `+${formatAmt(winAmt)}`,
             awardsMomentumSpin
               ? `WHEEL ${wedge.mult * wheelMultiplier}× + 1 FREE SPIN!`
               : `WHEEL ${wedge.mult * wheelMultiplier}× WIN!`,
@@ -981,7 +1008,7 @@ export default function BonusGameModal({
             }
           );
           setWheelBanner(
-            `WHEEL LANDED ON ${wedge.mult * wheelMultiplier}× BET: +${winAmt.toLocaleString()} COINS${
+            `WHEEL LANDED ON ${wedge.mult * wheelMultiplier}× BET: +${formatAmt(winAmt)} ${unitLabel}${
               awardsMomentumSpin ? ' + 1 FREE SOLAR RESPIN!' : '!'
             }`
           );
@@ -1015,10 +1042,10 @@ export default function BonusGameModal({
       let r = Math.random();
       for (const c of table) {
         r -= c.chance;
-        if (r <= 0) return { ...c, coins: roundWin(c.mult * currentBet) };
+        if (r <= 0) return { ...c, coins: roundWin(c.mult * effectiveBet) };
       }
       const last = table[table.length - 1];
-      return { ...last, coins: roundWin(last.mult * currentBet) };
+      return { ...last, coins: roundWin(last.mult * effectiveBet) };
     };
 
     if (hwAutoTimerRef.current) clearTimeout(hwAutoTimerRef.current);
@@ -1087,7 +1114,7 @@ export default function BonusGameModal({
 
       // Check full board Grand Jackpot (15/15 cells filled)
       if (totalLocked >= 15) {
-        const grandBonus = roundWin(currentBet * (BONUS_CONFIG.holdSpin?.fullBoardBonusMult || 500));
+        const grandBonus = roundWin(effectiveBet * (BONUS_CONFIG.holdSpin?.fullBoardBonusMult || 500));
         const finalGrandTotal = roundWin(nextTotalWin + grandBonus);
         hwTotalWinRef.current = finalGrandTotal;
         hwCompletedRef.current = true;
@@ -1096,7 +1123,7 @@ export default function BonusGameModal({
         soundEngine.playThunderStrike?.();
         soundEngine.playWinCelebration('epic');
         setWonJackpots((prev) => [...prev, 'grand']);
-        spawnFloatingWinBurst(`+${grandBonus.toLocaleString()}`, '15/15 GRAND JACKPOT!', {
+        spawnFloatingWinBurst(`+${formatAmt(grandBonus)}`, '15/15 GRAND JACKPOT!', {
           isJackpot: true,
           variant: 'royal',
           deltaCoins: grandBonus,
@@ -1106,7 +1133,7 @@ export default function BonusGameModal({
           amount: grandBonus,
         });
         setHwBanner(
-          `👑 FULL BOARD 15/15 ACHIEVED! GRAND JACKPOT +${grandBonus.toLocaleString()} COINS AWARDED!`
+          `👑 FULL BOARD 15/15 ACHIEVED! GRAND JACKPOT +${formatAmt(grandBonus)} ${unitLabel} AWARDED!`
         );
         return;
       }
@@ -1118,7 +1145,7 @@ export default function BonusGameModal({
         let overchargeExtra = 0;
         if (!hwOverchargeUsedRef.current && totalLocked >= 5 && Math.random() < 0.18) {
           hwOverchargeUsedRef.current = true;
-          overchargeExtra = roundWin(currentBet * 2);
+          overchargeExtra = roundWin(effectiveBet * 2);
           hwTotalWinRef.current = roundWin(hwTotalWinRef.current + overchargeExtra);
           setHwTotalWin(hwTotalWinRef.current);
           soundEngine.playThunderStrike?.();
@@ -1130,7 +1157,7 @@ export default function BonusGameModal({
         setTimeout(() => setHwRespinResetPop(false), 950);
         soundEngine.playRespinReset();
         spawnFloatingWinBurst(
-          `+${roundWin(newWonCoins + overchargeExtra).toLocaleString()}`,
+          `+${formatAmt(roundWin(newWonCoins + overchargeExtra))}`,
           overchargeExtra > 0
             ? '⚡ BONUS WITHIN A BONUS: ORB OVERCHARGE!'
             : rescuedByGuardian
@@ -1143,7 +1170,7 @@ export default function BonusGameModal({
         );
         setHwBanner(
           overchargeExtra > 0
-            ? `⚡ BONUS WITHIN A BONUS! ANUBIS OVERCHARGED LOCKED ORBS (+${overchargeExtra.toLocaleString()} EXTRA) & RESET RESPINS TO 3!`
+            ? `⚡ BONUS WITHIN A BONUS! ANUBIS OVERCHARGED LOCKED ORBS (+${formatAmt(overchargeExtra)} ${unitLabel} EXTRA) & RESET RESPINS TO 3!`
             : rescuedByGuardian
             ? `⚡ GUARDIAN SECOND-WIND RESCUE! BONUS ORB SUMMONED — RESPINS RESET TO 3!`
             : `🌈 ${newLandedCount} NEW JEWEL ORB${newLandedCount > 1 ? 'S' : ''} LOCKED! RESPINS AUTOMATICALLY RESET TO 3!`
@@ -1165,7 +1192,7 @@ export default function BonusGameModal({
           triggerBonusShake();
           soundEngine.playWinCelebration('epic');
           spawnFloatingWinBurst(
-            `+${nextTotalWin.toLocaleString()}`,
+            `+${formatAmt(nextTotalWin)}`,
             `HOLD & WIN HARVEST COMPLETE! (${totalLocked}/15 ORBS)`,
             {
               isJackpot: true,
@@ -1173,7 +1200,7 @@ export default function BonusGameModal({
             }
           );
           setHwBanner(
-            `👑 HOLD & WIN COMPLETED! VAULT HARVESTED +${nextTotalWin.toLocaleString()} COINS!`
+            `👑 HOLD & WIN COMPLETED! VAULT HARVESTED +${formatAmt(nextTotalWin)} ${unitLabel}!`
           );
         } else {
           setHwBanner(
@@ -1211,19 +1238,19 @@ export default function BonusGameModal({
       if (step >= ascensionNodes.length) {
         // Perfect Zenith Flight
         const topMult = ascensionNodes[ascensionNodes.length - 1];
-        const topWin = roundWin(topMult * currentBet);
+        const topWin = roundWin(topMult * effectiveBet);
         setRaStep(ascensionNodes.length - 1);
         setRaFlying(false);
         setRaCashedOut(true);
         setRaWinCoins((prev) => roundWin(prev + topWin));
         setRaCashoutShower(true);
         soundEngine.playAscensionCashOut();
-        spawnFloatingWinBurst(`+${topWin.toLocaleString()}`, `ZENITH ×${topMult} GLORY!`, {
+        spawnFloatingWinBurst(`+${formatAmt(topWin)}`, `ZENITH ×${topMult} GLORY!`, {
           isJackpot: true,
           variant: 'royal',
           deltaCoins: topWin,
         });
-        setRaBanner(`☀️ ZENITH GLORY! PERFECT FLIGHT REACHED ×${topMult}! +${topWin.toLocaleString()} COINS BANKED!`);
+        setRaBanner(`☀️ ZENITH GLORY! PERFECT FLIGHT REACHED ×${topMult}! +${formatAmt(topWin)} ${unitLabel} BANKED!`);
         return;
       }
 
@@ -1255,18 +1282,18 @@ export default function BonusGameModal({
         triggerBonusShake();
         soundEngine.playAscensionCrash();
         const safeMult = step > 0 ? ascensionNodes[step - 1] : Math.max(2, BONUS_CONFIG.ascension?.consolationMult || 2);
-        const consolationCoins = roundWin(safeMult * currentBet);
+        const consolationCoins = roundWin(safeMult * effectiveBet);
         setRaWinCoins((prev) => roundWin(prev + consolationCoins));
         setRaCashoutShower(true);
         spawnFloatingWinBurst(
-          `+${consolationCoins.toLocaleString()}`,
+          `+${formatAmt(consolationCoins)}`,
           `GUARANTEED FREE MONEY (×${safeMult})!`,
           {
             variant: 'gold',
             deltaCoins: consolationCoins,
           }
         );
-        setRaBanner(`🎉 GUARANTEED FREE MONEY LOCKED! +${consolationCoins.toLocaleString()} COINS (×${safeMult} MULTIPLIER) BANKED!`);
+        setRaBanner(`🎉 GUARANTEED FREE MONEY LOCKED! +${formatAmt(consolationCoins)} ${unitLabel} (×${safeMult} MULTIPLIER) BANKED!`);
       } else {
         setRaStep(step);
         setRaGateBurstStep(step);
@@ -1280,14 +1307,14 @@ export default function BonusGameModal({
           ((!raShieldActiveRef.current && step >= 3) || (step >= 4 && Math.random() < 0.68));
 
         if (shouldSmartAutoBank) {
-          const autoBankCoins = roundWin(reachedMult * currentBet);
+          const autoBankCoins = roundWin(reachedMult * effectiveBet);
           setRaFlying(false);
           setRaCashedOut(true);
           setRaWinCoins((prev) => roundWin(prev + autoBankCoins));
           setRaCashoutShower(true);
           soundEngine.playAscensionCashOut();
           spawnFloatingWinBurst(
-            `+${autoBankCoins.toLocaleString()}`,
+            `+${formatAmt(autoBankCoins)}`,
             `👑 AUTO-BANKED AT ×${reachedMult}!`,
             {
               isJackpot: reachedMult >= 15,
@@ -1296,7 +1323,7 @@ export default function BonusGameModal({
             }
           );
           setRaBanner(
-            `👑 GOLDEN AUTO-PILOT BANKED ×${reachedMult} MULTIPLIER! +${autoBankCoins.toLocaleString()} FREE COINS SECURED!`
+            `👑 GOLDEN AUTO-PILOT BANKED ×${reachedMult} MULTIPLIER! +${formatAmt(autoBankCoins)} FREE ${unitLabel} SECURED!`
           );
           return;
         }
@@ -1314,22 +1341,22 @@ export default function BonusGameModal({
     if (!raFlying || raCrashed || raCashedOut || raStep < 0) return;
     if (raTimerRef.current) clearTimeout(raTimerRef.current);
     const lockedMult = ascensionNodes[raStep];
-    const wonAmt = roundWin(lockedMult * currentBet);
+    const wonAmt = roundWin(lockedMult * effectiveBet);
     setRaFlying(false);
     setRaCashedOut(true);
     setRaWinCoins((prev) => roundWin(prev + wonAmt));
     setRaCashoutShower(true);
     soundEngine.playAscensionCashOut();
-    spawnFloatingWinBurst(`+${wonAmt.toLocaleString()}`, `CASHED OUT AT ×${lockedMult}!`, {
+    spawnFloatingWinBurst(`+${formatAmt(wonAmt)}`, `CASHED OUT AT ×${lockedMult}!`, {
       isJackpot: lockedMult >= 15,
       variant: lockedMult >= 15 ? 'royal' : 'emerald',
       deltaCoins: wonAmt,
     });
-    setRaBanner(`👑 CASHED OUT SAFELY AT ×${lockedMult}! +${wonAmt.toLocaleString()} COINS BANKED!`);
+    setRaBanner(`👑 CASHED OUT SAFELY AT ×${lockedMult}! +${formatAmt(wonAmt)} ${unitLabel} BANKED!`);
   };
 
   const activeRaMultiplier = raStep >= 0 ? ascensionNodes[raStep] : 1;
-  const currentCashOutCoins = activeRaMultiplier * currentBet;
+  const currentCashOutCoins = roundWin(activeRaMultiplier * effectiveBet);
   const hwLockedCount = hwCells.filter((c) => c.locked).length;
 
   pickTileFnRef.current = handlePickTile;
@@ -1341,6 +1368,7 @@ export default function BonusGameModal({
     onCompleteBonus({
       totalWin: srv?.totalWin ?? 0,
       balance: srv?.balance ?? null,
+      currency: srv?.currency || effectiveCurrency,
       mode: 'bonus_chamber',
     });
   };
@@ -1349,14 +1377,14 @@ export default function BonusGameModal({
     activeTab === 'doors'
       ? nextChamberId
         ? `🎉 CONGRATULATIONS! YOU'RE IN THE FREE MONEY BONUS! Auto-starting your 4-Chamber Celebration Tour in ${doorsCountdown}s (or tap any chamber)!`
-        : `🎉 ALL 4 BONUS CHAMBERS COMPLETED! Total Free Money Won: +${totalCombinedBonusWin.toLocaleString()} ${currencyMode === 'SC' ? 'SC' : 'COINS'}!`
+        : `🎉 ALL 4 BONUS CHAMBERS COMPLETED! Total Free Money Won: +${formatAmt(totalCombinedBonusWin)} ${unitLabel}!`
       : activeTab === 'holdspin'
-      ? '🪙 FREE MONEY CHAMBER 1/4 (HOLD & WIN): Golden Orbs lock in & pay instant Free Coins! Every new orb resets Respins back to 3 — 100% Automatic!'
+      ? `🪙 FREE MONEY CHAMBER 1/4 (HOLD & WIN): Golden Orbs lock in & pay instant Free ${unitLabel}! Every new orb resets Respins back to 3 — 100% Automatic!`
       : activeTab === 'vault'
-      ? '🏺 FREE MONEY CHAMBER 2/4 (RELIC VAULT): Every chest holds guaranteed Free Coins, Multipliers, or Jackpots! Auto-opening chests for you now!'
+      ? `🏺 FREE MONEY CHAMBER 2/4 (RELIC VAULT): Every chest holds guaranteed Free ${unitLabel}, Multipliers, or Jackpots! Auto-opening chests for you now!`
       : activeTab === 'wheel'
-      ? '🎡 FREE MONEY CHAMBER 3/4 (CROWN CHAKRA WHEEL): Every spin wins guaranteed Free Coins, 2× Upgrades, or Royal Pharaoh Jackpots! Auto-spinning for you now!'
-      : '☀️ FREE MONEY CHAMBER 4/4 (ASCENSION OF RA): The Sun Chariot climbs up to 100× Multiplier! Protected by Ra’s Shield — 100% Guaranteed Free Money!';
+      ? `🎡 FREE MONEY CHAMBER 3/4 (CROWN CHAKRA WHEEL): Every spin wins guaranteed Free ${unitLabel}, 2× Upgrades, or Royal Pharaoh Jackpots! Auto-spinning for you now!`
+      : `☀️ FREE MONEY CHAMBER 4/4 (ASCENSION OF RA): The Sun Chariot climbs up to 100× Multiplier! Protected by Ra’s Shield — 100% Guaranteed Free ${unitLabel}!`;
 
   // Next Available Chamber helper to encourage multi-chamber bonus tour (excluding current tab)
   const availableChambers = [
@@ -1489,7 +1517,7 @@ export default function BonusGameModal({
                   />
                   <div className="jp-card-info">
                     <span className="jp-tier-label">{jp.label}</span>
-                    <span className="jp-tier-coins">{jp.coins.toLocaleString()} COINS</span>
+                    <span className="jp-tier-coins">{formatAmt(jp.coins)} {unitLabel}</span>
                   </div>
                 </div>
               );
@@ -1609,7 +1637,7 @@ export default function BonusGameModal({
               </div>
               <div className="bonus-stat-pill hw-bright-pill hw-reward-pill">
                 <span>HOLD &amp; WIN REWARD</span>
-                <strong>+{hwTotalWin.toLocaleString()} COINS</strong>
+                <strong>+{formatAmt(hwTotalWin)} {unitLabel}</strong>
               </div>
             </div>
 
@@ -1650,7 +1678,7 @@ export default function BonusGameModal({
                         <span className="hw-cell-shockwave" />
                         <span className="hw-cell-shockwave ring-2" />
                         <span className="hw-cell-floating-delta">
-                          +{cell.coin.coins.toLocaleString()}
+                          +{formatAmt(cell.coin.coins)}
                         </span>
                         <span className="hw-mini-coin c1">🪙</span>
                         <span className="hw-mini-coin c2">🌈</span>
@@ -1678,7 +1706,7 @@ export default function BonusGameModal({
                           {cell.coin.label}
                         </span>
                         <div className="hw-orb-coins">
-                          <PsdGoldNumber value={cell.coin.coins} height={18} gap={-2} />
+                          <PsdGoldNumber value={isSC ? Number(cell.coin.coins).toFixed(2) : cell.coin.coins} height={18} gap={-2} />
                         </div>
                       </div>
                     ) : hwIsSpinning ? (
@@ -1718,43 +1746,16 @@ export default function BonusGameModal({
                   ✨ AUTOMATIC HOLD &amp; WIN COMPLETED ({hwLockedCount}/15 JEWEL ORBS LOCKED) ✨
                 </span>
                 <strong className="hw-harvest-total-text">
-                  VAULT HARVESTED: +{hwTotalWin.toLocaleString()} {currencyMode === 'SC' ? 'SC' : 'COINS'}!
+                  VAULT HARVESTED: +{formatAmt(hwTotalWin)} {unitLabel}!
                 </strong>
               </div>
             )}
 
             <div className="hw-controls-panel">
               {hwCompleted ? (
-                <button
-                  type="button"
-                  className="hw-respin-btn hw-auto-active-btn"
-                  onClick={() => {
-                    soundEngine.playButtonClick(640);
-                    if (hwAutoTimerRef.current) clearTimeout(hwAutoTimerRef.current);
-                    const hwInit = buildHoldSpinBoard(currentBet);
-                    hwCellsRef.current = hwInit.cells;
-                    hwSpinsLeftRef.current = 3;
-                    hwTotalWinRef.current += hwInit.initialWin;
-                    hwIsSpinningRef.current = false;
-                    hwCompletedRef.current = false;
-                    hwRescuesUsedRef.current = 0;
-                    setHwCells(hwInit.cells);
-                    setHwSpinsLeft(3);
-                    setHwTotalWin(hwTotalWinRef.current);
-                    setHwIsSpinning(false);
-                    setHwCompleted(false);
-                    setHwRoundNum(0);
-                    setHwBanner('🌈 ENCORE HOLD & WIN BOARD UNLOCKED! 3 NEW RESPINS COMMENCING!');
-                    hwAutoTimerRef.current = setTimeout(() => {
-                      if (hwStepFnRef.current) hwStepFnRef.current();
-                    }, 950);
-                  }}
-                >
-                  <RotateCw size={18} className="spin-icon-anim" />
-                  <span>
-                    🌈 PLAY ANOTHER HOLD &amp; WIN ROUND (TOTAL: +{hwTotalWin.toLocaleString()} COINS)
-                  </span>
-                </button>
+                <div className="ra-banner" style={{ textAlign: 'center', fontWeight: 700 }}>
+                  👑 HOLD &amp; WIN COMPLETED — {nextChamberId && isMultiChamberTour ? 'ADVANCING TO NEXT CHAMBER...' : `TOTAL HARVEST: +${formatAmt(hwTotalWin)} ${unitLabel}`}
+                </div>
               ) : (
                 <button
                   type="button"
@@ -1788,7 +1789,7 @@ export default function BonusGameModal({
               </div>
               <div className="bonus-stat-pill">
                 <span>SCATTER TRIGGER BONUS</span>
-                <strong>+{(bonusSession.scatterWinCoins || 0).toLocaleString()}</strong>
+                <strong>+{formatAmt(bonusSession.scatterWinCoins || 0)}</strong>
               </div>
             </div>
 
@@ -1856,15 +1857,21 @@ export default function BonusGameModal({
                         <div className="vault-prize-digits">
                           <PsdGoldNumber
                             value={
-                              tile.picked
+                              isSC
+                                ? Number(
+                                    tile.picked
+                                      ? tile.awardedCoins
+                                      : roundWin(tile.prize.baseCoins * vaultMultiplier)
+                                  ).toFixed(2)
+                                : tile.picked
                                 ? tile.awardedCoins
-                                : tile.prize.baseCoins * vaultMultiplier
+                                : Math.round(tile.prize.baseCoins * vaultMultiplier)
                             }
                             height={22}
                             gap={-2}
                           />
                         </div>
-                        <span className="vault-coins-unit">COINS</span>
+                        <span className="vault-coins-unit">{unitLabel}</span>
                       </div>
                     ) : (
                       <div className="vault-tile-caption">
@@ -1878,20 +1885,9 @@ export default function BonusGameModal({
 
             {picksLeft <= 0 && (
               <div className="hw-controls-panel" style={{ marginTop: '8px' }}>
-                <button
-                  type="button"
-                  className="hw-respin-btn hw-auto-active-btn"
-                  onClick={() => {
-                    soundEngine.playButtonClick(640);
-                    setVaultTiles(buildVaultBoard(currentBet));
-                    setPicksLeft(3);
-                    setBurstTiles(new Set());
-                    setVaultBanner('🏺 ENCORE SACRED RELIC CHAMBER UNLOCKED! +3 FRESH VAULT PICKS GRANTED!');
-                  }}
-                >
-                  <Gem size={18} />
-                  <span>🏺 UNLOCK ENCORE RELIC VAULT (+3 FRESH PICKS)</span>
-                </button>
+                <div className="ra-banner" style={{ textAlign: 'center', fontWeight: 700 }}>
+                  🏺 ALL VAULT RELICS UNSEALED — {nextChamberId && isMultiChamberTour ? 'ADVANCING TO NEXT CHAMBER...' : `TOTAL VAULT WIN: +${formatAmt(vaultWinCoins)} ${unitLabel}`}
+                </div>
               </div>
             )}
           </div>
@@ -1911,7 +1907,7 @@ export default function BonusGameModal({
               </div>
               <div className="bonus-stat-pill">
                 <span>WHEEL WINNINGS</span>
-                <strong>+{wheelWinCoins.toLocaleString()} COINS</strong>
+                <strong>+{formatAmt(wheelWinCoins)} {unitLabel}</strong>
               </div>
             </div>
 
@@ -1970,8 +1966,12 @@ export default function BonusGameModal({
                     </strong>
                     {wheelWinPop.coins > 0 && (
                       <div className="wheel-pop-digits">
-                        <PsdGoldNumber value={wheelWinPop.coins} height={28} gap={-2} />
-                        <span className="wheel-pop-unit">COINS</span>
+                        <PsdGoldNumber
+                          value={isSC ? Number(wheelWinPop.coins).toFixed(2) : wheelWinPop.coins}
+                          height={28}
+                          gap={-2}
+                        />
+                        <span className="wheel-pop-unit">{unitLabel}</span>
                       </div>
                     )}
                   </div>
@@ -1982,28 +1982,24 @@ export default function BonusGameModal({
                 <h3>{BONUS_CONFIG.wheelTitle}</h3>
                 <p>{BONUS_CONFIG.wheelDescription}</p>
 
-                <button
-                  className="wheel-spin-cta-btn"
-                  onClick={() => {
-                    if (wheelSpinsLeft <= 0 && !wheelSpinning) {
-                      soundEngine.playButtonClick(620);
-                      setWheelSpinsLeft(2);
-                      setWheelBanner('🎡 ENCORE FORTUNE WHEEL SPINS GRANTED! SPIN FOR MORE JACKPOTS!');
-                      return;
-                    }
-                    handleSpinWheel();
-                  }}
-                  disabled={wheelSpinning}
-                >
-                  <RotateCw size={18} className={wheelSpinning ? 'spin-icon-anim' : ''} />
-                  <span>
-                    {wheelSpinning
-                      ? '3D FORTUNE WHEEL SPINNING...'
-                      : wheelSpinsLeft > 0
-                      ? `SPIN 3D FORTUNE WHEEL (${wheelSpinsLeft} LEFT)`
-                      : '🎡 SPIN ENCORE WHEEL (+2 FREE SPINS)'}
-                  </span>
-                </button>
+                {wheelSpinsLeft > 0 || wheelSpinning ? (
+                  <button
+                    className="wheel-spin-cta-btn"
+                    onClick={handleSpinWheel}
+                    disabled={wheelSpinning || wheelSpinsLeft <= 0}
+                  >
+                    <RotateCw size={18} className={wheelSpinning ? 'spin-icon-anim' : ''} />
+                    <span>
+                      {wheelSpinning
+                        ? '3D FORTUNE WHEEL SPINNING...'
+                        : `SPIN 3D FORTUNE WHEEL (${wheelSpinsLeft} LEFT)`}
+                    </span>
+                  </button>
+                ) : (
+                  <div className="ra-banner" style={{ textAlign: 'center', fontWeight: 700 }}>
+                    🎡 ALL FORTUNE WHEEL SPINS COMPLETED — {nextChamberId && isMultiChamberTour ? 'ADVANCING TO NEXT CHAMBER...' : `TOTAL WHEEL WIN: +${formatAmt(wheelWinCoins)} ${unitLabel}`}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -2019,7 +2015,7 @@ export default function BonusGameModal({
               </div>
               <div className="bonus-stat-pill mult-pill">
                 <span>BANKABLE WIN</span>
-                <strong>+{currentCashOutCoins.toLocaleString()} COINS</strong>
+                <strong>+{formatAmt(currentCashOutCoins)} {unitLabel}</strong>
               </div>
               <div className="bonus-stat-pill">
                 <span>SOLAR AEGIS SHIELD</span>
@@ -2059,7 +2055,7 @@ export default function BonusGameModal({
                       <div className="ra-gate-win-micro-burst" aria-hidden="true">
                         <span className="ra-gate-halo-ring" />
                         <span className="ra-gate-floating-coins">
-                          +{(mult * currentBet).toLocaleString()}
+                          +{formatAmt(roundWin(mult * effectiveBet))}
                         </span>
                         <span className="ra-gate-spark s1">☀️</span>
                         <span className="ra-gate-spark s2">🪙</span>
@@ -2093,7 +2089,7 @@ export default function BonusGameModal({
                 </div>
                 <span className="ra-cashout-tag">SOLAR CHARIOT TREASURY SECURED!</span>
                 <strong className="ra-cashout-amount">
-                  +{raWinCoins.toLocaleString()} {currencyMode === 'SC' ? 'SC' : 'COINS'} (×{activeRaMultiplier})
+                  +{formatAmt(raWinCoins)} {unitLabel} (×{activeRaMultiplier})
                 </strong>
               </div>
             )}
@@ -2126,7 +2122,7 @@ export default function BonusGameModal({
                 >
                   <TrendingUp size={20} />
                   <span>
-                    {`CASH OUT NOW: +${currentCashOutCoins.toLocaleString()} COINS (×${activeRaMultiplier})`}
+                    {`CASH OUT NOW: +${formatAmt(currentCashOutCoins)} ${unitLabel} (×${activeRaMultiplier})`}
                   </span>
                 </button>
               )}
@@ -2138,18 +2134,22 @@ export default function BonusGameModal({
         <div className="bonus-modal-footer">
           <div className={`bonus-total-summary ${footerWinPulse ? 'bonus-total-pulse-active' : ''}`}>
             <span className="bonus-total-label">
-              TOTAL BONUS FEATURE WINNINGS ({currencyMode === 'SC' ? 'SWEEPS COINS' : 'GOLD COINS'}):
+              TOTAL BONUS FEATURE WINNINGS ({isSC ? 'SWEEPS COINS' : 'GOLD COINS'}):
             </span>
             <div className="bonus-total-digits">
-              <PsdGoldNumber value={totalCombinedBonusWin} height={32} gap={-2} />
+              <PsdGoldNumber
+                value={isSC ? Number(totalCombinedBonusWin).toFixed(2) : Math.round(totalCombinedBonusWin)}
+                height={32}
+                gap={-2}
+              />
               {footerWinPulse && (
                 <span key={footerWinPulse.id} className="bonus-footer-delta-pop">
-                  +{footerWinPulse.delta.toLocaleString()}!
+                  +{formatAmt(footerWinPulse.delta)}!
                 </span>
               )}
             </div>
             <span className="bonus-total-usd">
-              ({currencyMode === 'SC'
+              ({isSC
                 ? `$${Number(totalCombinedBonusWin).toFixed(2)} USD PRIZE VALUE`
                 : `$${(totalCombinedBonusWin * coinValue).toFixed(2)}`}
               )
@@ -2192,6 +2192,7 @@ export default function BonusGameModal({
                 onCompleteBonus({
                   totalWin: srv?.totalWin ?? 0,
                   balance: srv?.balance ?? null,
+                  currency: srv?.currency || effectiveCurrency,
                   mode: 'bonus_chamber',
                 });
               }}
@@ -2200,12 +2201,8 @@ export default function BonusGameModal({
               <CheckCircle2 size={18} />
               <span>
                 {tourFinishedCountdown !== null
-                  ? `🎉 AUTO-COLLECTING ${totalCombinedBonusWin.toLocaleString()} ${
-                      currencyMode === 'SC' ? 'SC' : 'COINS'
-                    } IN ${tourFinishedCountdown}s!`
-                  : `COLLECT ${totalCombinedBonusWin.toLocaleString()} ${
-                      currencyMode === 'SC' ? 'SC' : 'COINS'
-                    }`}
+                  ? `🎉 AUTO-COLLECTING ${formatAmt(totalCombinedBonusWin)} ${unitLabel} IN ${tourFinishedCountdown}s!`
+                  : `COLLECT ${formatAmt(totalCombinedBonusWin)} ${unitLabel}`}
               </span>
             </button>
           </div>
@@ -2260,7 +2257,11 @@ export default function BonusGameModal({
               <h2 className="jp-splash-title">ROYAL JACKPOT STRUCK!</h2>
               <div className="jp-splash-tier">{jackpotCelebration.label}</div>
               <div className="jp-splash-amount">
-                <PsdGoldNumber value={jackpotCelebration.amount} height={46} gap={-2} />
+                <PsdGoldNumber
+                  value={isSC ? Number(jackpotCelebration.amount).toFixed(2) : jackpotCelebration.amount}
+                  height={46}
+                  gap={-2}
+                />
               </div>
               <p className="jp-splash-sub">
                 THE ROYAL PHARAOHS &amp; SACRED CHAKRAS BESTOW THEIR SUPREME TREASURE UPON YOU!

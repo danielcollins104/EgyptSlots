@@ -124,6 +124,8 @@ export function stripeProvider(config, fetchImpl = globalThis.fetch) {
   const modeMatches = hasValidSecret && hasValidPub && (secretKey.startsWith('sk_live_') === publishableKey.startsWith('pk_live_'));
   const configured = Boolean(hasValidSecret && hasValidPub && hasValidWhsec && modeMatches);
   const mode = configured ? (secretKey.startsWith('sk_live_') ? 'live' : 'test') : 'unconfigured';
+  const isGcOnly = Boolean(config.store?.entertainmentOnly);
+  const storeMode = config.store?.mode || (isGcOnly ? 'gc_only' : 'sweepstakes');
 
   const authHeaders = (extra = {}) => ({
     Authorization: `Bearer ${secretKey}`,
@@ -143,7 +145,9 @@ export function stripeProvider(config, fetchImpl = globalThis.fetch) {
         amount: intent.amount_usd_cents,
         currency: 'usd',
         automatic_payment_methods: { enabled: true },
-        description: `Egypt Slots Gold Coins (${Number(intent.gc).toLocaleString('en-US')} GC — Entertainment Only)`,
+        description: isGcOnly
+          ? `Egypt Slots Gold Coins (${Number(intent.gc).toLocaleString('en-US')} GC — Entertainment Only)`
+          : `Egypt Slots Gold Coins (${Number(intent.gc).toLocaleString('en-US')} GC)`,
         statement_descriptor_suffix: sanitizeDescriptorSuffix(c.statementDescriptorSuffix),
         ...(user?.email ? { receipt_email: String(user.email).trim() } : {}),
         metadata: {
@@ -151,7 +155,8 @@ export function stripeProvider(config, fetchImpl = globalThis.fetch) {
           user_id: intent.user_id,
           package_id: intent.package_id,
           gold_coins: String(intent.gc),
-          store_mode: 'gc_only',
+          store_mode: storeMode,
+          ...(!isGcOnly && intent.sc_bonus_cents > 0 ? { sc_bonus_cents: String(intent.sc_bonus_cents) } : {}),
         },
       });
 

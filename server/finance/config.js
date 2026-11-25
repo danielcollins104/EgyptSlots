@@ -9,9 +9,8 @@
 
 // Jurisdictions where the dual-currency (GC/SC) model is restricted or contested.
 // PROVISIONAL starting list - must be confirmed by gaming counsel before launch.
-// Override with DC_BLOCKED_STATES="MN,WA,..." (comma separated USPS codes).
+// Override with DC_BLOCKED_STATES="WA,ID,..." (comma separated USPS codes).
 export const DEFAULT_BLOCKED_STATES = [
-  'MN', // AG cease-and-desist orders to sweepstakes casinos (Nov 2025); legislation pending
   'WA', 'ID', 'MI', 'NV', 'MT', 'CT', 'NY', 'NJ', 'DE', 'LA', 'CA', 'MD', 'WV',
 ];
 

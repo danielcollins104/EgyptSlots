@@ -8,7 +8,7 @@ import {
   ArrowRight,
   Clock,
 } from 'lucide-react';
-import { SWEEPSTAKES_CONFIG } from '../config/sweepstakesConfig';
+import { SWEEPSTAKES_CONFIG, computeBonusSc } from '../config/sweepstakesConfig';
 import { soundEngine } from '../audio/soundEngine';
 
 /**
@@ -54,11 +54,11 @@ export default function VipPromoAdModal({
     {
       ...(storePkgs.find((p) => p.id === 'pkg_starter') || {
         id: 'pkg_starter',
-        tierTitle: 'Starter Pack',
+        tierTitle: 'Starter',
         priceUsd: 4.99,
         originalPriceUsd: 9.99,
         goldCoins: 10000,
-        freeSweepsCoins: 5.0,
+        freeSweepsCoins: computeBonusSc(4.99),
         relicArt: '/assets/symbols/high/high_ankh_no_frame.png',
       }),
       shortTag: '50% OFF',
@@ -66,11 +66,11 @@ export default function VipPromoAdModal({
     {
       ...(storePkgs.find((p) => p.id === 'pkg_silver') || {
         id: 'pkg_silver',
-        tierTitle: 'Pharaoh Chest',
+        tierTitle: 'Silver',
         priceUsd: 19.99,
         originalPriceUsd: 34.99,
         goldCoins: 60000,
-        freeSweepsCoins: 22.0,
+        freeSweepsCoins: computeBonusSc(19.99),
         relicArt: '/assets/symbols/high/high_necklace_no_frame.png',
       }),
       shortTag: '🔥 BEST VALUE',
@@ -79,11 +79,11 @@ export default function VipPromoAdModal({
     {
       ...(storePkgs.find((p) => p.id === 'pkg_gold') || {
         id: 'pkg_gold',
-        tierTitle: 'Royal Vault',
+        tierTitle: 'Gold',
         priceUsd: 49.99,
         originalPriceUsd: 79.99,
         goldCoins: 175000,
-        freeSweepsCoins: 55.0,
+        freeSweepsCoins: computeBonusSc(49.99),
         relicArt: '/assets/symbols/high/high_eye_no_frame.png',
       }),
       shortTag: '👑 VIP BONUS',

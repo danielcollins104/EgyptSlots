@@ -11,10 +11,12 @@ import { soundEngine } from '../audio/soundEngine';
 export default function GuardianBonusCelebrationModal({
   isOpen = false,
   onStartFreeSpins,
+  onStartBlacklightSpins,
   onEnterBonusVault,
   onLaunchCelestialOverload,
   onClose,
   initialSpins = 6,
+  blacklightSpins = 10,
 }) {
   // Play celebratory fanfare and let the player freely choose which bonus round to enter
   useEffect(() => {
@@ -133,6 +135,22 @@ export default function GuardianBonusCelebrationModal({
               Choose your bonus
             </span>
           </button>
+
+          {onStartBlacklightSpins && (
+            <button
+              type="button"
+              className="guardian-bonus-blacklight-btn"
+              onClick={() => {
+                soundEngine.playButtonClick?.(960);
+                onStartBlacklightSpins?.();
+              }}
+            >
+              <Sparkles size={17} className="btn-uv-icon" />
+              <span>
+                PLAY {blacklightSpins} UV BLACKLIGHT TURBO SPINS • 3× MULT
+              </span>
+            </button>
+          )}
 
           {onEnterBonusVault && (
             <button

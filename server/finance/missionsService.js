@@ -49,10 +49,10 @@ export class MissionsService {
     return { row, comebackDue };
   }
 
-  _buildView(row) {
+  _buildView(row, scAllowed = true) {
     const modes = JSON.parse(row.modes_json || '{}');
     const claimed = JSON.parse(row.claimed_json || '{}');
-    const gcOnly = Boolean(this.config.store?.entertainmentOnly);
+    const gcOnly = Boolean(this.config.store?.entertainmentOnly || !scAllowed);
     const list = MISSIONS_CONFIG.missions.map((m) => {
       let progress = 0;
       if (m.metric === 'modes') progress = Object.keys(modes).length;
@@ -76,19 +76,23 @@ export class MissionsService {
       trioClaimed,
       trioReward: { gc: MISSIONS_CONFIG.trioReward.gc, sc: gcOnly ? 0 : MISSIONS_CONFIG.trioReward.sc },
       scRemainingToday: gcOnly ? 0 : Math.max(0, (SC_DAILY_CAP_CENTS - (row.sc_awarded_cents || 0)) / 100),
-      entertainmentOnly: gcOnly,
+      entertainmentOnly: Boolean(this.config.store?.entertainmentOnly),
+      scAllowed: Boolean(scAllowed),
     };
   }
 
-  getState(userId) {
+  getState(userOrId, { geo = null } = {}) {
+    const user = typeof userOrId === 'string' ? this.accounts.getUser(userOrId) : userOrId;
+    const userId = user?.id || userOrId;
+    const scAllowed = user ? this.accounts.getJurisdictionStatus(user, geo).scAllowed : !this.config.store?.entertainmentOnly;
     return this.db.tx(() => {
       const { row, comebackDue } = this._ensureRow(userId);
-      return { view: this._buildView(row), comebackDue };
+      return { view: this._buildView(row, scAllowed), comebackDue };
     });
   }
 
   /** Called INSIDE SpinService.spin()'s atomic transaction. */
-  recordSpinInTx(userId, { currency, winUnits = 0, betUnits = 0, bonusTriggered = false }) {
+  recordSpinInTx(userId, { currency, winUnits = 0, betUnits = 0, bonusTriggered = false, scAllowed = true }) {
     const today = utcDateKey();
     const { row } = this._ensureRow(userId, today);
     const modes = JSON.parse(row.modes_json || '{}');
@@ -103,18 +107,19 @@ export class MissionsService {
       spins, bonuses, bigWins, JSON.stringify(modes), today, now, userId, today
     );
     const updated = this.db.get('SELECT * FROM daily_missions WHERE user_id = ? AND date_key = ?', userId, today);
-    return this._buildView(updated);
+    return this._buildView(updated, scAllowed);
   }
 
-  claim(user, { missionId = null, trio = false } = {}) {
-    this.accounts.assertCanPlay(user);
+  claim(user, { missionId = null, trio = false } = {}, { geo = null } = {}) {
+    this.accounts.assertCanPlay(user, { currency: 'GC', geo });
     const today = utcDateKey();
-    const gcOnly = Boolean(this.config.store?.entertainmentOnly);
+    const scAllowed = this.accounts.getJurisdictionStatus(user, geo).scAllowed;
+    const gcOnly = Boolean(this.config.store?.entertainmentOnly || !scAllowed);
 
     return this.db.tx(() => {
       const { row } = this._ensureRow(user.id, today);
       const claimed = JSON.parse(row.claimed_json || '{}');
-      const view = this._buildView(row);
+      const view = this._buildView(row, scAllowed);
       const now = nowIso();
 
       let rewardGc = 0;

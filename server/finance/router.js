@@ -1,4 +1,5 @@
 import { AppError, bad } from './ledger.js';
+import { extractEdgeGeo } from './geo.js';
 
 /** Fixed-window in-memory limiter. */
 export class RateLimiter {
@@ -105,12 +106,23 @@ export class FinanceApiRouter {
       const token = authz.startsWith('Bearer ') ? authz.slice(7).trim() : null;
 
       const ctxObj = { f: this.f, params, query, body: json, rawBody, headers: h, ip, token, idem: h['idempotency-key'] || json.idempotencyKey };
+      const edgeGeo = extractEdgeGeo({ ctxGeo: ctx.geo, headers: h, trustProxy: Boolean(this.f.config.trustProxy) });
       if (route.opts.auth) {
         const a = this.f.accounts.authenticate(token, route.opts.role || null);
         ctxObj.user = a.user;
         ctxObj.session = a.session;
         if (route.opts.stepUp) this.f.accounts.requireStepUp(a.session);
+      } else if (route.opts.optionalAuth && token) {
+        try {
+          const a = this.f.accounts.authenticate(token, null);
+          ctxObj.user = a.user;
+          ctxObj.session = a.session;
+        } catch {
+          // Invalid or expired optional token on public route -> proceed unauthenticated
+        }
       }
+      const deviceGeo = ctxObj.session?.token_hash ? this.f.accounts.getSessionGeo(ctxObj.session.token_hash) : null;
+      ctxObj.geo = { edgeGeo, deviceGeo };
       const data = await route.handler(ctxObj);
       return reply(200, { success: true, ...data });
     } catch (e) {
@@ -131,67 +143,100 @@ export class FinanceApiRouter {
 
     this._r('GET', '/api/health', {}, () => ({ status: 'healthy', version: '4.1.0-ledger' }));
 
-    // Auth
-    this._r('POST', '/api/auth/register', { limit: 'auth' }, ({ f, body, ip }) => f.accounts.register(body, ip));
-    this._r('POST', '/api/auth/login', { limit: 'auth' }, ({ f, body, ip }) => f.accounts.login(body, ip));
-    this._r('POST', '/api/auth/logout', P, ({ f, token }) => { f.accounts.logout(token); return {}; });
-    this._r('POST', '/api/auth/step-up', { ...P, limit: 'auth' }, ({ f, token, body }) => f.accounts.stepUp(token, body.password));
-    this._r('GET', '/api/me', P, ({ f, user }) => ({
-      user: f.accounts.publicUser(user),
-      balance: f.accounts.balance(user.id),
-      canClaimDaily: f.accounts.canClaimDaily(user.id),
-      scPlayEnabled: Boolean(f.config.game.scPlayEnabled),
-      storeMode: f.config.store.mode,
-      entertainmentOnly: f.config.store.entertainmentOnly,
-      redemptionsEnabled: Boolean(f.config.redemptions.enabled),
+    // Geo sensors (Cloudflare Edge GeoIP + GPS Coordinate Verification)
+    this._r('GET', '/api/geo/status', { optionalAuth: true }, ({ f, user, geo }) => ({
+      geo: f.accounts.getJurisdictionStatus(user || null, geo),
       blockedStates: f.config.compliance.blockedStates,
     }));
+    this._r('POST', '/api/geo/verify', { optionalAuth: true }, ({ f, session, user, body, geo, ip }) =>
+      f.accounts.verifyGeoCoordinates({
+        session: session || null,
+        user: user || null,
+        lat: body.lat,
+        lng: body.lng,
+        accuracy: body.accuracy ?? null,
+        edgeGeo: geo?.edgeGeo || null,
+        ip,
+      })
+    );
+
+    // Auth
+    this._r('POST', '/api/auth/register', { limit: 'auth' }, ({ f, body, ip, geo }) => {
+      const out = f.accounts.register(body, ip);
+      return { ...out, geo: f.accounts.getJurisdictionStatus(out.user, geo) };
+    });
+    this._r('POST', '/api/auth/login', { limit: 'auth' }, ({ f, body, ip, geo }) => {
+      const out = f.accounts.login(body, ip);
+      return { ...out, geo: f.accounts.getJurisdictionStatus(out.user, geo) };
+    });
+    this._r('POST', '/api/auth/logout', P, ({ f, token }) => { f.accounts.logout(token); return {}; });
+    this._r('POST', '/api/auth/step-up', { ...P, limit: 'auth' }, ({ f, token, body }) => f.accounts.stepUp(token, body.password));
+    this._r('GET', '/api/me', P, ({ f, user, geo }) => {
+      const geoStatus = f.accounts.getJurisdictionStatus(user, geo);
+      return {
+        user: f.accounts.publicUser(user),
+        balance: f.accounts.balance(user.id),
+        canClaimDaily: f.accounts.canClaimDaily(user.id),
+        scPlayEnabled: Boolean(f.config.game.scPlayEnabled),
+        scAllowed: Boolean(geoStatus.scAllowed),
+        geo: geoStatus,
+        storeMode: f.config.store.mode,
+        entertainmentOnly: f.config.store.entertainmentOnly,
+        redemptionsEnabled: Boolean(f.config.redemptions.enabled),
+        blockedStates: f.config.compliance.blockedStates,
+      };
+    });
     this._r('GET', '/api/balance', P, ({ f, user }) => ({ balance: f.accounts.balance(user.id) }));
     this._r('GET', '/api/ledger', P, ({ f, user }) => ({ history: f.ledger.history(user.id, 100) }));
-    this._r('POST', '/api/promo/daily', P, ({ f, user }) => ({ granted: f.accounts.claimDaily(user), balance: f.accounts.balance(user.id) }));
+    this._r('POST', '/api/promo/daily', P, ({ f, user, geo }) => ({ granted: f.accounts.claimDaily(user, { geo }), balance: f.accounts.balance(user.id) }));
     this._r('POST', '/api/account/self-exclude', P, ({ f, user, body }) => f.accounts.selfExclude(user.id, Number(body.days)));
     this._r('POST', '/api/account/state', P, ({ f, user, body, ip }) => f.accounts.updateState(user, body.state, ip));
 
     // Cashier
-    this._r('GET', '/api/payments/packages', {}, ({ f }) => ({
-      packages: f.payments.listPackages(),
-      storeMode: f.config.store.mode,
-      entertainmentOnly: f.config.store.entertainmentOnly,
-      scPlayEnabled: Boolean(f.config.game.scPlayEnabled),
-      redemptionsEnabled: Boolean(f.config.redemptions.enabled),
-      blockedStates: f.config.compliance.blockedStates,
-    }));
+    this._r('GET', '/api/payments/packages', { optionalAuth: true }, ({ f, user, geo }) => {
+      const geoStatus = f.accounts.getJurisdictionStatus(user || null, geo);
+      return {
+        packages: f.payments.listPackages(),
+        storeMode: f.config.store.mode,
+        entertainmentOnly: f.config.store.entertainmentOnly,
+        scPlayEnabled: Boolean(f.config.game.scPlayEnabled),
+        scAllowed: Boolean(geoStatus.scAllowed),
+        geo: geoStatus,
+        redemptionsEnabled: Boolean(f.config.redemptions.enabled),
+        blockedStates: f.config.compliance.blockedStates,
+      };
+    });
     this._r('GET', '/api/payments/methods', {}, ({ f }) => ({
       providers: f.payments.listMethods(),
       crypto: f.gateway.options(),
       storeMode: f.config.store.mode,
       entertainmentOnly: f.config.store.entertainmentOnly,
     }));
-    this._r('POST', '/api/payments/intents', P, ({ f, user, body, idem }) => f.payments.createIntent(user, { ...body, idempotencyKey: idem }));
+    this._r('POST', '/api/payments/intents', P, ({ f, user, body, idem, geo }) => f.payments.createIntent(user, { ...body, idempotencyKey: idem }, { geo }));
     this._r('GET', '/api/payments/intents', P, ({ f, user }) => ({ payments: f.payments.listForUser(user.id) }));
     this._r('GET', '/api/payments/intents/:id', P, ({ f, user, params }) => ({ payment: f.payments.publicIntent(f.payments.getIntentForUser(user.id, params.id)) }));
     this._r('POST', '/api/payments/intents/:id/charge', P, async ({ f, user, params, body }) => f.payments.chargeWithSource(user, params.id, body.sourceId, body.verificationToken ?? null));
     this._r('POST', '/api/payments/webhook/:provider', { raw: true, limit: 'webhook' }, async ({ f, params, rawBody, headers }) => f.payments.handleWebhook(params.provider, rawBody, headers));
 
     // Game (100% server-authoritative spins, progression, provably fair seeds & bonus sessions)
-    this._r('GET', '/api/game/state', P, ({ f, user }) => ({ state: f.spins.getGameState(user.id) }));
-    this._r('POST', '/api/game/spin', { ...P, limit: 'spin' }, ({ f, user, body, idem }) => ({ spin: f.spins.spin(user, { ...body, idempotencyKey: idem }) }));
-    this._r('POST', '/api/game/bonus/:id/resolve', P, ({ f, user, params, body }) => ({ bonus: f.spins.resolveBonus(user, params.id, body || {}) }));
+    this._r('GET', '/api/game/state', P, ({ f, user, geo }) => ({ state: f.spins.getGameState(user.id, { geo }) }));
+    this._r('POST', '/api/game/spin', { ...P, limit: 'spin' }, ({ f, user, body, idem, geo }) => ({ spin: f.spins.spin(user, { ...body, idempotencyKey: idem }, { geo }) }));
+    this._r('POST', '/api/game/bonus/:id/resolve', P, ({ f, user, params, body, geo }) => ({ bonus: f.spins.resolveBonus(user, params.id, body || {}, { geo }) }));
     this._r('GET', '/api/game/seed', P, ({ f, user }) => ({ commitment: f.spins.commitment(user.id) }));
     this._r('POST', '/api/game/seed/rotate', P, ({ f, user }) => f.spins.rotateSeed(user.id));
     this._r('GET', '/api/game/history', P, ({ f, user }) => ({ spins: f.spins.history(user.id) }));
     this._r('GET', '/api/game/verify/:id', P, ({ f, user, params }) => ({ verification: f.spins.verifySpin(user.id, params.id) }));
 
     // Daily Missions (server-authoritative progress & ledger-backed claims)
-    this._r('GET', '/api/missions', P, ({ f, user }) => f.missions.getState(user.id));
-    this._r('POST', '/api/missions/claim', P, ({ f, user, body }) => f.missions.claim(user, body || {}));
+    this._r('GET', '/api/missions', P, ({ f, user, geo }) => f.missions.getState(user, { geo }));
+    this._r('POST', '/api/missions/claim', P, ({ f, user, body, geo }) => f.missions.claim(user, body || {}, { geo }));
 
     // Redemption center
     this._r('GET', '/api/redemptions/methods', {}, ({ f }) => ({ methods: f.redemptions.methods() }));
     this._r('GET', '/api/redemptions/destinations', P, ({ f, user }) => ({ destinations: f.redemptions.listDestinations(user.id) }));
-    this._r('POST', '/api/redemptions/destinations', { ...P, stepUp: true }, ({ f, user, body }) => f.redemptions.addDestination(user, body));
+    this._r('POST', '/api/redemptions/destinations', { ...P, stepUp: true }, ({ f, user, body, geo }) => f.redemptions.addDestination(user, body, { geo }));
     this._r('DELETE', '/api/redemptions/destinations/:id', P, ({ f, user, params }) => f.redemptions.removeDestination(user.id, params.id));
-    this._r('POST', '/api/redemptions', P, ({ f, user, body, idem }) => f.redemptions.request(user, { ...body, idempotencyKey: idem }));
+    this._r('POST', '/api/redemptions', P, ({ f, user, body, idem, geo }) => f.redemptions.request(user, { ...body, idempotencyKey: idem }, { geo }));
     this._r('GET', '/api/redemptions', P, ({ f, user }) => ({ redemptions: f.redemptions.listForUser(user.id) }));
     this._r('POST', '/api/redemptions/:id/cancel', P, ({ f, user, params }) => ({ redemption: f.redemptions.cancel(user, params.id) }));
     this._r('POST', '/api/redemptions/webhook/nowpayments', { raw: true, limit: 'webhook' }, async ({ f, rawBody, headers }) => f.redemptions.handleNowPaymentsPayoutWebhook(rawBody, headers));

@@ -299,9 +299,11 @@ export class SpinService {
   }
 
   /** Returns the player's authoritative game state, active open bonus session (if any), VIP progress, and balance. */
-  getGameState(userId) {
+  getGameState(userId, { geo = null } = {}) {
     return this.db.tx(() => {
       const gs = this._ensureGameState(userId);
+      const u = this.accounts.getUser(userId);
+      const jurisdiction = this.accounts.getJurisdictionStatus(u, geo);
       const openBonus = this.db.get(
         "SELECT * FROM bonus_sessions WHERE user_id = ? AND status = 'open' ORDER BY created_at DESC LIMIT 1",
         userId
@@ -319,6 +321,9 @@ export class SpinService {
         vip: vipView(gs.vip_xp, gs.vip_level),
         activeBonusSession: openBonus ? this._presentBonusSession(openBonus) : null,
         scPlayEnabled: Boolean(this.config.game.scPlayEnabled),
+        scAllowed: Boolean(jurisdiction.scAllowed),
+        scRestrictedReason: jurisdiction.reason,
+        geo: jurisdiction,
         entertainmentOnly: Boolean(this.config.store?.entertainmentOnly),
         balance: this.accounts.balance(userId),
       };
@@ -346,10 +351,12 @@ export class SpinService {
     };
   }
 
-  spin(user, { currency, lines, lineBet, clientSeed, idempotencyKey }) {
-    this.accounts.assertCanPlay(user);
+  spin(user, { currency, lines, lineBet, clientSeed, idempotencyKey }, { geo = null } = {}) {
+    this.accounts.assertCanPlay(user, { currency: 'GC', geo });
     if (currency !== 'GC' && currency !== 'SC') throw bad('INVALID_CURRENCY', 'Invalid currency.');
     if (currency === 'SC' && !this.config.game.scPlayEnabled) throw new AppError(503, 'SC_PLAY_DISABLED', 'Sweeps Coin play is not enabled yet.');
+    if (currency === 'SC') this.accounts.assertCanPlaySc(user, geo);
+    const scAllowed = this.accounts.getJurisdictionStatus(user, geo).scAllowed;
     if (!/^[A-Za-z0-9_-]{8,80}$/.test(String(idempotencyKey || ''))) throw bad('IDEMPOTENCY_KEY_REQUIRED', 'A valid Idempotency-Key is required.');
     if (!LINE_OPTIONS.includes(lines)) throw bad('INVALID_LINES', 'Invalid line count.');
     const tiers = currency === 'SC' ? LINE_BET_TIERS_SC : LINE_BET_TIERS_GC;
@@ -458,6 +465,8 @@ export class SpinService {
       }
       const scarabOrNecklace4Line = out.wins.some((w) => ['scarab', 'necklace'].includes(w.symbolId) && w.matchCount >= 4);
       const eyeOrAnkh4Line = out.wins.some((w) => ['eye', 'ankh'].includes(w.symbolId) && w.matchCount >= 4);
+      const neonRoyalWin4 = out.wins.some((w) => ['neon_a', 'neon_k', 'neon_q', 'neon_j', 'neon_10'].includes(w.symbolId) && w.matchCount >= 4);
+      const neonRoyalWin5 = out.wins.some((w) => ['neon_a', 'neon_k', 'neon_q', 'neon_j', 'neon_10'].includes(w.symbolId) && w.matchCount >= 5);
 
       let meterTriggered = false;
       if (out.scatterCount >= 3 || (out.scatterCount >= 2 && wildCount >= 1)) {
@@ -474,6 +483,7 @@ export class SpinService {
         bonusTrigger = createBonus('guardian_climax', {
           triggerReason: 'Guardian Apex Overcharge Climax',
           initialSpins: 8,
+          blacklightSpins: 10,
           initialPicks: 4,
           wheelSpins: 2,
           flightsCount: 2,
@@ -537,6 +547,21 @@ export class SpinService {
           startingMultiplier: 1,
           defaultGame: 'ascension',
         });
+      } else if (out.scatterCount === 2 || neonRoyalWin4) {
+        // Blacklight Turbo Free Spins (5 or 10 hyper-turbo spins stored safely under `free_spins` row)
+        const blacklightSpins = neonRoyalWin5 || (out.scatterCount === 2 && Boolean(out.cascade)) ? 10 : 5;
+        bonusTrigger = createBonus('free_spins', {
+          directMode: 'blacklight_turbo',
+          variant: 'blacklight_turbo',
+          turboLocked: true,
+          blacklightTheme: true,
+          triggerReason:
+            out.scatterCount === 2
+              ? `2× Solar Scatters — ${blacklightSpins} Blacklight Turbo Free Spins`
+              : `${neonRoyalWin5 ? '5' : '4'}× Neon Royal Alignment — ${blacklightSpins} Blacklight Turbo Free Spins`,
+          initialSpins: blacklightSpins,
+          startingMultiplier: 3,
+        });
       }
 
       // 3. Server-authoritative VIP XP & milestone rewards
@@ -557,7 +582,7 @@ export class SpinService {
           refType: 'vip',
           refId: `lv${newLevel}`,
         });
-        if (!this.config.store?.entertainmentOnly && this.config.game.scPlayEnabled) {
+        if (!this.config.store?.entertainmentOnly && this.config.game.scPlayEnabled && scAllowed) {
           vipRewardScCents = 25;
           this.ledger.post({
             userId: user.id,
@@ -587,6 +612,7 @@ export class SpinService {
             winUnits: out.winUnits,
             betUnits: bet,
             bonusTriggered: Boolean(bonusTrigger),
+            scAllowed,
           })
         : null;
 
@@ -647,13 +673,17 @@ export class SpinService {
    * BONUS_WIN to the double-entry ledger. Idempotent: re-calling returns the already-computed
    * result without double-crediting. Never accepts win amounts or outcomes from the client.
    */
-  resolveBonus(user, sessionId, { mode = null, game = 'doors' } = {}) {
-    this.accounts.assertCanPlay(user);
+  resolveBonus(user, sessionId, { mode = null, game = 'doors' } = {}, { geo = null } = {}) {
+    this.accounts.assertCanPlay(user, { currency: 'GC', geo });
     if (!sessionId || typeof sessionId !== 'string') throw bad('INVALID_SESSION', 'Bonus session id is required.');
 
     return this.db.tx(() => {
       const b = this.db.get('SELECT * FROM bonus_sessions WHERE id = ? AND user_id = ?', sessionId, user.id);
       if (!b) throw notFound('NOT_FOUND', 'Bonus session not found.');
+      if (b.currency === 'SC') {
+        if (!this.config.game.scPlayEnabled) throw new AppError(503, 'SC_PLAY_DISABLED', 'Sweeps Coin play is not enabled yet.');
+        this.accounts.assertCanPlaySc(user, geo);
+      }
       const isSC = b.currency === 'SC';
       const fmt = (u) => (isSC ? Number((u / 100).toFixed(2)) : u);
 
@@ -670,10 +700,6 @@ export class SpinService {
         };
       }
 
-      if (b.currency === 'SC' && !this.config.game.scPlayEnabled) {
-        throw new AppError(503, 'SC_PLAY_DISABLED', 'Sweeps Coin play is not enabled yet.');
-      }
-
       const cfg = JSON.parse(b.config_json || '{}');
       let effectiveMode = b.type;
       if (b.type === 'guardian_climax') {
@@ -683,9 +709,14 @@ export class SpinService {
           }
           effectiveMode = 'celestial_overload';
         } else {
-          const allowed = ['free_spins', 'bonus_chamber', 'celestial_overload'];
+          const allowed = ['free_spins', 'blacklight_turbo', 'bonus_chamber', 'celestial_overload'];
           effectiveMode = allowed.includes(mode) ? mode : 'free_spins';
         }
+      } else if (b.type === 'free_spins' && cfg.directMode === 'blacklight_turbo') {
+        if (mode && mode !== 'blacklight_turbo' && mode !== 'free_spins') {
+          throw bad('MODE_MISMATCH', 'Requested bonus mode does not match this bonus session.');
+        }
+        effectiveMode = 'blacklight_turbo';
       } else if (mode && mode !== b.type) {
         throw bad('MODE_MISMATCH', 'Requested bonus mode does not match this bonus session.');
       }
@@ -695,13 +726,19 @@ export class SpinService {
       const seed = ServerRNG.generateSeed();
       let rawResult;
 
-      if (effectiveMode === 'free_spins') {
+      if (effectiveMode === 'free_spins' || effectiveMode === 'blacklight_turbo') {
+        const isBlacklight = effectiveMode === 'blacklight_turbo';
         rawResult = resolveFreeSpins({
           betUnits: b.bet_units,
           lines: b.lines,
           lineBetUnits,
-          initialSpins: cfg.initialSpins || 10,
-          startingMultiplier: cfg.startingMultiplier || 2,
+          initialSpins: isBlacklight
+            ? (b.type === 'guardian_climax' ? (cfg.blacklightSpins || 10) : (cfg.initialSpins || 5))
+            : (cfg.initialSpins || 10),
+          startingMultiplier: isBlacklight ? (cfg.startingMultiplier || 3) : (cfg.startingMultiplier || 2),
+          variant: isBlacklight ? 'blacklight_turbo' : 'solar',
+          turboLocked: isBlacklight,
+          blacklightTheme: isBlacklight,
           seed,
         });
       } else if (effectiveMode === 'celestial_overload') {

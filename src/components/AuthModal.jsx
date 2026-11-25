@@ -15,7 +15,7 @@ const US_STATES =
   'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(
     ' '
   );
-const DEFAULT_BLOCKED_STATES = ['MN', 'WA', 'ID', 'MI', 'NV', 'MT', 'CT', 'NY', 'NJ', 'DE', 'LA', 'CA', 'MD', 'WV'];
+const DEFAULT_BLOCKED_STATES = ['WA', 'ID', 'MI', 'NV', 'MT', 'CT', 'NY', 'NJ', 'DE', 'LA', 'CA', 'MD', 'WV'];
 
 /**
  * Real server-backed Player Authentication Modal.
@@ -295,7 +295,7 @@ export default function AuthModal({
                           const blocked = blockedStates.includes(s);
                           return (
                             <option key={s} value={s}>
-                              {blocked ? `${s} (Not available)` : s}
+                              {blocked ? `${s} (GC Only · SC Restricted)` : s}
                             </option>
                           );
                         })}
@@ -304,7 +304,7 @@ export default function AuthModal({
 
                     {(stateRestricted || (stateInput && blockedStates.includes(stateInput))) && (
                       <div
-                        role="alert"
+                        role="status"
                         style={{
                           padding: '10px 12px',
                           borderRadius: 10,
@@ -320,30 +320,8 @@ export default function AuthModal({
                         }}
                       >
                         <span>
-                          <strong>{stateInput || 'This state'}</strong> is not currently eligible.
-                          Please choose a different state from the list.
+                          <strong>{stateInput}</strong> restricts promotional Sweeps Coins (SC). You can still create an account and play <strong>Social Gold Coins (GC)</strong> freely!
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setStateInput('');
-                            setStateRestricted(false);
-                            setErrorMsg('');
-                            stateSelectRef.current?.focus();
-                          }}
-                          style={{
-                            padding: '6px 10px',
-                            borderRadius: 8,
-                            border: '1px solid rgba(253, 230, 138, 0.5)',
-                            background: 'rgba(245, 158, 11, 0.22)',
-                            color: '#fffbeb',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            fontSize: '0.75rem',
-                          }}
-                        >
-                          Pick a different state
-                        </button>
                       </div>
                     )}
 

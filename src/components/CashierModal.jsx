@@ -13,7 +13,7 @@ import Readable from './Readable';
  */
 
 const US_STATES = 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
-const DEFAULT_BLOCKED_STATES = ['MN', 'WA', 'ID', 'MI', 'NV', 'MT', 'CT', 'NY', 'NJ', 'DE', 'LA', 'CA', 'MD', 'WV'];
+const DEFAULT_BLOCKED_STATES = ['WA', 'ID', 'MI', 'NV', 'MT', 'CT', 'NY', 'NJ', 'DE', 'LA', 'CA', 'MD', 'WV'];
 
 const CSS = `
 .cx-overlay{position:fixed;inset:0;z-index:9000;background:rgba(4,2,10,.86);display:flex;align-items:center;justify-content:center;padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom));backdrop-filter:blur(6px)}
@@ -121,6 +121,7 @@ export default function CashierModal({
   const [entertainmentOnly, setEntertainmentOnly] = useState(true);
   const [redemptionsEnabled, setRedemptionsEnabled] = useState(false);
   const [blockedStates, setBlockedStates] = useState(DEFAULT_BLOCKED_STATES);
+  const [geoStatus, setGeoStatus] = useState(null);
   const [loadedPackages, setLoadedPackages] = useState(null);
   const [tab, setTab] = useState(() => (initialTab === 'history' ? 'history' : 'store'));
   const [user, setUser] = useState(null);
@@ -148,6 +149,7 @@ export default function CashierModal({
         if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
         if (typeof d.redemptionsEnabled === 'boolean') setRedemptionsEnabled(d.redemptionsEnabled);
         if (Array.isArray(d.blockedStates)) setBlockedStates(d.blockedStates.map((s) => String(s).toUpperCase()));
+        if (d.geo) setGeoStatus(d.geo);
         onBalanceSyncRef.current?.(d);
         return d;
       } catch (err) {
@@ -173,22 +175,24 @@ export default function CashierModal({
     if (!isOpen) return;
     let live = true;
     setBooting(true);
-    api.packages()
+    const pkgReq = api.packages()
       .then((d) => {
         if (!live || !d) return;
         if (Array.isArray(d.packages)) setLoadedPackages(d.packages);
         if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
         if (typeof d.redemptionsEnabled === 'boolean') setRedemptionsEnabled(d.redemptionsEnabled);
         if (Array.isArray(d.blockedStates)) setBlockedStates(d.blockedStates.map((s) => String(s).toUpperCase()));
+        if (d.geo) setGeoStatus(d.geo);
       })
       .catch(() => {});
-    refresh().finally(() => {
+    Promise.allSettled([pkgReq, refresh()]).finally(() => {
       if (live) setBooting(false);
     });
     return () => { live = false; };
   }, [isOpen, refresh]);
 
-  const canRedeemTab = !entertainmentOnly && redemptionsEnabled;
+  const scGeoAllowed = geoStatus?.scAllowed !== false;
+  const canRedeemTab = !entertainmentOnly && redemptionsEnabled && scGeoAllowed;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -257,6 +261,7 @@ export default function CashierModal({
               entertainmentOnly={entertainmentOnly}
               setEntertainmentOnly={setEntertainmentOnly}
               blockedStates={blockedStates}
+              geoStatus={geoStatus}
               initialPackages={loadedPackages}
               initialPackage={initialPackage}
               initialIntentId={initialIntentId}
@@ -348,27 +353,14 @@ function AuthPanel({ onAuthed, flash, entertainmentOnly, blockedStates = DEFAULT
               <option value="">State of residence</option>
               {US_STATES.map((s) => (
                 <option key={s} value={s}>
-                  {blockedStates.includes(s) ? `${s} (Not available)` : s}
+                  {blockedStates.includes(s) ? `${s} (GC Only · SC Restricted)` : s}
                 </option>
               ))}
             </select>
           </div>
           {isSelectedBlocked && (
-            <div className="cx-err" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <span><b>{f.state || 'This state'}</b> is not currently eligible. Pick a different state to continue.</span>
-              <button
-                type="button"
-                className="cx-btn sec"
-                style={{ minHeight: 38, padding: '0 12px', fontSize: '.82rem' }}
-                onClick={() => {
-                  setF((prev) => ({ ...prev, state: '' }));
-                  setStateRestricted(false);
-                  flash('', '');
-                  stateSelectRef.current?.focus();
-                }}
-              >
-                Pick a different state
-              </button>
+            <div className="cx-note" style={{ marginTop: 8, padding: '8px 12px', borderRadius: 8, background: 'rgba(217, 155, 38, 0.14)', border: '1px solid rgba(240, 200, 105, 0.35)', color: '#fde68a' }}>
+              <b>{f.state}</b> allows full <b>Gold Coins (GC)</b> social play. Sweeps Coin (SC) mode and promotional redemptions are restricted in this state.
             </div>
           )}
           <label className="cx-note" style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
@@ -394,6 +386,7 @@ function StorePanel({
   entertainmentOnly,
   setEntertainmentOnly,
   blockedStates = DEFAULT_BLOCKED_STATES,
+  geoStatus = null,
   initialPackages = null,
   initialPackage,
   initialIntentId,
@@ -583,7 +576,9 @@ function StorePanel({
   };
 
   const userStateBlocked = Boolean(user?.state && blockedStates.includes(String(user.state).toUpperCase()));
-  const showStatePicker = needsStateChange || userStateBlocked;
+  const geoRestricted = Boolean(geoStatus && geoStatus.scAllowed === false && geoStatus.reason !== 'ACCOUNT_STATE_RESTRICTED');
+  const scBlocked = entertainmentOnly || geoRestricted || userStateBlocked;
+  const showStatePicker = Boolean((needsStateChange || userStateBlocked) && !geoRestricted);
   const eligibleStates = useMemo(
     () => US_STATES.filter((s) => !blockedStates.includes(s)),
     [blockedStates]
@@ -705,10 +700,20 @@ function StorePanel({
 
   return (
     <div>
+      {geoRestricted && (
+        <div className="cx-err" style={{ marginBottom: 14 }}>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>
+            Sweeps Coin (SC) checkout is unavailable in your detected location
+          </div>
+          <div style={{ fontSize: '.88rem' }}>
+            {geoStatus?.message || 'Your current location is restricted from Sweeps Coin purchases. You can continue playing Gold Coins (GC) social mode.'}
+          </div>
+        </div>
+      )}
       {showStatePicker && (
         <div className="cx-err" style={{ marginBottom: 14 }}>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>
-            {user?.state ? `${user.state} is not currently eligible for checkout.` : 'Your selected state is not currently eligible.'} Pick a different state to continue:
+            {user?.state ? `${user.state} is not currently eligible for Sweeps Coin checkout.` : 'Your selected state is not currently eligible for Sweeps Coin checkout.'} Pick an eligible state to continue:
           </div>
           <div className="cx-row" style={{ margin: 0 }}>
             <select
@@ -745,7 +750,7 @@ function StorePanel({
               </div>
               <div className="cx-price">${p.priceUsd.toFixed(2)}</div>
               <div className="cx-gc-line">{p.gc.toLocaleString()} GC</div>
-              {!entertainmentOnly && Number(p.sc || 0) > 0 && (
+              {!scBlocked && Number(p.sc || 0) > 0 && (
                 <div style={{ marginTop: 4, fontSize: '.84rem', fontWeight: 700, color: '#6ee7b7' }}>
                   + {Number.isInteger(Number(p.sc)) ? Number(p.sc).toLocaleString() : fmtSc(p.sc)} SC free bonus
                 </div>

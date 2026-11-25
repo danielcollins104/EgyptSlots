@@ -11,60 +11,57 @@ import {
   Gamepad2,
 } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
+import { computeBonusSc } from '../config/sweepstakesConfig';
 
 export const REFILL_PACKAGES = [
   {
     id: 'pkg_starter',
-    tierTitle: 'Initiate Scepter Pack',
+    tierTitle: 'Starter',
     priceUsd: 4.99,
     originalPriceUsd: 9.99,
     goldCoins: 10000,
-    freeSweepsCoins: 5.0,
+    freeSweepsCoins: computeBonusSc(4.99),
     badge: '50% OFF',
-    tagline: 'Instant refill + $5.00 Free SC Value',
+    tagline: '10,000 GC + 5 Free Promotional SC',
     relicArt: '/assets/symbols/high/high_ankh_no_frame.png',
-    savings: 'Save $5.00',
-    cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/4.99',
+    savings: 'Includes 5 Free SC',
   },
   {
-    id: 'pkg_rescue_bronze',
-    tierTitle: 'Sacred Scarab Rescue',
+    id: 'pkg_bronze',
+    tierTitle: 'Bronze',
     priceUsd: 9.99,
     originalPriceUsd: 16.99,
-    goldCoins: 30000,
-    freeSweepsCoins: 12.0,
-    badge: '+20% BONUS',
-    tagline: '30,000 GC + $12.00 Free Redeemable SC',
+    goldCoins: 25000,
+    freeSweepsCoins: computeBonusSc(9.99),
+    badge: 'POPULAR REFILL',
+    tagline: '25,000 GC + 10 Free Promotional SC',
     relicArt: '/assets/symbols/high/high_scarab_no_frame.png',
-    savings: '20% Extra Free SC',
-    cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/9.99',
+    savings: 'Includes 10 Free SC',
   },
   {
-    id: 'pkg_rescue_silver',
-    tierTitle: 'Royal Necklace Booster',
+    id: 'pkg_silver',
+    tierTitle: 'Silver',
     priceUsd: 19.99,
     originalPriceUsd: 34.99,
-    goldCoins: 75000,
-    freeSweepsCoins: 25.0,
+    goldCoins: 60000,
+    freeSweepsCoins: computeBonusSc(19.99),
     badge: '🔥 BEST VALUE',
-    tagline: '75,000 GC + $25.00 Real Cash Prize Value!',
+    tagline: '60,000 GC + 20 Free Promotional SC',
     relicArt: '/assets/symbols/high/high_necklace_no_frame.png',
-    savings: '25% Extra Free SC',
+    savings: 'Includes 20 Free SC',
     recommended: true,
-    cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/19.99',
   },
   {
-    id: 'pkg_rescue_gold',
-    tierTitle: 'All-Seeing Eye Whale Pack',
+    id: 'pkg_gold',
+    tierTitle: 'Gold',
     priceUsd: 49.99,
     originalPriceUsd: 79.99,
-    goldCoins: 210000,
-    freeSweepsCoins: 65.0,
-    badge: '👑 +30% VIP',
-    tagline: 'Exceeds $50 Minimum Cashout Threshold!',
+    goldCoins: 175000,
+    freeSweepsCoins: computeBonusSc(49.99),
+    badge: '👑 VIP VALUE',
+    tagline: '175,000 GC + 50 Free Promotional SC',
     relicArt: '/assets/symbols/high/high_eye_no_frame.png',
-    savings: '30% Extra Free SC',
-    cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/49.99',
+    savings: 'Includes 50 Free SC',
   },
 ];
 
@@ -164,7 +161,7 @@ export default function LowBalanceOfferModal({
           <div className="rescue-daily-claim-bar">
             <div className="daily-claim-left">
               <Gift size={16} className="gift-bounce-icon" />
-              <span className="daily-claim-title">FREE DAILY BONUS: 5,000 GC + $0.50 SC</span>
+              <span className="daily-claim-title">FREE DAILY BONUS: 2,000 GC + $0.20 SC</span>
             </div>
             <button
               type="button"
@@ -208,7 +205,7 @@ export default function LowBalanceOfferModal({
 
                 <div className="rescue-sc-pill">
                   <Gem size={11} className="sc-icon-gem" />
-                  <span>+${pkg.freeSweepsCoins.toFixed(0)} SC FREE</span>
+                  <span>+{computeBonusSc(pkg.priceUsd)} SC FREE</span>
                 </div>
 
                 <button

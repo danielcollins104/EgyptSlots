@@ -52,11 +52,11 @@ export class RedemptionService {
   }
 
   // ---- payout destinations -------------------------------------------------
-  addDestination(user, { method = 'crypto', network, token, currency, address, label }) {
+  addDestination(user, { method = 'crypto', network, token, currency, address, label }, { geo = null } = {}) {
     if (this.config.store?.entertainmentOnly) {
       throw forbidden('REDEMPTIONS_DISABLED', 'Redemptions are disabled in entertainment-only Gold Coins mode.');
     }
-    this.accounts.assertCanRedeem(user);
+    this.accounts.assertCanRedeem(user, geo);
     const chosenMethod = String(method || 'crypto').toLowerCase();
     let storedNetwork, storedToken, storedAddress;
 
@@ -115,12 +115,12 @@ export class RedemptionService {
   }
 
   // ---- player requests -----------------------------------------------------
-  request(user, { amountSc, destinationId, idempotencyKey }) {
+  request(user, { amountSc, destinationId, idempotencyKey }, { geo = null } = {}) {
     if (this.config.store?.entertainmentOnly) {
       throw forbidden('REDEMPTIONS_DISABLED', 'Redemptions are disabled in entertainment-only Gold Coins mode.');
     }
     const rc = this.config.redemptions;
-    this.accounts.assertCanRedeem(user);
+    this.accounts.assertCanRedeem(user, geo);
     if (!/^[A-Za-z0-9_-]{8,80}$/.test(String(idempotencyKey || ''))) throw bad('IDEMPOTENCY_KEY_REQUIRED', 'A valid Idempotency-Key is required.');
     const cents = parseScToCents(amountSc);
     if (cents < rc.minScCents) throw bad('BELOW_MINIMUM', `Minimum redemption is ${rc.minScCents / 100} SC.`);

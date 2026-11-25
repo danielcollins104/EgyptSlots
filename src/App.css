@@ -23206,3 +23206,314 @@ html[data-perf-tier="lite"] .pillar-neon-inlay-pulse {
   .dc-legal-links button { padding: 2px 5px; }
   .dc-legal-amoe { font-size: 0.58rem; }
 }
+
+/* ==========================================================================
+   UV BLACKLIGHT TURBO FREE SPINS THEME — ULTRAVIOLET, MAGENTA, CYAN & LIME
+   ========================================================================== */
+body.uv-blacklight-body {
+  background: #020008 !important;
+  color: #f0f9ff;
+}
+
+.casino-app-root.blacklight-mode-active {
+  background: radial-gradient(circle at 50% 25%, #160430 0%, #060013 52%, #010005 100%) !important;
+  --uv-purple: #b026ff;
+  --uv-magenta: #ff00d4;
+  --uv-cyan: #00f5ff;
+  --uv-lime: #39ff14;
+  --uv-yellow: #ffe600;
+}
+
+.casino-app-root.blacklight-mode-active .stage-bg-image,
+.casino-app-root.blacklight-mode-active .stage-bg-canvas {
+  filter: brightness(0.68) contrast(1.42) saturate(2.1) hue-rotate(245deg) !important;
+  transition: filter 0.35s ease;
+}
+
+.casino-app-root.blacklight-mode-active .dc-casino-topbar,
+.casino-app-root.blacklight-mode-active .dc-status-ticker,
+.casino-app-root.blacklight-mode-active .cabinet-controls-bar,
+.casino-app-root.blacklight-mode-active .mobile-action-dock {
+  background: linear-gradient(135deg, rgba(6, 0, 20, 0.96), rgba(20, 2, 46, 0.94)) !important;
+  border-color: rgba(0, 245, 255, 0.55) !important;
+  box-shadow: 0 0 24px rgba(176, 38, 255, 0.45), inset 0 0 18px rgba(0, 245, 255, 0.16) !important;
+}
+
+.casino-app-root.blacklight-mode-active .dc-casino-name,
+.casino-app-root.blacklight-mode-active .status-ticker-text,
+.casino-app-root.blacklight-mode-active .mode-name {
+  color: #00f5ff !important;
+  text-shadow: 0 0 10px rgba(0, 245, 255, 0.85), 0 0 22px rgba(255, 0, 212, 0.55) !important;
+}
+
+.casino-app-root.blacklight-mode-active .reel-frame-outer,
+.casino-app-root.blacklight-mode-active .cabinet-chassis-inner {
+  filter: saturate(1.75) contrast(1.24) hue-rotate(248deg) drop-shadow(0 0 24px rgba(176, 38, 255, 0.72));
+}
+
+.casino-app-root.blacklight-mode-active .guardian-character-sprite,
+.casino-app-root.blacklight-mode-active .guardian-column-wrapper img {
+  filter: saturate(1.9) contrast(1.25) drop-shadow(0 0 18px rgba(0, 245, 255, 0.7)) drop-shadow(0 0 28px rgba(255, 0, 212, 0.55)) !important;
+}
+
+.casino-app-root.blacklight-mode-active .dc-action-btn,
+.casino-app-root.blacklight-mode-active .spin-btn-arcade {
+  border-color: #39ff14 !important;
+  box-shadow: 0 0 18px rgba(57, 255, 20, 0.55), 0 0 32px rgba(255, 0, 212, 0.4) !important;
+}
+
+.guardian-bonus-blacklight-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  border: 2px solid #00f5ff;
+  background: linear-gradient(90deg, #1b0338 0%, #581c87 38%, #a21caf 72%, #0e7490 100%);
+  color: #f0fdfa;
+  font-weight: 900;
+  font-size: 0.9rem;
+  letter-spacing: 0.05em;
+  text-shadow: 0 0 10px rgba(0, 245, 255, 0.8);
+  box-shadow: 0 0 22px rgba(0, 245, 255, 0.45), 0 0 34px rgba(255, 0, 212, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.guardian-bonus-blacklight-btn:hover {
+  transform: translateY(-2px) scale(1.015);
+  box-shadow: 0 0 28px rgba(57, 255, 20, 0.65), 0 0 40px rgba(255, 0, 212, 0.55);
+}
+
+.guardian-bonus-blacklight-btn .btn-uv-icon {
+  color: #39ff14;
+  filter: drop-shadow(0 0 8px #39ff14);
+}
+
+/* Full Blacklight Stage Takeover for FreeSpinsScreen */
+.free-spins-stage-container.fs-blacklight-active {
+  background:
+    radial-gradient(circle at 20% 18%, rgba(255, 0, 212, 0.22) 0%, transparent 40%),
+    radial-gradient(circle at 82% 22%, rgba(0, 245, 255, 0.22) 0%, transparent 42%),
+    radial-gradient(circle at 50% 82%, rgba(57, 255, 20, 0.14) 0%, transparent 48%),
+    radial-gradient(circle at center, #14022b 0%, #050012 58%, #010004 100%) !important;
+  color: #e0f2fe;
+}
+
+.fs-blacklight-field {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.fs-blacklight-drip-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 46%;
+  display: flex;
+  justify-content: space-around;
+  align-items: flex-start;
+  opacity: 0.72;
+}
+
+.fs-blacklight-drip {
+  width: clamp(10px, 1.8vw, 22px);
+  border-radius: 0 0 999px 999px;
+  transform-origin: top center;
+  animation: blacklightDripPulse 2.4s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+.fs-blacklight-drip.drip-1 {
+  height: 78%;
+  background: linear-gradient(180deg, rgba(255, 0, 212, 0.85), rgba(255, 0, 212, 0));
+  box-shadow: 0 0 18px rgba(255, 0, 212, 0.65);
+  animation-delay: 0s;
+}
+.fs-blacklight-drip.drip-2 {
+  height: 58%;
+  background: linear-gradient(180deg, rgba(255, 230, 0, 0.85), rgba(255, 230, 0, 0));
+  box-shadow: 0 0 18px rgba(255, 230, 0, 0.6);
+  animation-delay: 0.35s;
+}
+.fs-blacklight-drip.drip-3 {
+  height: 88%;
+  background: linear-gradient(180deg, rgba(57, 255, 20, 0.85), rgba(57, 255, 20, 0));
+  box-shadow: 0 0 18px rgba(57, 255, 20, 0.65);
+  animation-delay: 0.7s;
+}
+.fs-blacklight-drip.drip-4 {
+  height: 66%;
+  background: linear-gradient(180deg, rgba(0, 245, 255, 0.9), rgba(0, 245, 255, 0));
+  box-shadow: 0 0 20px rgba(0, 245, 255, 0.7);
+  animation-delay: 0.2s;
+}
+.fs-blacklight-drip.drip-5 {
+  height: 82%;
+  background: linear-gradient(180deg, rgba(176, 38, 255, 0.9), rgba(176, 38, 255, 0));
+  box-shadow: 0 0 20px rgba(176, 38, 255, 0.7);
+  animation-delay: 0.55s;
+}
+.fs-blacklight-drip.drip-6 {
+  height: 52%;
+  background: linear-gradient(180deg, rgba(255, 42, 133, 0.85), rgba(255, 42, 133, 0));
+  box-shadow: 0 0 18px rgba(255, 42, 133, 0.6);
+  animation-delay: 0.9s;
+}
+
+@keyframes blacklightDripPulse {
+  0% { transform: scaleY(0.84); opacity: 0.45; }
+  100% { transform: scaleY(1.08); opacity: 0.88; }
+}
+
+.fs-blacklight-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(42px);
+  opacity: 0.34;
+  animation: blacklightOrbDrift 6s ease-in-out infinite alternate;
+}
+.fs-blacklight-orb.orb-uv-1 {
+  width: 260px;
+  height: 260px;
+  top: 8%;
+  left: 6%;
+  background: radial-gradient(circle, #ff00d4 0%, #b026ff 55%, transparent 75%);
+}
+.fs-blacklight-orb.orb-uv-2 {
+  width: 300px;
+  height: 300px;
+  top: 14%;
+  right: 8%;
+  background: radial-gradient(circle, #00f5ff 0%, #39ff14 55%, transparent 75%);
+  animation-delay: 1.4s;
+}
+.fs-blacklight-orb.orb-uv-3 {
+  width: 240px;
+  height: 240px;
+  bottom: 8%;
+  left: 42%;
+  background: radial-gradient(circle, #ffe600 0%, #ff00d4 55%, transparent 75%);
+  animation-delay: 2.3s;
+}
+
+@keyframes blacklightOrbDrift {
+  0% { transform: translate3d(-16px, -10px, 0) scale(0.95); }
+  100% { transform: translate3d(18px, 14px, 0) scale(1.1); }
+}
+
+.free-spins-stage-container.fs-blacklight-active .fs-cosmic-rays {
+  filter: hue-rotate(245deg) saturate(2.5) contrast(1.4);
+  opacity: 0.42;
+}
+.free-spins-stage-container.fs-blacklight-active .fs-cosmic-sparks {
+  filter: hue-rotate(190deg) saturate(2.3) brightness(1.2);
+  opacity: 0.55;
+}
+.free-spins-stage-container.fs-blacklight-active .fs-ember:nth-child(odd) {
+  background: #00f5ff;
+  box-shadow: 0 0 14px #00f5ff, 0 0 24px #b026ff;
+}
+.free-spins-stage-container.fs-blacklight-active .fs-ember:nth-child(even) {
+  background: #ff00d4;
+  box-shadow: 0 0 14px #ff00d4, 0 0 24px #39ff14;
+}
+
+.free-spins-stage-container.fs-blacklight-active .fs-title {
+  background: linear-gradient(90deg, #00f5ff 0%, #39ff14 35%, #ffe600 68%, #ff00d4 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+  filter: drop-shadow(0 0 12px rgba(0, 245, 255, 0.7)) !important;
+}
+.free-spins-stage-container.fs-blacklight-active .fs-subtitle {
+  color: #e879f9 !important;
+  text-shadow: 0 0 10px rgba(255, 0, 212, 0.7);
+}
+.free-spins-stage-container.fs-blacklight-active .fs-flame-icon {
+  color: #39ff14 !important;
+  filter: drop-shadow(0 0 10px #39ff14);
+}
+.free-spins-stage-container.fs-blacklight-active .bonus-autoplay-toggle-pill {
+  background: linear-gradient(90deg, #3b0764, #701a75) !important;
+  border-color: #00f5ff !important;
+  color: #39ff14 !important;
+  box-shadow: 0 0 18px rgba(0, 245, 255, 0.55), 0 0 26px rgba(255, 0, 212, 0.45) !important;
+}
+
+.free-spins-stage-container.fs-blacklight-active .fs-metric-card,
+.free-spins-stage-container.fs-blacklight-active .fs-multiplier-badge,
+.free-spins-stage-container.fs-blacklight-active .fs-running-status-bar {
+  background: rgba(6, 0, 18, 0.92) !important;
+  border-color: #b026ff !important;
+  box-shadow: 0 0 20px rgba(176, 38, 255, 0.5), inset 0 0 16px rgba(0, 245, 255, 0.18) !important;
+}
+.free-spins-stage-container.fs-blacklight-active .fs-counter-num,
+.free-spins-stage-container.fs-blacklight-active .fs-multiplier-badge span,
+.free-spins-stage-container.fs-blacklight-active .last-win-text {
+  color: #00f5ff !important;
+  text-shadow: 0 0 12px rgba(0, 245, 255, 0.9);
+}
+.free-spins-stage-container.fs-blacklight-active .fs-progress-fill {
+  background: linear-gradient(90deg, #ff00d4, #ffe600, #39ff14, #00f5ff) !important;
+  box-shadow: 0 0 14px #00f5ff;
+}
+
+.free-spins-stage-container.fs-blacklight-active .fs-reel-cabinet,
+.free-spins-stage-container.fs-blacklight-active .fs-reels-container {
+  background: #020007 !important;
+  border: 2px solid #00f5ff !important;
+  box-shadow:
+    0 0 34px rgba(0, 245, 255, 0.48),
+    0 0 58px rgba(255, 0, 212, 0.42),
+    inset 0 0 28px rgba(176, 38, 255, 0.4) !important;
+}
+
+.free-spins-stage-container.fs-blacklight-active .fs-symbol-cell {
+  background: radial-gradient(circle at center, rgba(24, 3, 52, 0.92), rgba(4, 0, 12, 0.98)) !important;
+  border-color: rgba(176, 38, 255, 0.55) !important;
+}
+.free-spins-stage-container.fs-blacklight-active .fs-symbol-cell img,
+.free-spins-stage-container.fs-blacklight-active .fs-symbol-cell .fs-cell-royal-letter {
+  filter: saturate(1.9) contrast(1.25) brightness(1.1) hue-rotate(240deg) drop-shadow(0 0 10px rgba(0, 245, 255, 0.72)) !important;
+}
+.free-spins-stage-container.fs-blacklight-active .fs-symbol-cell.fs-cell-won {
+  border-color: #39ff14 !important;
+  box-shadow: 0 0 22px rgba(57, 255, 20, 0.85), inset 0 0 18px rgba(255, 0, 212, 0.65) !important;
+}
+
+.free-spins-stage-container.fs-blacklight-active .fs-sub-bonus-eruption-banner,
+.free-spins-stage-container.fs-blacklight-active .fs-retrigger-banner,
+.free-spins-stage-container.fs-blacklight-active .fs-streak-frenzy-banner {
+  background: linear-gradient(90deg, #3b0764, #831843, #0e7490) !important;
+  border-color: #39ff14 !important;
+  color: #f0fdfa !important;
+  box-shadow: 0 0 26px rgba(57, 255, 20, 0.6) !important;
+}
+
+.free-spins-stage-container.fs-blacklight-active .fs-intro-countdown-overlay,
+.free-spins-stage-container.fs-blacklight-active .fs-completed-overlay {
+  background: rgba(2, 0, 9, 0.88) !important;
+}
+.free-spins-stage-container.fs-blacklight-active .fs-completed-modal {
+  background: linear-gradient(165deg, #0b0120 0%, #03000a 100%) !important;
+  border: 2px solid #00f5ff !important;
+  box-shadow: 0 0 42px rgba(0, 245, 255, 0.45), 0 0 64px rgba(255, 0, 212, 0.35) !important;
+}
+.free-spins-stage-container.fs-blacklight-active .fs-collect-bonus-btn {
+  background: linear-gradient(90deg, #ff00d4 0%, #b026ff 50%, #00f5ff 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 24px rgba(0, 245, 255, 0.7) !important;
+}
+
+html[data-perf-tier="lite"] .fs-blacklight-orb,
+html[data-perf-tier="lite"] .fs-blacklight-drip {
+  animation: none !important;
+}
