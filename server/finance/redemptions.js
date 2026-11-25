@@ -3,6 +3,7 @@ import { AppError, bad, conflict, forbidden, newId, nowIso, notFound, parseScToC
 import { isValidEvmAddress } from './keccak.js';
 import { WebhookSignatureError } from './providers.js';
 import { getNowPaymentsAsset, isValidNowPaymentsAddress, normalizeNowPaymentsAddress } from './nowpayments.js';
+import { createPayoutAdapterRegistry } from './payoutAdapters.js';
 
 const TERMINAL = ['completed', 'rejected', 'failed', 'cancelled'];
 const ACTIVE = ['pending', 'under_review', 'approved', 'processing'];
@@ -18,6 +19,7 @@ const ZERO = '0x0000000000000000000000000000000000000000';
 export class RedemptionService {
   constructor({ db, ledger, audit, accounts, config, gateway, nowpaymentsPayouts = null }) {
     Object.assign(this, { db, ledger, audit, accounts, config, gateway, nowpaymentsPayouts });
+    this.adapters = createPayoutAdapterRegistry({ config, nowpaymentsPayouts, gateway });
   }
 
   methods() {
@@ -29,6 +31,8 @@ export class RedemptionService {
         crypto: [],
         nowpayments: [],
         nowpaymentsEnabled: false,
+        cashAppBitcoinEnabled: false,
+        adapters: [...this.adapters.values()].map((a) => ({ id: a.id, label: a.label, enabled: false, configured: a.configured })),
         coolingHours: r.destinationCoolingHours,
         minSc: r.minScCents / 100,
         maxSc: r.maxScCentsPerRequest / 100,
@@ -36,16 +40,16 @@ export class RedemptionService {
         notes: 'Entertainment-only Gold Coins mode: Gold Coins have no cash value and cannot be redeemed.',
       };
     }
+    const npList = this.adapters.get('nowpayments')?.options() || [];
+    const cryptoList = this.adapters.get('crypto')?.options() || [];
     return {
       enabled: r.enabledMethods.length > 0,
       enabledMethods: r.enabledMethods,
-      crypto: r.enabledMethods.includes('crypto')
-        ? Object.entries(CRYPTO_NETWORKS).flatMap(([n, v]) => Object.keys(v.tokens).map((t) => ({ network: n, token: t })))
-        : [],
-      nowpayments: r.enabledMethods.includes('nowpayments') && this.nowpaymentsPayouts
-        ? this.nowpaymentsPayouts.currencyOptions()
-        : [],
-      nowpaymentsEnabled: Boolean(r.enabledMethods.includes('nowpayments') && this.nowpaymentsPayouts?.enabled),
+      crypto: cryptoList,
+      nowpayments: npList,
+      nowpaymentsEnabled: Boolean(this.adapters.get('nowpayments')?.enabled),
+      cashAppBitcoinEnabled: Boolean(this.adapters.get('nowpayments')?.enabled && npList.some((x) => x.currency === 'btc')),
+      adapters: [...this.adapters.values()].map((a) => ({ id: a.id, label: a.label, enabled: a.enabled, configured: a.configured })),
       coolingHours: r.destinationCoolingHours, minSc: r.minScCents / 100, maxSc: r.maxScCentsPerRequest / 100, dailyLimitSc: r.dailyLimitScCents / 100,
       notes: 'Only Sweeps Coins are redeemable, only after 1x play-through, to a verified payout address.',
     };
@@ -62,29 +66,22 @@ export class RedemptionService {
 
     if (chosenMethod === 'nowpayments') {
       if (!this.config.redemptions.enabledMethods.includes('nowpayments')) throw bad('METHOD_DISABLED', 'NOWPayments payouts are not enabled.');
-      const ticker = String(currency || token || '').trim().toLowerCase();
-      const asset = getNowPaymentsAsset(ticker);
-      if (!asset || !this.nowpaymentsPayouts?.currencies?.includes(ticker)) throw bad('UNSUPPORTED_ASSET', 'Unsupported payout cryptocurrency.');
-      if (!isValidNowPaymentsAddress(ticker, address, { treasuryAddress: this.config.crypto.treasuryAddress })) {
-        throw bad('INVALID_DESTINATION', 'Invalid wallet address for selected cryptocurrency.');
-      }
-      storedNetwork = asset.network;
-      storedToken = ticker.toUpperCase();
-      storedAddress = normalizeNowPaymentsAddress(ticker, address);
+      const validated = this.adapters.get('nowpayments').validateDestination({ currency, token, address });
+      storedNetwork = validated.network;
+      storedToken = validated.token;
+      storedAddress = validated.address;
     } else if (chosenMethod === 'crypto') {
       if (!this.config.redemptions.enabledMethods.includes('crypto')) throw bad('METHOD_DISABLED', 'Crypto payouts are not enabled.');
-      const net = CRYPTO_NETWORKS[network];
-      const T = String(token || '').toUpperCase();
-      if (!net || !net.tokens[T]) throw bad('UNSUPPORTED_ASSET', 'Unsupported network or token.');
-      if (!isValidEvmAddress(address) || address.toLowerCase() === ZERO) throw bad('INVALID_DESTINATION', 'Invalid wallet address (checksum or format error).');
-      const treasury = this.config.crypto.treasuryAddress;
-      if (treasury && address.toLowerCase() === treasury.toLowerCase()) throw bad('INVALID_DESTINATION', 'Destination cannot be the casino wallet.');
-      if (Object.values(net.tokens).some((t) => t.contract.toLowerCase() === address.toLowerCase())) {
-        throw bad('INVALID_DESTINATION', 'Destination cannot be a token contract.');
-      }
-      storedNetwork = network;
-      storedToken = T;
-      storedAddress = address.toLowerCase();
+      const validated = this.adapters.get('crypto').validateDestination({ network, token, address });
+      storedNetwork = validated.network;
+      storedToken = validated.token;
+      storedAddress = validated.address;
+    } else if (this.adapters.has(chosenMethod)) {
+      const adapter = this.adapters.get(chosenMethod);
+      const validated = adapter.validateDestination({ network, token, currency, address });
+      storedNetwork = validated.network;
+      storedToken = validated.token;
+      storedAddress = validated.address;
     } else {
       throw bad('METHOD_DISABLED', 'Unsupported payout method.');
     }

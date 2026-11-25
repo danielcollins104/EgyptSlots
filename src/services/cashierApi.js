@@ -79,6 +79,7 @@ export const api = {
   methods: () => request('GET', '/api/payments/methods'),
   createPayment: (p) => request('POST', '/api/payments/intents', p, { idempotent: true }),
   payment: (id) => request('GET', `/api/payments/intents/${encodeURIComponent(id)}`),
+  cancelPayment: (id) => request('POST', `/api/payments/intents/${encodeURIComponent(id)}/cancel`, {}),
   chargePayment: (id, sourceId, verificationToken = null) =>
     request('POST', `/api/payments/intents/${encodeURIComponent(id)}/charge`, {
       sourceId,

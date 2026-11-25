@@ -32,24 +32,28 @@ export function buildCsp(cfg = config) {
     for (const m of html.matchAll(/\son(?:load|error|click)="([^"]*)"/gi)) handlerHashes.push(h(m[1]));
   } catch { /* dist not built yet */ }
   const prod = cfg.providers?.square?.environment === 'production';
+  const hasSquare = Boolean(cfg.providers?.enabled?.includes('square') || cfg.providers?.square?.applicationId);
   const sqJs = prod ? 'https://web.squarecdn.com' : 'https://sandbox.web.squarecdn.com';
   const sqApi = prod ? 'https://connect.squareup.com' : 'https://connect.squareupsandbox.com';
   const sqPci = prod ? 'https://pci-connect.squareup.com' : 'https://pci-connect.squareupsandbox.com';
   const hasStripe = Boolean(cfg.providers?.enabled?.includes('stripe') || cfg.providers?.stripe?.publishableKey);
+  const hasCashAppPay = hasSquare || hasStripe;
+  const cashAppConnect = hasCashAppPay ? 'https://api.cash.app https://sandbox.api.cash.app' : '';
+  const cashAppFrames = hasCashAppPay ? 'https://cash.app https://*.cash.app' : '';
   const stripeJs = hasStripe ? 'https://js.stripe.com https://*.js.stripe.com' : '';
-  const stripeConnect = hasStripe ? 'https://api.stripe.com https://link.com https://*.link.com' : '';
+  const stripeConnect = hasStripe ? 'https://api.stripe.com https://r.stripe.com https://q.stripe.com https://link.com https://*.link.com' : '';
   const stripeFrames = hasStripe ? 'https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://link.com https://*.link.com' : '';
   const stripeImgs = hasStripe ? 'https://*.stripe.com https://*.link.com' : '';
   const scriptSrc = ["'self'", "'wasm-unsafe-eval'", sqJs, ...(hasStripe ? [stripeJs] : []), ...hashes, ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : [])].join(' ');
-  const imgSrc = ["'self'", 'data:', 'blob:', ...(hasStripe ? [stripeImgs] : [])].join(' ');
+  const imgSrc = ["'self'", 'data:', 'blob:', ...(hasStripe ? [stripeImgs] : []), ...(hasCashAppPay ? [cashAppFrames] : [])].join(' ');
   return [
     "default-src 'self'", `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' data: https://fonts.gstatic.com",
     `img-src ${imgSrc}`, "media-src 'self' data: blob:", "worker-src 'self' blob:",
-    // The browser talks to this origin, optional split API origins, and Square/Stripe tokenisation endpoints.
-    `connect-src 'self' ${cfg.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')} ${sqApi} ${sqPci} ${stripeConnect}`.replace(/\s+/g, ' ').trim(),
-    // Square & Stripe Payment Element / 3DS / Link fields run inside provider-hosted iframes.
-    `frame-src 'self' ${sqJs} ${sqPci} ${stripeFrames}`.replace(/\s+/g, ' ').trim(),
+    // The browser talks to this origin, optional split API origins, and Square/Stripe/Cash App Pay tokenisation endpoints.
+    `connect-src 'self' ${cfg.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')} ${sqApi} ${sqPci} ${stripeConnect} ${cashAppConnect}`.replace(/\s+/g, ' ').trim(),
+    // Square, Stripe Payment Element & Cash App Pay run inside provider-hosted iframes.
+    `frame-src 'self' ${sqJs} ${sqPci} ${stripeFrames} ${cashAppFrames}`.replace(/\s+/g, ' ').trim(),
     "frame-ancestors 'self'", "base-uri 'self'", "form-action 'self'", "object-src 'none'",
   ].join('; ');
 }

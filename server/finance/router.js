@@ -215,6 +215,7 @@ export class FinanceApiRouter {
     this._r('POST', '/api/payments/intents', P, ({ f, user, body, idem, geo }) => f.payments.createIntent(user, { ...body, idempotencyKey: idem }, { geo }));
     this._r('GET', '/api/payments/intents', P, ({ f, user }) => ({ payments: f.payments.listForUser(user.id) }));
     this._r('GET', '/api/payments/intents/:id', P, ({ f, user, params }) => ({ payment: f.payments.publicIntent(f.payments.getIntentForUser(user.id, params.id)) }));
+    this._r('POST', '/api/payments/intents/:id/cancel', P, ({ f, user, params }) => f.payments.cancelIntent(user, params.id));
     this._r('POST', '/api/payments/intents/:id/charge', P, async ({ f, user, params, body }) => f.payments.chargeWithSource(user, params.id, body.sourceId, body.verificationToken ?? null));
     this._r('POST', '/api/payments/webhook/:provider', { raw: true, limit: 'webhook' }, async ({ f, params, rawBody, headers }) => f.payments.handleWebhook(params.provider, rawBody, headers));
 
@@ -243,6 +244,7 @@ export class FinanceApiRouter {
 
     // Staff / admin
     this._r('GET', '/api/admin/purchases', S, ({ f, query }) => ({ purchases: f.admin.purchases({ status: query.status, q: query.q, provider: query.provider, limit: query.limit }) }));
+    this._r('GET', '/api/admin/export/transactions', F, ({ f, user, query }) => f.admin.exportTransactionsCsv({ actor: user, type: query.type, q: query.q, status: query.status, limit: query.limit }));
     this._r('GET', '/api/admin/payments/summary', S, ({ f }) => ({ summary: f.admin.paymentsSummary() }));
     this._r('GET', '/api/admin/providers/status', S, ({ f }) => ({ providers: f.admin.providerStatus() }));
     this._r('GET', '/api/admin/webhook-errors', S, ({ f }) => f.admin.webhookErrors());

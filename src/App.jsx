@@ -2041,14 +2041,16 @@ export default function App() {
       if (typeof window === 'undefined') return;
       const params = new URLSearchParams(window.location.search);
       const isStripeReturn = params.get('stripe_return') === '1';
+      const isSquareReturn = params.get('square_return') === '1';
       const returnedIntentId = params.get('intent_id');
-      if (isStripeReturn && returnedIntentId) {
+      if ((isStripeReturn || isSquareReturn) && returnedIntentId) {
         setStripeReturnIntentId(returnedIntentId);
         setPaymentModalTab('store');
         setPaymentModalOpen(true);
       }
       if (
         isStripeReturn ||
+        isSquareReturn ||
         returnedIntentId ||
         params.get('payment_intent') ||
         params.get('payment_intent_client_secret') ||

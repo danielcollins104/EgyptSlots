@@ -70,14 +70,20 @@ export default function SquareCheckout({ intent, clientAction, method, onError }
             if (!dead) setErr('Google Pay is not available in this browser. Please choose another method.');
           }
         } else if (method === 'cashapp') {
+          const isHttpOrigin =
+            typeof window !== 'undefined' &&
+            (window.location.protocol === 'http:' || window.location.protocol === 'https:');
+          const baseReturn = isHttpOrigin
+            ? `${window.location.origin}${window.location.pathname}`
+            : 'https://oopsiwon.com/';
           next.wallet = await payments.cashAppPay(mkRequest(), {
-            redirectURL: window.location.href,
+            redirectURL: `${baseReturn}?square_return=1&intent_id=${encodeURIComponent(intent.id)}`,
             referenceId: intent.id,
           });
           await next.wallet.attach('#sq-cash-app-pay', { shape: 'semiround', width: 'full' });
           next.wallet.addEventListener('ontokenization', (e) => {
             if (e.detail.tokenResult.status === 'OK') charge(e.detail.tokenResult.token);
-            else setErr('Cash App Pay authorization did not complete.');
+            else setErr('Cash App Pay authorization was canceled or did not complete.');
           });
         }
 
@@ -143,9 +149,16 @@ export default function SquareCheckout({ intent, clientAction, method, onError }
       )}
       {method === 'applepay' && <div id="sq-apple-pay" style={{ minHeight: 48 }} />}
       {method === 'googlepay' && <div id="sq-google-pay" style={{ minHeight: 48 }} />}
-      {method === 'cashapp' && <div id="sq-cash-app-pay" style={{ minHeight: 48 }} />}
+      {method === 'cashapp' && (
+        <div>
+          <div id="sq-cash-app-pay" style={{ minHeight: 48 }} />
+          <p className="cx-note" style={{ marginTop: 6 }}>
+            Tap the Cash App Pay button to approve in Cash App (or scan the QR code on desktop). Coins are credited only after Square confirms settlement.
+          </p>
+        </div>
+      )}
       {err && <div className="cx-err">{err}</div>}
-      <p className="cx-note"><Lock size={12} /> Card details are entered into Square's encrypted fields — they never touch our servers. Coins are credited after Square confirms the payment.</p>
+      <p className="cx-note"><Lock size={12} /> Payment details are handled inside Square&apos;s encrypted fields — we never collect your Cash App PIN or card numbers. Coins are credited after Square confirms the payment.</p>
     </div>
   );
 }

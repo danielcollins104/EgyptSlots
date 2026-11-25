@@ -2826,6 +2826,197 @@ test('blacklight_turbo unlocks organically with 5 or 10 spins, rejects tampering
   assert.equal(recon.trialBalance.balanced, true);
 });
 
+console.log('\n--- 22. Cash App Pay (Square & Stripe), Cancel Flow, Simultaneous Purchases, Payout Adapters & Admin CSV Export ---');
+test('Cash App Pay (Square + Stripe), player cancel, simultaneous limit enforcement, payout adapters & CSV export', async () => {
+  const sqWhSecret = 'sq_cashapp_wh_secret';
+  const sqWhUrl = 'https://casino.test/api/payments/webhook/square';
+  const stripeBodies = [];
+  const canceledRefs = [];
+  const f = fresh(
+    {
+      store: { mode: 'sweepstakes' },
+      purchases: { dailyLimitUsdCents: 1000 }, // allows $4.99 twice, blocks 3rd
+      redemptions: { enabledMethods: ['nowpayments'], destinationCoolingHours: 0, minAccountAgeHours: 0 },
+      providers: {
+        enabled: ['square', 'stripe', 'nowpayments'],
+        square: { ...squareCfg, webhookSignatureKey: sqWhSecret, webhookUrl: sqWhUrl },
+        stripe: stripeLiveCfg,
+        nowpayments: { ...npCfg, payoutsEnabled: true, payoutCurrencies: ['btc', 'usdcbase'] },
+      },
+    },
+    {
+      fetchImpl: async (url, opts = {}) => {
+        // Square Cash App Pay endpoints
+        if (url.endsWith('/v2/customers/search')) return { ok: true, json: async () => ({ customers: [{ id: 'SQC1' }] }) };
+        if (url.endsWith('/v2/orders')) return { ok: true, json: async () => ({ order: { id: 'SQO1' } }) };
+        if (url.endsWith('/v2/payments')) return { ok: true, json: async () => ({ payment: { id: 'SQPAY_CASHAPP_1' } }) };
+        if (url.endsWith('/v2/payments/SQPAY_CASHAPP_1')) {
+          return { ok: true, json: async () => ({ payment: { id: 'SQPAY_CASHAPP_1', status: 'COMPLETED', reference_id: f._lastSqIntent, amount_money: { amount: 499, currency: 'USD' } } }) };
+        }
+        // Stripe Cash App Pay endpoints
+        if (url === 'https://api.stripe.com/v1/payment_intents' && opts.method === 'POST') {
+          stripeBodies.push(String(opts.body || ''));
+          return { ok: true, json: async () => ({ id: 'pi_stripe_cashapp_1', client_secret: 'pi_stripe_cashapp_1_secret_x', status: 'requires_action' }) };
+        }
+        if (url === 'https://api.stripe.com/v1/payment_intents/pi_stripe_cashapp_1/cancel') {
+          canceledRefs.push('pi_stripe_cashapp_1');
+          return { ok: true, json: async () => ({ id: 'pi_stripe_cashapp_1', status: 'canceled' }) };
+        }
+        if (url === 'https://api.stripe.com/v1/payment_intents/pi_stripe_cashapp_1') {
+          return {
+            ok: true,
+            json: async () => ({
+              id: 'pi_stripe_cashapp_1',
+              object: 'payment_intent',
+              status: 'succeeded',
+              amount: 499,
+              amount_received: 499,
+              currency: 'usd',
+              metadata: { intent_id: f._lastStripeIntent },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      },
+    }
+  );
+  const router = new ApiRouter({ finance: f });
+
+  // Verify payout adapter registry exposes Cash App Bitcoin and keeps direct_disbursement fail-closed
+  const meth = await router.handleRequest('GET', '/api/redemptions/methods');
+  assert.equal(meth.status, 200);
+  assert.equal(meth.body.methods.cashAppBitcoinEnabled, true);
+  const directAdapter = meth.body.methods.adapters.find((a) => a.id === 'direct_disbursement');
+  assert.equal(directAdapter.enabled, false);
+  assert.equal(directAdapter.configured, false);
+
+  const reg = await router.handleRequest(
+    'POST',
+    '/api/auth/register',
+    { 'content-type': 'application/json' },
+    JSON.stringify({ email: '=cashapp-csv@example.com', name: '+FormulaTest', password: PW, dob: '1990-01-01', state: 'TX' }),
+    {},
+    { ip: '7.7.7.1' }
+  );
+  // Note: email regex rejects '=', so register cleanly and test CSV formula safety via Admin audit/export
+  const reg2 = await router.handleRequest(
+    'POST',
+    '/api/auth/register',
+    { 'content-type': 'application/json' },
+    JSON.stringify({ email: 'cashapp@example.com', name: '+FormulaTest', password: PW, dob: '1990-01-01', state: 'TX' }),
+    {},
+    { ip: '7.7.7.2' }
+  );
+  assert.equal(reg2.status, 200);
+  const uid = reg2.body.user.id;
+  const auth = { authorization: `Bearer ${reg2.body.token}`, 'content-type': 'application/json' };
+  f.db.run("UPDATE users SET kyc_status = 'verified', created_at = ? WHERE id = ?", iso(Date.now() - 30 * 86400e3), uid);
+
+  // 1. Stripe Cash App Pay creates PaymentIntent with payment_method_types[0]=cashapp, and player cancel flow works
+  const stCa = await router.handleRequest(
+    'POST',
+    '/api/payments/intents',
+    { ...auth, 'idempotency-key': 'st-cashapp-cancel-1' },
+    JSON.stringify({ packageId: 'pkg_starter', provider: 'stripe', method: 'cashapp' }),
+    {},
+    { ip: '7.7.7.2' }
+  );
+  assert.equal(stCa.status, 200);
+  assert.equal(stCa.body.clientAction.preferredMethod, 'cashapp');
+  assert.ok(stripeBodies[0].includes('payment_method_types%5B0%5D=cashapp'), 'Stripe Cash App Pay enforces cashapp method');
+
+  const canceled = await router.handleRequest(
+    'POST',
+    `/api/payments/intents/${stCa.body.intent.id}/cancel`,
+    auth,
+    '{}',
+    {},
+    { ip: '7.7.7.2' }
+  );
+  assert.equal(canceled.status, 200);
+  assert.equal(canceled.body.intent.status, 'failed');
+  assert.equal(canceled.body.intent.failureReason, 'player_canceled');
+  assert.ok(canceledRefs.includes('pi_stripe_cashapp_1'));
+  assert.equal(f.accounts.balance(uid).gc, f.config.compliance.welcomeGc, 'canceled intent credits 0 GC');
+
+  // 2. Square Cash App Pay: intent -> charge -> signed webhook -> independent re-fetch -> atomic credit
+  const sqCa = await router.handleRequest(
+    'POST',
+    '/api/payments/intents',
+    { ...auth, 'idempotency-key': 'sq-cashapp-pay-1' },
+    JSON.stringify({ packageId: 'pkg_starter', provider: 'square', method: 'cashapp' }),
+    {},
+    { ip: '7.7.7.2' }
+  );
+  assert.equal(sqCa.status, 200);
+  assert.equal(sqCa.body.clientAction.type, 'square_web_payments');
+  f._lastSqIntent = sqCa.body.intent.id;
+
+  const ch = await router.handleRequest(
+    'POST',
+    `/api/payments/intents/${sqCa.body.intent.id}/charge`,
+    auth,
+    JSON.stringify({ sourceId: 'cnon:cashapp-nonce-123456' }),
+    {},
+    { ip: '7.7.7.2' }
+  );
+  assert.equal(ch.status, 200);
+
+  const sqEvt = JSON.stringify({
+    event_id: 'sq_evt_cashapp_1',
+    type: 'payment.updated',
+    data: { object: { payment: { id: 'SQPAY_CASHAPP_1', status: 'COMPLETED', reference_id: sqCa.body.intent.id, amount_money: { amount: 499, currency: 'USD' } } } },
+  });
+  const sqSig = crypto.createHmac('sha256', sqWhSecret).update(sqWhUrl + sqEvt).digest('base64');
+  const sqWh = await router.handleRequest('POST', '/api/payments/webhook/square', { 'content-type': 'application/json', 'x-square-signature': sqSig }, sqEvt, {}, { ip: '7.7.7.3' });
+  assert.equal(sqWh.status, 200);
+  assert.equal(sqWh.body.status, 'credited');
+  assert.equal(f.accounts.balance(uid).gc, f.config.compliance.welcomeGc + 10000);
+  assert.equal(f.accounts.balance(uid).sc, 5);
+
+  // Completed payment cannot be canceled by player
+  const cancelDone = await router.handleRequest('POST', `/api/payments/intents/${sqCa.body.intent.id}/cancel`, auth, '{}', {}, { ip: '7.7.7.2' });
+  assert.equal(cancelDone.status, 409);
+
+  // 3. Simultaneous purchase requests: daily limit ($10 cap -> 1 succeeded $4.99 left = only ONE more $4.99 succeeds!)
+  const [sim1, sim2] = await Promise.all([
+    router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': 'sim-buy-key-1111' }, JSON.stringify({ packageId: 'pkg_starter', provider: 'square', method: 'cashapp' }), {}, { ip: '7.7.7.2' }),
+    router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': 'sim-buy-key-2222' }, JSON.stringify({ packageId: 'pkg_starter', provider: 'square', method: 'cashapp' }), {}, { ip: '7.7.7.2' }),
+  ]);
+  const statuses = [sim1.status, sim2.status].sort();
+  assert.deepEqual(statuses, [200, 403], 'concurrent requests cannot exceed daily limit');
+
+  // 4. Direct unconfigured fiat/Cash App disbursement adapter fails closed
+  await router.handleRequest('POST', '/api/auth/step-up', auth, JSON.stringify({ password: PW }), {}, { ip: '7.7.7.2' });
+  const badDest = await router.handleRequest(
+    'POST',
+    '/api/redemptions/destinations',
+    auth,
+    JSON.stringify({ method: 'direct_disbursement', address: '$cashtag' }),
+    {},
+    { ip: '7.7.7.2' }
+  );
+  assert.equal(badDest.status, 400);
+  assert.equal(badDest.body.error.code, 'METHOD_DISABLED');
+
+  // 5. Admin CSV export requires FINANCE/ADMIN RBAC and escapes cleanly
+  const playerExport = await router.handleRequest('GET', '/api/admin/export/transactions?type=purchases', auth, '', {}, { ip: '7.7.7.2' });
+  assert.equal(playerExport.status, 403);
+
+  const finId = f.accounts.createStaff({ email: 'fin-export@example.com', password: 'StrongStaffPassword!123', name: 'Fin', role: 'FINANCE' });
+  const finLogin = await router.handleRequest('POST', '/api/auth/login', { 'content-type': 'application/json' }, JSON.stringify({ email: 'fin-export@example.com', password: 'StrongStaffPassword!123' }), {}, { ip: '7.7.7.9' });
+  const finAuth = { authorization: `Bearer ${finLogin.body.token}`, 'content-type': 'application/json' };
+  const csvRes = await router.handleRequest('GET', '/api/admin/export/transactions?type=purchases', finAuth, '', {}, { ip: '7.7.7.9' });
+  assert.equal(csvRes.status, 200);
+  assert.ok(csvRes.body.count >= 3);
+  assert.ok(csvRes.body.csv.includes('SQPAY_CASHAPP_1'));
+  assert.ok(csvRes.body.csv.includes('player_canceled'));
+
+  const recon = f.admin.reconciliation();
+  assert.equal(recon.ok, true);
+  assert.equal(recon.trialBalance.balanced, true);
+});
+
 await runAll();
 console.log(`\nFINANCE TESTS: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -36,6 +36,17 @@ const CSS = `
 `;
 const usd = (c) => `$${(Number(c || 0) / 100).toFixed(2)}`;
 const errText = (e) => (e instanceof ApiError ? `${e.message}${e.code ? ` (${e.code})` : ''}` : 'Request failed.');
+function triggerCsvDownload(filename, csv) {
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
 
 export default function AdminFinanceConsole({ isOpen, onClose }) {
   const [me, setMe] = useState(null);
@@ -236,6 +247,14 @@ function Overview({ data, act, canFinance }) {
             <td><span className={`ad-badge ${p.selfHostedCrypto.enabled ? 'ok' : 'off'}`}>{p.selfHostedCrypto.enabled ? 'ON' : 'OFF'}</span></td>
             <td>Networks: {p.selfHostedCrypto.networks.join(', ') || 'none'} · Treasury:{p.selfHostedCrypto.hasTreasuryAddress ? '✓' : '✗'}</td>
           </tr>
+          {(p.payoutAdapters || []).map((a) => (
+            <tr key={a.id}>
+              <td><b>Payout Adapter: {a.id}</b></td>
+              <td>{p.environment}</td>
+              <td><span className={`ad-badge ${a.enabled ? 'ok' : a.configured ? 'warn' : 'off'}`}>{a.enabled ? 'ENABLED' : a.configured ? 'CONFIGURED' : 'UNCONFIGURED'}</span></td>
+              <td>{a.label}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
 
@@ -291,6 +310,23 @@ function Purchases({ rows, q, setQ, status, setStatus, onSearch, act, canFinance
           {['pending', 'succeeded', 'failed', 'expired', 'review', 'refunded', 'disputed'].map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
         <button type="submit" className="ad-btn blue">Search</button>
+        {canFinance && (
+          <button
+            type="button"
+            className="ad-btn gray"
+            onClick={() => {
+              const qs = new URLSearchParams({ type: 'purchases' });
+              if (q.trim()) qs.set('q', q.trim());
+              if (status) qs.set('status', status);
+              act(async () => {
+                const res = await api.admin.get(`export/transactions?${qs.toString()}`);
+                triggerCsvDownload(res.filename || 'purchases.csv', res.csv || '');
+              }, 'Purchases CSV exported.');
+            }}
+          >
+            Export CSV
+          </button>
+        )}
       </form>
       {!rows.length ? <p>No matching purchases.</p> : (
         <table className="ad-table">
@@ -351,7 +387,22 @@ function Redemptions({ rows, act, canFinance }) {
   const post = (id, a, body, label) => act(() => api.admin.post(`redemptions/${id}/${a}`, body), label || `Redemption ${a} recorded.`);
   const reason = (label) => window.prompt(`${label} — enter reason (5+ chars):`);
   return (
-    <table className="ad-table"><thead><tr><th>Created</th><th>Player</th><th>Amount / Rail</th><th>Destination</th><th>Risk</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+    <div>
+      {canFinance && (
+        <div className="ad-row" style={{ justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className="ad-btn gray"
+            onClick={() => act(async () => {
+              const res = await api.admin.get('export/transactions?type=redemptions');
+              triggerCsvDownload(res.filename || 'redemptions.csv', res.csv || '');
+            }, 'Redemptions CSV exported.')}
+          >
+            Export Redemptions CSV
+          </button>
+        </div>
+      )}
+      <table className="ad-table"><thead><tr><th>Created</th><th>Player</th><th>Amount / Rail</th><th>Destination</th><th>Risk</th><th>Status</th><th>Actions</th></tr></thead><tbody>
       {rows.map((r) => {
         const flags = Array.isArray(r.risk_flags) ? r.risk_flags : JSON.parse(r.risk_flags || '[]');
         const isNp = r.method === 'nowpayments';
@@ -409,6 +460,7 @@ function Redemptions({ rows, act, canFinance }) {
         );
       })}
     </tbody></table>
+    </div>
   );
 }
 
@@ -469,7 +521,19 @@ function Player({ me, act, flash, playerId, setPlayerId }) {
               <button className="ad-btn gray" onClick={() => { const c = window.prompt('Currency (GC or SC)'); const a = window.prompt('Signed amount, e.g. 5.00 or -5.00'); const r = window.prompt('Detailed reason (10+ chars)'); if (c && a && r) act(() => api.admin.post(`players/${playerId}/adjust`, { currency: c.toUpperCase(), amount: a, reason: r }), 'Adjustment posted as a new ledger entry.'); }}>Ledger adjustment…</button>
             </p>
           )}
-          <h4>Ledger (append-only)</h4>
+          <h4>Ledger (append-only) {['FINANCE', 'ADMIN'].includes(me.role) && (
+            <button
+              type="button"
+              className="ad-btn gray"
+              style={{ marginLeft: 8 }}
+              onClick={() => act(async () => {
+                const res = await api.admin.get(`export/transactions?type=ledger&q=${encodeURIComponent(playerId)}`);
+                triggerCsvDownload(res.filename || `ledger_${playerId}.csv`, res.csv || '');
+              }, 'Player ledger CSV exported.')}
+            >
+              Export Ledger CSV
+            </button>
+          )}</h4>
           <Simple rows={led} cols={['created_at', 'type', 'currency', 'bucket', 'amount', 'balance_before', 'balance_after', 'ref_id']} />
         </>
       )}

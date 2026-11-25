@@ -68,6 +68,7 @@ const CSS = `
 `;
 
 const CRYPTO_ICON_MAP = {
+  cashapp: '/assets/crypto/cashapp.svg',
   btc: '/assets/crypto/btc.svg',
   eth: '/assets/crypto/eth.svg',
   sol: '/assets/crypto/sol.svg',
@@ -85,6 +86,7 @@ const CRYPTO_ICON_MAP = {
 const resolveMethodIcon = (provider, method, metaIcon) => {
   if (metaIcon) return metaIcon;
   const key = String(method || '').toLowerCase();
+  if (key === 'cashapp') return '/assets/crypto/cashapp.svg';
   if (CRYPTO_ICON_MAP[key]) return CRYPTO_ICON_MAP[key];
   if (key.startsWith('usdc')) return '/assets/crypto/usdc.svg';
   if (key.startsWith('usdt')) return '/assets/crypto/usdt.svg';
@@ -507,14 +509,19 @@ function StorePanel({
 
   const options = useMemo(() => {
     const out = [];
+    let hasDirectCashApp = false;
+    let hasNowPaymentsBtc = false;
     for (const p of methods.providers || []) {
       if (p.provider === 'crypto') continue;
       const SQUARE_LABELS = { card: 'Credit / Debit Card', applepay: 'Apple Pay', googlepay: 'Google Pay', cashapp: 'Cash App Pay' };
+      const STRIPE_LABELS = { payment_element: 'Card & Digital Wallet', cashapp: 'Cash App Pay' };
       for (const m of p.methods) {
         const meta = p.methodMeta?.[m];
+        if (m === 'cashapp') hasDirectCashApp = true;
+        if (p.provider === 'nowpayments' && m === 'btc') hasNowPaymentsBtc = true;
         const label =
           p.provider === 'stripe'
-            ? 'Card & Digital Wallet'
+            ? (STRIPE_LABELS[m] || 'Card & Digital Wallet')
             : p.provider === 'square'
             ? (SQUARE_LABELS[m] || 'Card')
             : p.provider === 'nowpayments'
@@ -522,15 +529,26 @@ function StorePanel({
             : p.label;
         const subtitle =
           p.provider === 'stripe'
-            ? 'Apple Pay · Google Pay · Link'
+            ? (m === 'cashapp' ? 'Instant Cash App QR / App Approval' : 'Apple Pay · Google Pay · Cash App Pay · Link')
             : p.provider === 'nowpayments'
-            ? `${meta?.networkLabel || 'Crypto'} · Instant`
+            ? (m === 'btc' ? 'Bitcoin (Works with Cash App BTC) · Instant' : `${meta?.networkLabel || 'Crypto'} · Instant`)
             : p.provider === 'square'
-            ? 'Secure Card Checkout'
+            ? (m === 'cashapp' ? 'Instant Cash App QR / App Approval' : 'Secure Card Checkout')
             : 'Instant Checkout';
         const icon = resolveMethodIcon(p.provider, m, meta?.icon);
         out.push({ key: `${p.provider}:${m}`, provider: p.provider, method: m, label, subtitle, icon });
       }
+    }
+    if (!hasDirectCashApp && hasNowPaymentsBtc) {
+      out.unshift({
+        key: 'cashapp_btc:btc',
+        provider: 'nowpayments',
+        method: 'btc',
+        cashAppGuide: true,
+        label: 'Cash App (via Bitcoin)',
+        subtitle: 'Send from Cash App USD or BTC balance · Instant',
+        icon: '/assets/crypto/cashapp.svg',
+      });
     }
     for (const c of methods.crypto || []) {
       for (const t of c.tokens) {
@@ -672,6 +690,11 @@ function StorePanel({
                   </a>
                 </div>
               )}
+              {String(a.payCurrency || '').toLowerCase() === 'btc' && (
+                <div className="cx-ok">
+                  <b>Paying with Cash App?</b> Open Cash App &rarr; <b>Money &rarr; Bitcoin &rarr; Send Bitcoin</b>, paste the exact BTC amount and address above (no screenshots needed — coins credit automatically after verified confirmation).
+                </div>
+              )}
               <p className="cx-note">
                 Invoice #{a.paymentId} · {status?.status === 'succeeded' ? 'Verified & credited!' : 'Watching for NOWPayments settlement confirmation…'}
                 {' '}Your coins are credited automatically once NOWPayments confirms network settlement — pasting a transaction hash is not required and cannot speed this up.
@@ -690,10 +713,33 @@ function StorePanel({
         {a.type === 'square_web_payments' && status?.status === 'pending' && (
           <SquareCheckout intent={active.intent} clientAction={a} method={active.intent.method} />
         )}
-        {status?.status === 'failed' && <div className="cx-err">This payment failed. No coins were credited and you were not charged by us. You can try again.</div>}
+        {status?.status === 'failed' && <div className="cx-err">{status?.failureReason === 'player_canceled' ? 'This payment order was canceled. No coins were credited and you were not charged.' : 'This payment failed. No coins were credited and you were not charged by us. You can try again.'}</div>}
         {status?.status === 'expired' && <div className="cx-err">This payment request expired. If you already paid, contact support with your order number.</div>}
         {status?.status === 'review' && <div className="cx-err">Your payment needs a manual check by our team. Your order number: {active.intent.id}.</div>}
-        <div className="cx-row"><button className="cx-btn sec" onClick={() => { clearInterval(poll.current); setActive(null); setStatus(null); }}>Back to store</button></div>
+        <div className="cx-row">
+          {['pending', 'created'].includes(status?.status || 'pending') && (
+            <button
+              type="button"
+              className="cx-btn sec"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const res = await api.cancelPayment(active.intent.id);
+                  clearInterval(poll.current);
+                  setStatus(res.intent);
+                } catch (e) {
+                  flash('err', errText(e));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Cancel order
+            </button>
+          )}
+          <button type="button" className="cx-btn sec" onClick={() => { clearInterval(poll.current); setActive(null); setStatus(null); }}>Back to store</button>
+        </div>
       </div>
     );
   }
@@ -828,6 +874,14 @@ function RedeemPanel({ user, balance, flash, refresh }) {
     <div>
       <h3 style={{ color: '#ffd978' }}>Redeem Sweeps Coins</h3>
       <Readable as="p" className="cx-note" label="the redemption rules">Eligible to redeem now: <b>{fmtSc(balance.scRedeemable)} SC</b> (1 SC = $1.00). Promotional SC must be played through once. Minimum {methods.minSc} SC · maximum {methods.maxSc} SC per request · {methods.dailyLimitSc} SC per day. Gold Coins cannot be redeemed.</Readable>
+      {methods.cashAppBitcoinEnabled && (
+        <div className="cx-ok">
+          <b>Redeeming to Cash App?</b> Choose <b>Bitcoin (BTC)</b> via NOWPayments below and paste your Cash App Bitcoin deposit address (found in Cash App under <b>Money &rarr; Bitcoin &rarr; Deposit</b>). Direct Cash App Pay P2P disbursements are not natively available for sweepstakes gaming.
+        </div>
+      )}
+      {!methods.enabled && !methods.nowpaymentsEnabled && (
+        <div className="cx-note">Prize redemptions require an approved payout provider configuration on the server.</div>
+      )}
       {!verified && <div className="cx-err">Identity verification is required before you can redeem. Status: {user.kycStatus}. Contact support to complete verification.</div>}
 
       <h4>1. Payout address</h4>
@@ -914,14 +968,15 @@ function HistoryPanel({ entertainmentOnly }) {
     <div>
       <h3 style={{ color: '#ffd978' }}>Purchase history</h3>
       {payments.length === 0 ? <p className="cx-note">No purchases yet.</p> : (
-        <table className="cx-table"><thead><tr><th>Date</th><th>Method</th><th>Amount</th><th>Coins</th><th>Status</th></tr></thead><tbody>
+        <table className="cx-table"><thead><tr><th>Order ID / Ref</th><th>Created / Completed</th><th>Method</th><th>Amount</th><th>Coins</th><th>Status</th></tr></thead><tbody>
           {payments.map((p) => (
             <tr key={p.id}>
-              <td>{new Date(p.createdAt).toLocaleString()}</td>
+              <td className="cx-mono">{p.id}{p.providerRef ? <div className="cx-note">ref: {p.providerRef}</div> : null}</td>
+              <td><div>{new Date(p.createdAt).toLocaleString()}</div>{p.creditedAt && <div className="cx-note">Settled: {new Date(p.creditedAt).toLocaleString()}</div>}</td>
               <td>{p.provider}/{p.method}</td>
               <td>${p.amountUsd.toFixed(2)}</td>
               <td>{p.gc.toLocaleString()} GC{!entertainmentOnly && Number(p.sc || 0) > 0 ? ` + ${fmtSc(p.sc)} SC` : ''}</td>
-              <td><Status s={p.status} /></td>
+              <td><Status s={p.status} />{p.failureReason && <div className="cx-note">{p.failureReason}</div>}</td>
             </tr>
           ))}
         </tbody></table>

@@ -325,8 +325,35 @@ export class PaymentService {
   publicIntent(r) {
     return {
       id: r.id, provider: r.provider, method: r.method, packageId: r.package_id, amountUsd: r.amount_usd_cents / 100,
-      gc: r.gc, sc: r.sc_bonus_cents / 100, status: r.status, failureReason: r.failure_reason, createdAt: r.created_at, expiresAt: r.expires_at, creditedAt: r.credited_at,
+      gc: r.gc, sc: r.sc_bonus_cents / 100, status: r.status, providerRef: r.provider_ref || null, failureReason: r.failure_reason, createdAt: r.created_at, expiresAt: r.expires_at, creditedAt: r.credited_at,
     };
+  }
+
+  async cancelIntent(user, intentId) {
+    const intent = this.getIntentForUser(user.id, intentId);
+    if (intent.status === 'succeeded') throw conflict('BAD_STATE', 'Completed payments cannot be canceled.');
+    if (!['created', 'pending'].includes(intent.status)) {
+      return { intent: this.publicIntent(intent), alreadyTerminal: true };
+    }
+    const prov = this.providers.get(intent.provider);
+    if (prov?.cancelPayment && intent.provider_ref) {
+      try { await prov.cancelPayment({ providerRef: intent.provider_ref }); } catch { /* best-effort provider cancel */ }
+    }
+    const now = nowIso();
+    this.db.tx(() => {
+      const upd = this.db.run(
+        "UPDATE payment_intents SET status = 'failed', failure_reason = 'player_canceled', updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('created','pending')",
+        now, intent.id, user.id
+      );
+      if (upd.changes === 1) {
+        this.audit.record({
+          actorId: user.id, actorRole: user.role, action: 'PAYMENT_CANCELED',
+          targetType: 'payment_intent', targetId: intent.id,
+          details: { provider: intent.provider, method: intent.method },
+        });
+      }
+    });
+    return { intent: this.publicIntent(this.getIntentForUser(user.id, intentId)), alreadyTerminal: false };
   }
 
   getIntentForUser(userId, id) {

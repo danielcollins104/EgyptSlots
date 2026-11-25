@@ -141,11 +141,50 @@ export class AdminService {
         networks: Object.keys(this.gateway?.networks || {}),
         hasTreasuryAddress: Boolean(this.config.crypto?.treasuryAddress),
       },
+      payoutAdapters: this.redemptions.methods().adapters || [],
       sandbox: {
         enabled: this.payments.providers.has('sandbox'),
         blockedInProduction: true,
       },
     };
+  }
+
+  /** Safe CSV cell escaping against spreadsheet formula injection (`=`, `+`, `-`, `@`). */
+  _csvCell(v) {
+    let s = v === null || v === undefined ? '' : String(v);
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+    return s;
+  }
+
+  exportTransactionsCsv({ actor, type = 'purchases', q = '', status = '', limit = 500 } = {}) {
+    const lim = Math.min(1000, Math.max(1, Number(limit) || 500));
+    const kind = String(type || 'purchases').toLowerCase();
+    let cols, rows;
+    if (kind === 'redemptions') {
+      cols = ['id', 'user_id', 'email', 'amount_sc_cents', 'method', 'network', 'token', 'destination_address', 'status', 'tx_hash', 'reason', 'created_at', 'updated_at'];
+      rows = this.redemptionList({ status: status || undefined, limit: lim });
+    } else if (kind === 'ledger') {
+      cols = ['id', 'user_id', 'type', 'currency', 'bucket', 'amount', 'balance_before', 'balance_after', 'status', 'ref_type', 'ref_id', 'created_at'];
+      rows = q
+        ? this.db.all('SELECT * FROM ledger WHERE user_id = ? ORDER BY seq DESC LIMIT ?', String(q).trim(), lim)
+        : this.db.all('SELECT * FROM ledger ORDER BY seq DESC LIMIT ?', lim);
+    } else {
+      cols = ['id', 'user_id', 'provider', 'method', 'package_id', 'amount_usd_cents', 'gc', 'sc_bonus_cents', 'status', 'provider_ref', 'failure_reason', 'created_at', 'credited_at'];
+      rows = this.purchases({ status: status || undefined, q: q || undefined, limit: lim });
+    }
+    const header = cols.join(',');
+    const lines = rows.map((r) => cols.map((c) => this._csvCell(r[c])).join(','));
+    const csv = [header, ...lines].join('\r\n');
+    this.audit.record({
+      actorId: actor?.id || 'system',
+      actorRole: actor?.role || 'FINANCE',
+      action: 'ADMIN_EXPORT_TRANSACTIONS',
+      targetType: 'export',
+      targetId: kind,
+      details: { count: rows.length, status: status || null, query: q ? String(q).slice(0, 64) : null },
+    });
+    return { type: kind, count: rows.length, filename: `egyptslots_${kind}_${new Date().toISOString().slice(0, 10)}.csv`, csv };
   }
 
   webhookErrors(limit = 100) {

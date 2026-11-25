@@ -136,15 +136,18 @@ export function stripeProvider(config, fetchImpl = globalThis.fetch) {
   return {
     id: 'stripe',
     label: 'Card, Apple Pay, Google Pay, Cash App Pay & Link (Stripe)',
-    methods: ['payment_element'],
+    methods: ['payment_element', 'cashapp'],
     mode,
     configured,
 
-    async createSessionAsync({ intent, user }) {
+    async createSessionAsync({ intent, user, method = 'payment_element' }) {
+      const isCashAppDirect = String(method || '').toLowerCase() === 'cashapp';
       const form = encodeStripeForm({
         amount: intent.amount_usd_cents,
         currency: 'usd',
-        automatic_payment_methods: { enabled: true },
+        ...(isCashAppDirect
+          ? { payment_method_types: ['cashapp'] }
+          : { automatic_payment_methods: { enabled: true } }),
         description: isGcOnly
           ? `Egypt Slots Gold Coins (${Number(intent.gc).toLocaleString('en-US')} GC — Entertainment Only)`
           : `Egypt Slots Gold Coins (${Number(intent.gc).toLocaleString('en-US')} GC)`,
@@ -156,6 +159,7 @@ export function stripeProvider(config, fetchImpl = globalThis.fetch) {
           package_id: intent.package_id,
           gold_coins: String(intent.gc),
           store_mode: storeMode,
+          requested_method: method,
           ...(!isGcOnly && intent.sc_bonus_cents > 0 ? { sc_bonus_cents: String(intent.sc_bonus_cents) } : {}),
         },
       });
@@ -181,6 +185,7 @@ export function stripeProvider(config, fetchImpl = globalThis.fetch) {
         providerRef: String(body.id),
         clientAction: {
           type: 'stripe_payment_element',
+          preferredMethod: isCashAppDirect ? 'cashapp' : 'payment_element',
           publishableKey,
           clientSecret: String(body.client_secret),
           paymentIntentId: String(body.id),
@@ -189,6 +194,16 @@ export function stripeProvider(config, fetchImpl = globalThis.fetch) {
           mode,
         },
       };
+    },
+
+    async cancelPayment({ providerRef }) {
+      if (!providerRef) return { canceled: false };
+      const res = await fetchImpl(`${apiBase}/v1/payment_intents/${encodeURIComponent(providerRef)}/cancel`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
+        body: 'cancellation_reason=requested_by_customer',
+      });
+      return { canceled: res.ok };
     },
 
     parseWebhook({ rawBody, headers }) {
