@@ -1494,7 +1494,7 @@ test('Stripe config guards reject missing secrets or live/test mismatch and acce
   const prov = valid.payments.providers.get('stripe');
   assert.ok(prov);
   assert.equal(prov.mode, 'live');
-  assert.deepEqual(prov.methods, ['payment_element']);
+  assert.deepEqual(prov.methods, ['payment_element', 'cashapp']);
 });
 
 test('Entertainment-only GC mode zeroes SC across packages, AMOE, redemptions, and SC spins', async () => {
