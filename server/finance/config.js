@@ -72,7 +72,7 @@ export function loadConfig(env = process.env, overrides = {}) {
       welcomeGc: num(env.DC_WELCOME_GC, 10000),
       // Free Alternative Method of Entry (no purchase necessary) - one claim per UTC day.
       amoeDailyGc: num(env.DC_AMOE_DAILY_GC, 2000),
-      amoeDailySc: num(env.DC_AMOE_DAILY_SC_CENTS, 20), // cents (0.20 SC)
+      amoeDailySc: num(env.DC_AMOE_DAILY_SC_CENTS, 100), // cents (1.00 SC = 1 full SC coin)
     },
 
     game: {

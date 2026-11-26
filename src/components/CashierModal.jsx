@@ -127,6 +127,8 @@ export default function CashierModal({
   const [tab, setTab] = useState(() => (initialTab === 'history' ? 'history' : 'store'));
   const [user, setUser] = useState(null);
   const [balance, setBalance] = useState(null);
+  const [canClaimDaily, setCanClaimDaily] = useState(false);
+  const [dailyReward, setDailyReward] = useState({ gc: 2000, sc: 1 });
   const [booting, setBooting] = useState(true);
   const [msg, setMsg] = useState({ type: '', text: '' });
   const flash = useCallback((type, text) => setMsg({ type, text }), []);
@@ -147,6 +149,8 @@ export default function CashierModal({
         const d = await api.me();
         setUser(d.user);
         setBalance(d.balance);
+        if (typeof d.canClaimDaily === 'boolean') setCanClaimDaily(d.canClaimDaily);
+        if (d.dailyReward) setDailyReward(d.dailyReward);
         if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
         if (typeof d.redemptionsEnabled === 'boolean') setRedemptionsEnabled(d.redemptionsEnabled);
         if (Array.isArray(d.blockedStates)) setBlockedStates(d.blockedStates.map((s) => String(s).toUpperCase()));
@@ -273,7 +277,16 @@ export default function CashierModal({
           ) : tab === 'history' ? (
             <HistoryPanel entertainmentOnly={entertainmentOnly} />
           ) : (
-            <AccountPanel user={user} flash={flash} refresh={refresh} entertainmentOnly={entertainmentOnly} blockedStates={blockedStates} />
+            <AccountPanel
+              user={user}
+              flash={flash}
+              refresh={refresh}
+              entertainmentOnly={entertainmentOnly}
+              scAllowed={scGeoAllowed}
+              canClaimDaily={canClaimDaily}
+              dailyReward={dailyReward}
+              blockedStates={blockedStates}
+            />
           )}
           <Readable as="p" className="cx-legal" label="the legal notice">
             {entertainmentOnly
@@ -979,7 +992,16 @@ function HistoryPanel({ entertainmentOnly }) {
   );
 }
 
-function AccountPanel({ user, flash, refresh, entertainmentOnly, blockedStates = DEFAULT_BLOCKED_STATES }) {
+function AccountPanel({
+  user,
+  flash,
+  refresh,
+  entertainmentOnly,
+  scAllowed = true,
+  canClaimDaily = true,
+  dailyReward = { gc: 2000, sc: 1 },
+  blockedStates = DEFAULT_BLOCKED_STATES,
+}) {
   const [busy, setBusy] = useState(false);
   const [days, setDays] = useState(30);
   const [selectedState, setSelectedState] = useState(() => user?.state || '');
@@ -990,36 +1012,54 @@ function AccountPanel({ user, flash, refresh, entertainmentOnly, blockedStates =
     () => US_STATES.filter((s) => !blockedStates.includes(s)),
     [blockedStates]
   );
+  const showScReward = !entertainmentOnly && scAllowed && Number(dailyReward?.sc ?? 1) > 0;
+  const rewardScAmt = showScReward ? Number(dailyReward?.sc ?? 1) : 0;
+  const rewardGcAmt = Number(dailyReward?.gc ?? 2000);
   return (
     <div>
       <h3 style={{ color: '#ffd978' }}>
-        {entertainmentOnly ? 'Free Daily Gold Coins' : 'Free daily entry (no purchase necessary)'}
+        {showScReward ? 'Free Daily Bonus Coin (no purchase necessary)' : 'Free Daily Gold Coins'}
       </h3>
       <p className="cx-note">
-        {entertainmentOnly
-          ? 'Claim your free Gold Coins once per day — no purchase required.'
-          : 'Claim your free Gold Coins and Sweeps Coins once per day — no purchase required.'}
+        {showScReward
+          ? `Click to claim your free ${rewardScAmt.toFixed(2)} SC coin + ${rewardGcAmt.toLocaleString()} GC once per UTC day — no purchase required.`
+          : `Click to claim your free ${rewardGcAmt.toLocaleString()} Gold Coins once per UTC day — no purchase required.`}
       </p>
       <div className="cx-row">
-        <button
-          className="cx-btn"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              const d = await api.dailyFree();
-              flash(
-                'ok',
-                d.granted.sc > 0
-                  ? `Claimed ${d.granted.gc.toLocaleString()} GC + ${d.granted.sc.toFixed(2)} SC.`
-                  : `Claimed ${d.granted.gc.toLocaleString()} GC.`
-              );
-              refresh();
-            } catch (e) { flash('err', errText(e)); } finally { setBusy(false); }
-          }}
-        >
-          <CheckCircle2 size={16} /> {entertainmentOnly ? 'Claim free daily Gold Coins' : 'Claim free daily entry'}
-        </button>
+        {canClaimDaily ? (
+          <button
+            className="cx-btn"
+            disabled={busy}
+            onClick={async () => {
+              if (busy) return;
+              setBusy(true);
+              try {
+                const d = await api.dailyFree();
+                flash(
+                  'ok',
+                  d.granted.sc > 0
+                    ? `Claimed your Free Daily Bonus Coin: +${d.granted.sc.toFixed(2)} SC & +${d.granted.gc.toLocaleString()} GC!`
+                    : `Claimed +${d.granted.gc.toLocaleString()} GC!`
+                );
+                await refresh();
+              } catch (e) {
+                flash('err', errText(e));
+                await refresh();
+              } finally { setBusy(false); }
+            }}
+          >
+            <CheckCircle2 size={16} />{' '}
+            {busy
+              ? 'Claiming…'
+              : showScReward
+              ? `Claim Free Daily Bonus Coin (+${rewardScAmt.toFixed(2)} SC)`
+              : `Claim Free Daily Gold Coins (+${rewardGcAmt.toLocaleString()} GC)`}
+          </button>
+        ) : (
+          <div className="cx-ok" style={{ margin: 0, width: '100%' }}>
+            ✓ Today&apos;s Free Daily Bonus Coin has been claimed and credited to your wallet. Check back after 00:00 UTC tomorrow!
+          </div>
+        )}
       </div>
       {!entertainmentOnly && <p className="cx-note">Alternate mail-in entry: see the Official Sweepstakes Rules.</p>}
 

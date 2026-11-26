@@ -342,8 +342,8 @@ export const SWEEPSTAKES_CONFIG = {
 
   // Free Daily Claim / Faucet Rewards
   dailyReward: {
-    goldCoins: 5000,
-    sweepsCoins: 0.5,
+    goldCoins: 2000,
+    sweepsCoins: 1.0,
     cooldownHours: 24,
   },
 

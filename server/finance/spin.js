@@ -318,6 +318,7 @@ export class SpinService {
         totalWins: gs.total_wins,
         dailyStreak: gs.daily_streak || 0,
         canClaimDaily: this.accounts.canClaimDaily(userId),
+        dailyReward: this.accounts.dailyRewardInfo(u, geo),
         vip: vipView(gs.vip_xp, gs.vip_level),
         activeBonusSession: openBonus ? this._presentBonusSession(openBonus) : null,
         scPlayEnabled: Boolean(this.config.game.scPlayEnabled),

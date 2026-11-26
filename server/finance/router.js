@@ -177,6 +177,7 @@ export class FinanceApiRouter {
         user: f.accounts.publicUser(user),
         balance: f.accounts.balance(user.id),
         canClaimDaily: f.accounts.canClaimDaily(user.id),
+        dailyReward: f.accounts.dailyRewardInfo(user, geo),
         scPlayEnabled: Boolean(f.config.game.scPlayEnabled),
         scAllowed: Boolean(geoStatus.scAllowed),
         geo: geoStatus,

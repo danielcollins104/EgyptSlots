@@ -374,6 +374,10 @@ export default function App() {
 
   // Server-authoritative Daily Reward, Streak & VIP Loyalty Progression
   const [canClaimDaily, setCanClaimDaily] = useState(false);
+  const [dailyReward, setDailyReward] = useState({ gc: 2000, sc: 1 });
+  const [claimingDaily, setClaimingDaily] = useState(false);
+  const [dailyCoinDismissed, setDailyCoinDismissed] = useState(false);
+  const claimingDailyRef = useRef(false);
   const [vipProg, setVipProg] = useState({
     level: 1,
     tierName: 'BRONZE INITIATE',
@@ -388,32 +392,40 @@ export default function App() {
       setAuthModalOpen(true);
       return;
     }
+    if (claimingDailyRef.current) return;
+    claimingDailyRef.current = true;
+    setClaimingDaily(true);
     try {
       const res = await api.dailyFree();
       applyServerBalance(res.balance);
       setCanClaimDaily(false);
+      setDailyCoinDismissed(true);
       const addedGC = res.granted?.gc || 0;
       const addedSC = res.granted?.sc || 0;
       const streakDays = res.granted?.streakDays || 1;
       setVipProg((prev) => ({ ...prev, dailyStreak: streakDays }));
       const streakLabel = streakDays > 1 ? ` (🔥 DAY ${streakDays} STREAK!)` : '';
       const parts = [];
+      if (addedSC > 0) parts.push(`+${addedSC.toFixed(2)} SC`);
       if (addedGC > 0) parts.push(`+${addedGC.toLocaleString()} GC`);
-      if (addedSC > 0) parts.push(`+$${addedSC.toFixed(2)} SC`);
-      setFloatingWinText(`🎁 ${parts.join(' & ')}!`);
+      setFloatingWinText(`🪙 ${parts.join(' & ')}!`);
       setFloatingWinKey((k) => k + 1);
-      setStatusMessage(`DAILY BONUS CLAIMED${streakLabel}! ${parts.join(' & ')} CREDITED TO YOUR SERVER LEDGER!`);
+      setStatusMessage(`FREE DAILY BONUS COIN CLAIMED${streakLabel}! ${parts.join(' & ')} CREDITED TO YOUR BALANCE!`);
       soundEngine.playWinCelebration(false);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'ALREADY_CLAIMED') {
         setCanClaimDaily(false);
-        setStatusMessage('DAILY BONUS ALREADY CLAIMED TODAY. PLEASE CHECK BACK TOMORROW!');
+        setDailyCoinDismissed(true);
+        setStatusMessage('FREE DAILY BONUS COIN ALREADY CLAIMED TODAY. PLEASE CHECK BACK TOMORROW!');
       } else if (err instanceof ApiError && err.status === 401) {
         setAuthModalReason('header_click');
         setAuthModalOpen(true);
       } else {
         setStatusMessage(err?.message || 'Unable to claim daily bonus right now.');
       }
+    } finally {
+      claimingDailyRef.current = false;
+      setClaimingDaily(false);
     }
   };
 
@@ -1083,7 +1095,15 @@ export default function App() {
         bastetChargeRef.current = st.bastetCharge ?? 1;
         setNextPowerUpGuardian(st.nextGuardian || 'anubis');
         nextPowerUpGuardianRef.current = st.nextGuardian || 'anubis';
-        setCanClaimDaily(Boolean(st.canClaimDaily));
+        const resolvedCanClaimDaily =
+          typeof st.canClaimDaily === 'boolean'
+            ? st.canClaimDaily
+            : typeof meRes?.canClaimDaily === 'boolean'
+            ? meRes.canClaimDaily
+            : false;
+        setCanClaimDaily(resolvedCanClaimDaily);
+        const resolvedDailyReward = st.dailyReward || meRes?.dailyReward || null;
+        if (resolvedDailyReward) setDailyReward(resolvedDailyReward);
         if (st.vip) {
           setVipProg({ ...st.vip, dailyStreak: st.dailyStreak || 0 });
         }
@@ -1100,6 +1120,9 @@ export default function App() {
             `UNCLAIMED ${st.activeBonusSession.currency || 'GC'} BONUS READY — TAP THE COLLECTOR METER TO RESUME!`
           );
         }
+      } else if (meRes) {
+        if (typeof meRes.canClaimDaily === 'boolean') setCanClaimDaily(meRes.canClaimDaily);
+        if (meRes.dailyReward) setDailyReward(meRes.dailyReward);
       }
       probeSilentDeviceGeo()
         .then((geoRes) => {
@@ -1117,6 +1140,7 @@ export default function App() {
         goldCoinsRef.current = 0;
         setSweepsCoins(0);
         sweepsCoinsRef.current = 0;
+        setCanClaimDaily(false);
         setCurrencyMode('GC');
       }
       return null;
@@ -1140,6 +1164,7 @@ export default function App() {
       if (data.user) setCurrentUser(data.user);
       if (data.balance) applyServerBalance(data.balance);
       if (typeof data.canClaimDaily === 'boolean') setCanClaimDaily(data.canClaimDaily);
+      if (data.dailyReward) setDailyReward(data.dailyReward);
       if (typeof data.entertainmentOnly === 'boolean') setEntertainmentOnly(data.entertainmentOnly);
       if (typeof data.scPlayEnabled === 'boolean') {
         setScPlayEnabled(data.scPlayEnabled);
@@ -3014,22 +3039,30 @@ export default function App() {
             {canClaimDaily && (
               <button
                 type="button"
-                className="dc-pay-btn daily-free-claim-btn"
+                className="dc-pay-btn daily-free-claim-btn daily-coin-topbar-btn"
+                disabled={claimingDaily}
                 onClick={() => {
                   soundEngine.playButtonClick(780);
                   handleClaimDailyBonus();
                 }}
-                title={`Claim Daily Login Streak Bonus (Day ${vipProg?.dailyStreak || 1}): Free Gold Coins + Free Redeemable Sweeps Coins!`}
-                style={{
-                  background: 'linear-gradient(135deg, #10b981, #047857)',
-                  borderColor: '#6ee7b7',
-                  boxShadow: '0 0 14px rgba(16, 185, 129, 0.55)',
-                }}
+                title={
+                  !entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0
+                    ? `Click your Free Daily Bonus Coin to claim +${Number(dailyReward?.sc ?? 1).toFixed(2)} SC & +${Number(dailyReward?.gc ?? 2000).toLocaleString()} GC!`
+                    : `Click to claim your Free Daily Bonus (+${Number(dailyReward?.gc ?? 2000).toLocaleString()} GC)!`
+                }
               >
-                <Sparkles size={15} className="pay-btn-icon" />
+                <span className="daily-coin-chip-emblem" aria-hidden="true">
+                  {!entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0 ? '1SC' : 'GC'}
+                </span>
                 <div className="pay-btn-labels">
-                  <span className="pay-btn-primary">DAILY FREE</span>
-                  <span className="pay-btn-secondary">+GC &amp; SC</span>
+                  <span className="pay-btn-primary">
+                    {claimingDaily ? 'CLAIMING...' : 'DAILY COIN'}
+                  </span>
+                  <span className="pay-btn-secondary">
+                    {!entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0
+                      ? `+${Number(dailyReward?.sc ?? 1).toFixed(2)} SC`
+                      : `+${Number(dailyReward?.gc ?? 2000).toLocaleString()} GC`}
+                  </span>
                 </div>
               </button>
             )}
@@ -3260,6 +3293,30 @@ export default function App() {
 
         {/* Mobile Quick Action Buttons (Compact Viewport) */}
         <div className="dc-topbar-actions mobile-quick-actions">
+          {canClaimDaily && (
+            <button
+              type="button"
+              className="mobile-daily-coin-btn"
+              disabled={claimingDaily}
+              onClick={() => {
+                soundEngine.playButtonClick(780);
+                handleClaimDailyBonus();
+              }}
+              aria-label="Claim Free Daily Bonus Coin"
+              title="Tap to claim your Free Daily Bonus Coin"
+            >
+              <span className="daily-coin-chip-emblem" aria-hidden="true">
+                {!entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0 ? '1SC' : 'GC'}
+              </span>
+              <span>
+                {claimingDaily
+                  ? '...'
+                  : !entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0
+                  ? `+${Number(dailyReward?.sc ?? 1).toFixed(0)} SC`
+                  : 'DAILY'}
+              </span>
+            </button>
+          )}
           <button
             className="dc-action-btn fullscreen-toggle-btn"
             onClick={toggleFullscreen}
@@ -3368,6 +3425,39 @@ export default function App() {
                 <div className="card-txt">
                   <strong style={{ color: '#ffd700' }}>👑 VIP PLAYER LOGIN / SIGN UP</strong>
                   <small style={{ color: '#00e5ff' }}>Unlock Sweeps Coins &amp; Real Cash Redemptions</small>
+                </div>
+              </button>
+            )}
+
+            {/* Clickable Free Daily Bonus Coin Card (Mobile Drawer) */}
+            {canClaimDaily && (
+              <button
+                type="button"
+                className="mobile-drawer-card"
+                disabled={claimingDaily}
+                style={{
+                  gridColumn: '1 / -1',
+                  borderColor: 'rgba(253, 224, 71, 0.9)',
+                  background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.25), rgba(245, 158, 11, 0.22))',
+                }}
+                onClick={() => {
+                  soundEngine.playButtonClick(780);
+                  setMobileMenuOpen(false);
+                  handleClaimDailyBonus();
+                }}
+              >
+                <span className="daily-coin-chip-emblem" aria-hidden="true">
+                  {!entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0 ? '1SC' : 'GC'}
+                </span>
+                <div className="card-txt">
+                  <strong style={{ color: '#fef08a' }}>
+                    {claimingDaily ? 'CLAIMING DAILY BONUS COIN...' : '🪙 TAP FREE DAILY BONUS COIN'}
+                  </strong>
+                  <small style={{ color: '#6ee7b7' }}>
+                    {!entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0
+                      ? `Claim +${Number(dailyReward?.sc ?? 1).toFixed(2)} SC & +${Number(dailyReward?.gc ?? 2000).toLocaleString()} GC right now!`
+                      : `Claim +${Number(dailyReward?.gc ?? 2000).toLocaleString()} Free Gold Coins right now!`}
+                  </small>
                 </div>
               </button>
             )}
@@ -4789,6 +4879,9 @@ export default function App() {
               lastLowBalanceOfferTimeRef.current = Date.now();
             }}
             canClaimDaily={canClaimDaily}
+            dailyReward={dailyReward}
+            claimingDaily={claimingDaily}
+            scAllowed={!entertainmentOnly && geoStatus?.scAllowed !== false}
             onClaimDailyBonus={handleClaimDailyBonus}
             onSelectPackage={(pkg) => {
               setLowBalanceOfferOpen(false);
@@ -4874,13 +4967,84 @@ export default function App() {
             reason={authModalReason}
             entertainmentOnly={entertainmentOnly}
             onLoginSuccess={async (me) => {
-              await syncFromServer();
-              const uName = me?.user?.name || me?.user?.email || 'Player';
-              setStatusMessage(`WELCOME BACK, ${String(uName).toUpperCase()} — SERVER WALLET SYNCHRONIZED!`);
+              setDailyCoinDismissed(false);
+              const syncedMe = await syncFromServer();
+              const resolvedMe = syncedMe || me;
+              const uName = resolvedMe?.user?.name || resolvedMe?.user?.email || 'Player';
+              const dailyReady = typeof resolvedMe?.canClaimDaily === 'boolean' ? resolvedMe.canClaimDaily : false;
+              const showScCoin = !entertainmentOnly && resolvedMe?.scAllowed !== false;
+              setStatusMessage(
+                dailyReady
+                  ? showScCoin
+                    ? `WELCOME, ${String(uName).toUpperCase()} — TAP YOUR FREE DAILY BONUS COIN (+1.00 SC) TO CLAIM!`
+                    : `WELCOME, ${String(uName).toUpperCase()} — TAP YOUR FREE DAILY BONUS COIN (+2,000 GC) TO CLAIM!`
+                  : `WELCOME BACK, ${String(uName).toUpperCase()} — SERVER WALLET SYNCHRONIZED!`
+              );
             }}
           />
         )}
       </Suspense>
+
+      {/* Tactile Clickable Free Daily Bonus Coin (Appears when signed in & unclaimed today) */}
+      {currentUser &&
+        canClaimDaily &&
+        !dailyCoinDismissed &&
+        !showSplash &&
+        !authModalOpen &&
+        !paymentModalOpen &&
+        !freeSpinsOpen &&
+        !bonusSession &&
+        !celestialBonusOpen && (
+          <aside className="daily-bonus-coin-widget" role="region" aria-label="Free Daily Bonus Coin">
+            <button
+              type="button"
+              className="daily-bonus-coin-action"
+              disabled={claimingDaily}
+              onClick={() => {
+                soundEngine.playButtonClick(780);
+                handleClaimDailyBonus();
+              }}
+              aria-label={
+                !entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0
+                  ? `Click Free Daily Bonus Coin to claim +${Number(dailyReward?.sc ?? 1).toFixed(2)} SC and +${Number(dailyReward?.gc ?? 2000).toLocaleString()} GC`
+                  : `Click Free Daily Bonus Coin to claim +${Number(dailyReward?.gc ?? 2000).toLocaleString()} GC`
+              }
+            >
+              <span className="daily-bonus-coin-medallion" aria-hidden="true">
+                <strong>
+                  {!entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0
+                    ? `${Number(dailyReward?.sc ?? 1).toFixed(0)} SC`
+                    : 'GC'}
+                </strong>
+                <span>FREE</span>
+              </span>
+              <span className="daily-bonus-coin-copy">
+                <span className="daily-bonus-coin-kicker">DAILY BONUS READY</span>
+                <span className="daily-bonus-coin-title">FREE DAILY BONUS COIN</span>
+                <span className="daily-bonus-coin-sub">
+                  {!entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0
+                    ? `Click coin to add +${Number(dailyReward?.sc ?? 1).toFixed(2)} SC & +${Number(dailyReward?.gc ?? 2000).toLocaleString()} GC`
+                    : `Click coin to add +${Number(dailyReward?.gc ?? 2000).toLocaleString()} Gold Coins`}
+                </span>
+              </span>
+              <span className="daily-bonus-coin-cta">
+                {claimingDaily ? 'ADDING...' : 'CLICK TO CLAIM'}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="daily-bonus-coin-close"
+              onClick={() => {
+                soundEngine.playButtonClick(440);
+                setDailyCoinDismissed(true);
+              }}
+              aria-label="Minimize daily bonus coin prompt"
+              title="Minimize (still available in top bar)"
+            >
+              <X size={14} />
+            </button>
+          </aside>
+        )}
 
       {/* Out of Sweeps Coins Floating Action Reminder Bar */}
       {currencyMode === 'SC' && sweepsCoins < 0.15 && !showSplash && !paymentModalOpen && !lowBalanceOfferOpen && (

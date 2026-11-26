@@ -110,13 +110,18 @@ test('login brute-force lockout + generic error', () => {
   assert.throws(() => f.accounts.login({ email: u.email, password: PW }, '1.1.1.1'), (e) => e.code === 'LOCKED');
   assert.ok(f.accounts.login({ email: u.email, password: PW }, '2.2.2.2').token, 'different IP is not locked out by an attacker');
 });
-test('daily free entry (AMOE) claimable once per day, and needs play-through', () => {
+test('daily free entry (AMOE) is unclaimed on signup, claimable once per day for 1.00 SC, and needs play-through', () => {
   const f = fresh();
-  const u = mkUser(f);
-  f.accounts.claimDaily(user(f, u.id));
+  const reg = f.accounts.register({ email: 'daily-fresh@example.com', password: PW, dob: '1990-01-01', state: 'TX' });
+  assert.equal(reg.canClaimDaily, true, 'freshly registered user must be eligible for daily coin');
+  const u = reg.user;
+  assert.equal(f.accounts.canClaimDaily(u.id), true);
+  const granted = f.accounts.claimDaily(user(f, u.id));
+  assert.equal(granted.sc, 1, 'daily free bonus credits a full 1.00 SC coin');
+  assert.equal(f.accounts.canClaimDaily(u.id), false);
   assert.throws(() => f.accounts.claimDaily(user(f, u.id)), (e) => e.code === 'ALREADY_CLAIMED');
   const b = f.accounts.balance(u.id);
-  assert.equal(b.sc, 0.2); assert.equal(b.scRedeemable, 0);
+  assert.equal(b.sc, 1); assert.equal(b.scRedeemable, 0);
 });
 
 console.log('\n--- 2. Ledger integrity ---');
@@ -1435,12 +1440,29 @@ test('DurableObjectDb + FinanceApiRouter run register, login, daily AMOE, NOWPay
   // 1. Register + Login + Daily AMOE via HTTP
   const reg = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json', origin: 'https://oopsiwon.com' }, JSON.stringify({ email: 'cfuser@example.com', password: PW, dob: '1990-05-05', state: 'TX' }), {}, { ip: '1.1.1.1' });
   assert.equal(reg.status, 200);
+  assert.equal(reg.body.canClaimDaily, true);
   assert.equal(reg.headers['Access-Control-Allow-Origin'], 'https://oopsiwon.com');
   const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
 
+  const meBefore = await router.handleRequest('GET', '/api/me', auth);
+  assert.equal(meBefore.status, 200);
+  assert.equal(meBefore.body.canClaimDaily, true);
+  assert.equal(meBefore.body.dailyReward.sc, 0, 'gc_only DO mode advertises 0 SC daily reward');
+  assert.equal(meBefore.body.balance.sc, 0);
+
+  const gsBefore = await router.handleRequest('GET', '/api/game/state', auth);
+  assert.equal(gsBefore.status, 200);
+  assert.equal(gsBefore.body.state.canClaimDaily, true);
+  assert.equal(gsBefore.body.state.dailyReward.sc, 0);
+
   const daily = await router.handleRequest('POST', '/api/promo/daily', auth, '{}');
   assert.equal(daily.status, 200);
+  assert.equal(daily.body.granted.sc, 0);
+  assert.equal(daily.body.balance.sc, 0);
   assert.equal(daily.body.balance.gc, 12000);
+
+  const meAfter = await router.handleRequest('GET', '/api/me', auth);
+  assert.equal(meAfter.body.canClaimDaily, false);
   // Duplicate daily claim must fail 409 (proves changes() works accurately on INSERT OR IGNORE)
   const daily2 = await router.handleRequest('POST', '/api/promo/daily', auth, '{}');
   assert.equal(daily2.status, 409);
@@ -2072,6 +2094,25 @@ test('all SC games live end-to-end: DO production sweepstakes env, SC spins, all
   assert.equal(st.status, 200);
   assert.equal(st.body.state.scPlayEnabled, true);
   assert.equal(st.body.state.entertainmentOnly, false);
+  assert.equal(st.body.state.canClaimDaily, true);
+  assert.equal(st.body.state.dailyReward.sc, 1);
+
+  // Also test fresh sweepstakes daily 1.00 SC claim without altering main test user's exact 20 SC assertion below
+  const dailyUserReg = await router.handleRequest(
+    'POST', '/api/auth/register',
+    { 'content-type': 'application/json', origin: 'https://oopsiwon.com' },
+    JSON.stringify({ email: 'daily-sc-1@example.com', password: PW, dob: '1990-01-01', state: 'TX' }),
+    {}, { ip: '4.4.4.2' }
+  );
+  assert.equal(dailyUserReg.status, 200);
+  assert.equal(dailyUserReg.body.canClaimDaily, true);
+  const dailyAuth = { authorization: `Bearer ${dailyUserReg.body.token}`, 'content-type': 'application/json' };
+  const dailyClaim = await router.handleRequest('POST', '/api/promo/daily', dailyAuth, '{}', {}, { ip: '4.4.4.2' });
+  assert.equal(dailyClaim.status, 200);
+  assert.equal(dailyClaim.body.granted.sc, 1, 'sweepstakes daily coin awards full 1.00 SC');
+  assert.equal(dailyClaim.body.balance.sc, 1);
+  const dailyMeAfter = await router.handleRequest('GET', '/api/me', dailyAuth, '', {}, { ip: '4.4.4.2' });
+  assert.equal(dailyMeAfter.body.canClaimDaily, false);
 
   // Fund player with $19.99 purchase (+20 SC) + test bankroll so 1500+ SC spins can run
   const npIntent = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_silver', provider: 'nowpayments', method: 'btc' }), {}, { ip: '4.4.4.1' });

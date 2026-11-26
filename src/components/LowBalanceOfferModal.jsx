@@ -76,6 +76,9 @@ export default function LowBalanceOfferModal({
   onSwitchToGC,
   onClaimDailyBonus,
   canClaimDaily = false,
+  dailyReward = { gc: 2000, sc: 1 },
+  claimingDaily = false,
+  scAllowed = true,
 }) {
   const [liveRescueJackpot, setLiveRescueJackpot] = useState(1254892.45);
 
@@ -161,14 +164,19 @@ export default function LowBalanceOfferModal({
           <div className="rescue-daily-claim-bar">
             <div className="daily-claim-left">
               <Gift size={16} className="gift-bounce-icon" />
-              <span className="daily-claim-title">FREE DAILY BONUS: 2,000 GC + $0.20 SC</span>
+              <span className="daily-claim-title">
+                {scAllowed && Number(dailyReward?.sc || 0) > 0
+                  ? `FREE DAILY BONUS COIN: +${Number(dailyReward.sc).toFixed(2)} SC (+${Number(dailyReward.gc || 2000).toLocaleString()} GC)`
+                  : `FREE DAILY BONUS COIN: +${Number(dailyReward?.gc || 2000).toLocaleString()} GC`}
+              </span>
             </div>
             <button
               type="button"
               className="daily-claim-btn"
+              disabled={claimingDaily}
               onClick={handleDailyClaim}
             >
-              <span>CLAIM</span>
+              <span>{claimingDaily ? 'CLAIMING...' : 'CLAIM COIN'}</span>
               <Sparkles size={12} />
             </button>
           </div>

@@ -60,7 +60,7 @@ export class Accounts {
       throw e;
     }
     this.audit.record({ actorId: id, actorRole: 'PLAYER', action: 'USER_REGISTERED', targetType: 'user', targetId: id, ip, details: { state: st, scRestrictedState: restrictedState } });
-    return { user: this.publicUser(this.getUser(id)), ...this.createSession(id, ip) };
+    return { user: this.publicUser(this.getUser(id)), canClaimDaily: this.canClaimDaily(id), ...this.createSession(id, ip) };
   }
 
   /** Creates a staff/admin account. Called ONLY from the CLI script, never from an HTTP route. */
@@ -108,7 +108,7 @@ export class Accounts {
     if (user.status === 'closed') throw forbidden('ACCOUNT_CLOSED', 'Account closed.');
     this.db.run('DELETE FROM auth_throttle WHERE key = ?', keys[0]);
     this.audit.record({ actorId: user.id, actorRole: user.role, action: 'LOGIN', targetType: 'user', targetId: user.id, ip });
-    return { user: this.publicUser(user), ...this.createSession(user.id, ip, user.role !== 'PLAYER') };
+    return { user: this.publicUser(user), canClaimDaily: this.canClaimDaily(user.id), ...this.createSession(user.id, ip, user.role !== 'PLAYER') };
   }
 
   createSession(userId, ip = null, staff = false) {
@@ -316,6 +316,17 @@ export class Accounts {
       userId, 'amoe_daily', period
     );
     return !existing;
+  }
+
+  /** Returns the configured daily reward amounts for the player's current jurisdiction. */
+  dailyRewardInfo(user = null, geo = null) {
+    const c = this.config.compliance;
+    const scAllowed = user ? this.getJurisdictionStatus(user, geo).scAllowed : !this.config.store?.entertainmentOnly;
+    return {
+      gc: c.amoeDailyGc,
+      sc: scAllowed ? c.amoeDailySc / 100 : 0,
+      scAllowed: Boolean(scAllowed),
+    };
   }
 
   /** Free Alternative Method of Entry - daily, no purchase necessary. Restricted states receive GC only. */
