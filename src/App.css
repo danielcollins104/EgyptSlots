@@ -3470,8 +3470,9 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   grid-template-rows: 100%;
+  column-gap: clamp(4px, 0.5vw, 10px);
   align-items: center;
-  padding: 0 2.6%;
+  padding: 0 1.6%;
   overflow: hidden;
 }
 
@@ -3496,7 +3497,7 @@ body {
   height: 86%;
   max-height: 86%;
   padding-bottom: 0;
-  gap: clamp(6px, 0.95vw, 16px);
+  gap: clamp(3px, 0.48vw, 12px);
   min-width: 0;
 }
 
@@ -3631,8 +3632,9 @@ body {
   background: transparent;
   border: none;
   cursor: pointer;
-  height: 68%;
-  max-height: 68%;
+  padding: 0;
+  height: 62%;
+  max-height: 62%;
   width: auto;
   aspect-ratio: 220 / 88;
   display: flex;
@@ -11787,13 +11789,20 @@ body {
     height: 2.5px !important;
   }
 
+  .casino-jackpots-strip .jackpot-content {
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 5px !important;
+    line-height: 1 !important;
+  }
+
   .casino-jackpots-strip .jackpot-tier-name {
-    font-size: 0.36rem !important;
-    letter-spacing: 0.04em !important;
+    font-size: 0.42rem !important;
+    letter-spacing: 0.05em !important;
   }
 
   .casino-jackpots-strip .jackpot-tier-amount {
-    font-size: 0.48rem !important;
+    font-size: 0.56rem !important;
     letter-spacing: 0.02em !important;
   }
 
@@ -12298,6 +12307,25 @@ body {
   .casino-jackpots-strip .jackpot-marquee-bar {
     height: 24px !important;
     min-height: 22px !important;
+  }
+  .casino-jackpots-strip .jackpot-marquee-items {
+    padding: 2px 6px !important;
+  }
+  .casino-jackpots-strip .jackpot-tier-card {
+    padding: 1px 8px !important;
+  }
+  .casino-jackpots-strip .jackpot-content {
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 6px !important;
+    line-height: 1 !important;
+  }
+  .casino-jackpots-strip .jackpot-tier-name {
+    font-size: 0.54rem !important;
+    letter-spacing: 0.08em !important;
+  }
+  .casino-jackpots-strip .jackpot-tier-amount {
+    font-size: 0.72rem !important;
   }
   .cabinet-bonus-and-win-bar {
     margin: 1px auto 0 !important;
