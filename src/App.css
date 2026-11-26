@@ -3024,10 +3024,10 @@ body {
 .slot-cabinet-wrapper {
   position: relative;
   flex: 1 1 0;
+  align-self: stretch;
   min-height: 0;
   min-width: 0;
   width: 100%;
-  height: 100%;
   max-height: 100%;
   max-width: 1200px;
   display: flex;
@@ -10649,6 +10649,8 @@ body {
 
   /* Offset container so dock doesn't obscure content */
   .casino-app-root {
+    height: 100vh !important;
+    max-height: 100vh !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
     overflow: hidden !important;
@@ -11502,6 +11504,8 @@ body {
   }
 
   .casino-app-root {
+    height: 100vh !important;
+    max-height: 100vh !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
     padding: 0 !important;
@@ -11957,6 +11961,8 @@ body {
 /* Tablet Portrait Mode Optimizations (681px - 1200px) */
 @media (min-width: 681px) and (max-width: 1200px) and (orientation: portrait) {
   .casino-app-root {
+    height: 100vh !important;
+    max-height: 100vh !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
     overflow: hidden !important;
@@ -12027,6 +12033,8 @@ body {
 /* Tablet Landscape Mode Optimizations (681px - 1200px, min-height: 601px) */
 @media (min-width: 681px) and (max-width: 1200px) and (orientation: landscape) and (min-height: 601px) {
   .casino-app-root {
+    height: 100vh !important;
+    max-height: 100vh !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
     overflow: hidden !important;
@@ -12150,6 +12158,8 @@ body {
 /* 1. Foldable Unfolded (Inner Screen: Galaxy Z Fold, Pixel Fold, OnePlus Open) */
 @media (min-width: 600px) and (max-width: 980px) and (min-aspect-ratio: 4/5) and (max-aspect-ratio: 5/4) {
   .casino-app-root {
+    height: 100vh !important;
+    max-height: 100vh !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
     overflow: hidden !important;
