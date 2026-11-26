@@ -67,7 +67,8 @@
         justify-content: center;
         overflow: hidden;
         background: radial-gradient(circle at center, #1b0536 0%, #030008 100%);
-        padding: clamp(8px, 1.5vh, 18px);
+        padding: clamp(6px, 1.2vh, 14px);
+        box-sizing: border-box;
       }
       .ad-splash-ambient-bg {
         position: absolute;
@@ -90,20 +91,23 @@
       .ad-hero-artwork-stage {
         position: relative;
         z-index: 10;
-        width: 100vw;
-        height: 100dvh;
-        max-height: 100dvh;
+        width: 100%;
+        height: 100%;
+        max-width: 1360px;
+        max-height: 100%;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: space-between;
+        gap: clamp(6px, 1vh, 12px);
         overflow: hidden;
-        padding: env(safe-area-inset-top, 12px) 16px max(16px, env(safe-area-inset-bottom, 16px));
+        padding: env(safe-area-inset-top, 6px) 10px max(8px, env(safe-area-inset-bottom, 8px));
         box-sizing: border-box;
       }
       .ad-hero-image-wrapper {
         flex: 1 1 0;
         min-height: 0;
+        min-width: 0;
         width: 100%;
         display: flex;
         align-items: center;
@@ -111,11 +115,23 @@
         overflow: hidden;
         position: relative;
       }
+      .ad-hero-picture {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        max-width: 100%;
+        max-height: 100%;
+        min-width: 0;
+        min-height: 0;
+      }
       .ad-hero-artwork-img {
         max-width: 100%;
         max-height: 100%;
         width: auto;
         height: auto;
+        aspect-ratio: 16 / 9;
         object-fit: contain;
         object-position: center center;
         border-radius: 18px;
@@ -124,16 +140,17 @@
         display: block;
       }
       .ad-splash-bottom-deck {
+        flex: 0 0 auto;
         width: 100%;
         max-width: 880px;
-        margin: 10px auto 0 auto;
+        margin: 0 auto;
         display: flex;
         align-items: center;
         justify-content: center;
         gap: 16px;
         z-index: 20;
         box-sizing: border-box;
-        padding: 0 16px;
+        padding: 0 12px;
       }
       .ad-side-callout {
         width: clamp(140px, 18vw, 210px);
@@ -212,6 +229,30 @@
         font-weight: 900;
         letter-spacing: 0.16em;
         color: #fef08a;
+      }
+      @media (orientation: landscape) and (max-height: 760px) {
+        .ad-hero-artwork-stage {
+          padding: 4px 12px 6px;
+          gap: 6px;
+        }
+        .ad-splash-bottom-deck {
+          gap: 12px;
+        }
+        .ad-side-callout {
+          padding: 6px 10px;
+          width: clamp(130px, 16vw, 185px);
+        }
+        .ad-enter-casino-btn {
+          padding: 9px 28px;
+          font-size: clamp(0.88rem, 1.6vw, 1.1rem);
+        }
+        .cta-play-badge {
+          width: 24px;
+          height: 24px;
+        }
+        .cta-tap-hint {
+          display: none;
+        }
       }
       @media (max-width: 680px) {
         .ad-splash-bottom-deck {

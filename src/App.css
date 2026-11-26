@@ -184,21 +184,24 @@ body {
 .ad-hero-artwork-stage {
   position: relative;
   z-index: 10;
-  width: 100vw;
-  height: 100dvh;
-  max-height: 100dvh;
+  width: 100%;
+  height: 100%;
+  max-width: 1360px;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
+  gap: clamp(6px, 1vh, 12px);
   overflow: hidden;
-  padding: env(safe-area-inset-top, 12px) 16px max(16px, env(safe-area-inset-bottom, 16px));
+  padding: env(safe-area-inset-top, 6px) 10px max(8px, env(safe-area-inset-bottom, 8px));
   box-sizing: border-box;
 }
 
 .ad-hero-image-wrapper {
   flex: 1 1 0;
   min-height: 0;
+  min-width: 0;
   width: 100%;
   display: flex;
   align-items: center;
@@ -207,11 +210,24 @@ body {
   position: relative;
 }
 
+.ad-hero-picture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
 .ad-hero-artwork-img {
   max-width: 100%;
   max-height: 100%;
   width: auto;
   height: auto;
+  aspect-ratio: 16 / 9;
   object-fit: contain;
   object-position: center center;
   border-radius: 18px;
@@ -224,16 +240,17 @@ body {
 }
 
 .ad-splash-bottom-deck {
+  flex: 0 0 auto;
   width: 100%;
   max-width: 880px;
-  margin: 10px auto 0 auto;
+  margin: 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 16px;
   z-index: 20;
   box-sizing: border-box;
-  padding: 0 16px;
+  padding: 0 12px;
 }
 
 .ad-splash-bottom-deck .ad-side-callout {
@@ -528,13 +545,51 @@ body {
   }
 }
 
+/* Chromebook & Shorter Laptop Splash Landscape Tuning */
+@media (orientation: landscape) and (max-height: 760px) {
+  .ad-hero-artwork-stage {
+    padding: 4px 12px max(6px, env(safe-area-inset-bottom, 6px));
+    gap: 6px;
+  }
+  .ad-hero-artwork-img {
+    max-height: 100%;
+    max-width: 100%;
+    border-radius: 12px;
+  }
+  .ad-splash-bottom-deck {
+    margin: 0 auto;
+    gap: 12px;
+    padding: 0 10px;
+  }
+  .ad-splash-bottom-deck .ad-side-callout {
+    padding: 5px 10px;
+    width: clamp(130px, 16vw, 185px);
+    border-radius: 10px;
+  }
+  .ad-enter-casino-btn {
+    padding: 8px 26px;
+    gap: 8px;
+  }
+  .cta-enter-text {
+    font-size: clamp(0.85rem, 1.6vw, 1.08rem);
+  }
+  .cta-play-badge {
+    width: 24px;
+    height: 24px;
+  }
+  .cta-tap-hint {
+    display: none;
+  }
+}
+
 /* Mobile Landscape Tuning */
 @media (orientation: landscape) and (max-height: 600px) {
   .ad-hero-artwork-stage {
     padding: 4px 14px max(6px, env(safe-area-inset-bottom, 6px));
   }
   .ad-hero-artwork-img {
-    max-height: calc(100dvh - 65px);
+    max-height: 100%;
+    max-width: 100%;
     border-radius: 8px;
   }
   .ad-splash-bottom-deck {
@@ -1336,6 +1391,8 @@ body {
 .dc-brand-titles {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .dc-casino-name {
@@ -2996,12 +3053,13 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  container-type: size;
+  overflow: hidden;
 }
 
 .reel-cabinet-box {
   position: relative;
-  width: min(100cqw, calc(100cqh * (2000 / 1350)));
+  width: min(100%, calc((100vh - var(--stage-chrome-v, 255px)) * (2000 / 1350)));
+  width: min(100%, calc((100dvh - var(--stage-chrome-v, 255px)) * (2000 / 1350)));
   height: auto;
   max-height: 100%;
   max-width: 100%;
@@ -3414,8 +3472,7 @@ body {
   grid-template-rows: 100%;
   align-items: center;
   padding: 0 2.6%;
-  overflow: visible;
-  container-type: size;
+  overflow: hidden;
 }
 
 .psd-ui-base-img {
@@ -3435,11 +3492,11 @@ body {
   z-index: 2;
   display: flex;
   align-items: center;
-  justify-content: space-around;
-  height: 86cqh;
-  max-height: 86cqh;
+  justify-content: space-evenly;
+  height: 86%;
+  max-height: 86%;
   padding-bottom: 0;
-  gap: 1.2cqw;
+  gap: clamp(6px, 0.95vw, 16px);
   min-width: 0;
 }
 
@@ -3448,13 +3505,14 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1.5cqh;
+  gap: 2px;
   min-width: 0;
   max-height: 100%;
 }
 
 .psd-label-img {
-  height: clamp(6px, 16cqh, 15px);
+  height: clamp(6px, min(0.95vw, 1.75vh), 14px);
+  height: clamp(6px, min(0.95vw, 1.75dvh), 14px);
   width: auto;
   object-fit: contain;
 }
@@ -3462,7 +3520,7 @@ body {
 .psd-Selector-row {
   display: flex;
   align-items: center;
-  gap: clamp(2px, 0.7cqw, 8px);
+  gap: clamp(2px, 0.35vw, 6px);
 }
 
 .psd-arrow-btn {
@@ -3477,7 +3535,8 @@ body {
 }
 
 .psd-arrow-btn img {
-  height: clamp(8px, 21cqh, 18px);
+  height: clamp(8px, min(1.15vw, 2.2vh), 17px);
+  height: clamp(8px, min(1.15vw, 2.2dvh), 17px);
   width: auto;
 }
 
@@ -3493,7 +3552,8 @@ body {
 
 .psd-stat-value {
   font-family: var(--font-display);
-  font-size: clamp(0.76rem, 2.85cqw, 1.4rem);
+  font-size: clamp(0.68rem, min(1.3vw, 2.4vh), 1.35rem);
+  font-size: clamp(0.68rem, min(1.3vw, 2.4dvh), 1.35rem);
   font-weight: 900;
   color: #00ffff;
   text-shadow: 0 0 10px #00ffff, 0 0 18px #ff00ff, 0 2px 5px #000;
@@ -3522,7 +3582,8 @@ body {
 
 .psd-bet-subtext {
   font-family: var(--font-body, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-  font-size: clamp(0.5rem, 1.28cqw, 0.78rem);
+  font-size: clamp(0.45rem, min(0.68vw, 1.25vh), 0.74rem);
+  font-size: clamp(0.45rem, min(0.68vw, 1.25dvh), 0.74rem);
   font-weight: 700;
   color: #fef08a;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
@@ -3539,14 +3600,16 @@ body {
 }
 
 .psd-stat-value.coinval-display {
-  font-size: clamp(0.66rem, 2.35cqw, 1.15rem);
+  font-size: clamp(0.6rem, min(1.1vw, 2vh), 1.12rem);
+  font-size: clamp(0.6rem, min(1.1vw, 2dvh), 1.12rem);
   white-space: nowrap;
   letter-spacing: -0.02em;
   min-width: 0;
 }
 
 .psd-stat-value.bet-display {
-  font-size: clamp(0.72rem, 2.55cqw, 1.28rem);
+  font-size: clamp(0.66rem, min(1.22vw, 2.2vh), 1.24rem);
+  font-size: clamp(0.66rem, min(1.22vw, 2.2dvh), 1.24rem);
   white-space: nowrap;
   color: #fbbf24;
   text-shadow: 0 0 10px rgba(245, 158, 11, 0.8), 0 2px 4px #000;
@@ -3559,8 +3622,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 96cqh;
-  max-height: 96cqh;
+  height: 96%;
+  max-height: 96%;
 }
 
 .psd-wing-btn {
@@ -3568,10 +3631,9 @@ body {
   background: transparent;
   border: none;
   cursor: pointer;
-  height: 68cqh;
-  max-height: 68cqh;
+  height: 68%;
+  max-height: 68%;
   width: auto;
-  max-width: 14cqw;
   aspect-ratio: 220 / 88;
   display: flex;
   align-items: center;
@@ -3580,11 +3642,11 @@ body {
 }
 
 .psd-wing-btn.autoplay-wing {
-  margin-right: -1cqw;
+  margin-right: -6px;
 }
 
 .psd-wing-btn.maxbet-wing {
-  margin-left: -1cqw;
+  margin-left: -6px;
 }
 
 .psd-wing-btn:hover:not(:disabled) {
@@ -3614,7 +3676,7 @@ body {
 .wing-btn-live-text {
   position: absolute;
   font-family: var(--font-display);
-  font-size: clamp(0.55rem, 1.45cqw, 0.9rem);
+  font-size: clamp(0.55rem, 0.9vw, 0.9rem);
   font-weight: 900;
   color: #39ff14;
   text-shadow: 0 0 8px #39ff14, 0 2px 4px #000;
@@ -3626,8 +3688,8 @@ body {
   background: transparent;
   border: none;
   cursor: pointer;
-  height: 90cqh;
-  max-height: 90cqh;
+  height: 90%;
+  max-height: 90%;
   width: auto;
   max-width: none;
   aspect-ratio: 154 / 163;
@@ -5263,26 +5325,26 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 14px;
+  padding: 7px 12px;
   border-radius: 12px;
   background: linear-gradient(90deg, rgba(45, 10, 32, 0.95) 0%, rgba(14, 24, 58, 0.96) 100%);
   border: 2px solid #ffd700;
   color: #fef08a;
   font-family: var(--font-royal);
-  font-size: 0.72rem;
+  font-size: clamp(0.56rem, 0.72vw, 0.72rem);
   font-weight: 800;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.75);
-  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .verified-win-pill.idle-pill {
   background: linear-gradient(90deg, rgba(9, 16, 40, 0.92) 0%, rgba(15, 23, 42, 0.92) 100%);
   border-color: rgba(251, 191, 36, 0.45);
   color: #bae6fd;
-  font-size: 0.66rem;
+  font-size: clamp(0.54rem, 0.68vw, 0.66rem);
 }
 
 .verified-icon {
@@ -10374,6 +10436,7 @@ body {
   .dc-topbar-brand {
     flex-shrink: 1;
     min-width: 0;
+    overflow: hidden;
     gap: 8px;
   }
   .dc-crest-badge {
@@ -10383,7 +10446,8 @@ body {
     flex-shrink: 0;
   }
   .dc-casino-name {
-    font-size: 0.86rem;
+    font-size: 0.78rem;
+    letter-spacing: 0.08em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -10406,7 +10470,7 @@ body {
   }
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1380px) {
   .mobile-quick-actions .ambient-music-widget {
     display: none !important;
   }
@@ -10961,7 +11025,8 @@ body {
   .reel-cabinet-stage-slot > .reel-cabinet-box {
     position: relative !important;
     aspect-ratio: 5 / 3.42 !important; /* Tight aspect ratio built around the 5x3 reels + top arch */
-    width: min(100cqw, calc(100cqh * (5 / 3.42))) !important;
+    width: min(100%, calc((100vh - 340px) * (5 / 3.42))) !important;
+    width: min(100%, calc((100dvh - 340px) * (5 / 3.42))) !important;
     max-width: 100% !important;
     max-height: 100% !important;
     height: auto !important;
@@ -11761,9 +11826,14 @@ body {
   }
 
   /* LARGER CABINET, REELS & TILES IN MOBILE HORIZONTAL / LANDSCAPE VIEW */
+  .casino-app-root {
+    --stage-chrome-v: 95px;
+  }
+
   .reel-cabinet-stage-slot > .reel-cabinet-box {
     aspect-ratio: 1520 / 980 !important;
-    width: min(100cqw, calc(100cqh * (1520 / 980))) !important;
+    width: min(100%, calc((100vh - 95px) * (1520 / 980))) !important;
+    width: min(100%, calc((100dvh - 95px) * (1520 / 980))) !important;
     max-width: 100% !important;
     height: auto !important;
     max-height: 100% !important;
@@ -11830,12 +11900,13 @@ body {
   }
 
   .psd-stat-value.coins-number {
-    font-size: clamp(0.62rem, 2.2cqw, 1.15rem) !important;
+    font-size: clamp(0.62rem, min(1.3vw, 2.2vh), 1.15rem) !important;
+    font-size: clamp(0.62rem, min(1.3vw, 2.2dvh), 1.15rem) !important;
     white-space: nowrap !important;
   }
 
   .psd-spin-button {
-    height: 90cqh !important;
+    height: 90% !important;
     max-height: 54px !important;
     width: auto !important;
     aspect-ratio: 154 / 163 !important;
@@ -12006,7 +12077,8 @@ body {
 
   .reel-cabinet-stage-slot > .reel-cabinet-box {
     aspect-ratio: 2000 / 1350 !important;
-    width: min(100cqw, calc(100cqh * (2000 / 1350))) !important;
+    width: min(100%, calc((100vh - 205px) * (2000 / 1350))) !important;
+    width: min(100%, calc((100dvh - 205px) * (2000 / 1350))) !important;
     height: auto !important;
     max-height: 100% !important;
     max-width: 100% !important;
@@ -12098,7 +12170,8 @@ body {
   }
   .reel-cabinet-stage-slot > .reel-cabinet-box {
     aspect-ratio: 2000 / 1350 !important;
-    width: min(100cqw, calc(100cqh * (2000 / 1350))) !important;
+    width: min(100%, calc((100vh - 230px) * (2000 / 1350))) !important;
+    width: min(100%, calc((100dvh - 230px) * (2000 / 1350))) !important;
     height: auto !important;
   }
   .mobile-floating-control-dock {
@@ -12163,7 +12236,8 @@ body {
   }
   .reel-cabinet-stage-slot > .reel-cabinet-box {
     aspect-ratio: 1520 / 980 !important;
-    width: min(100cqw, calc(100cqh * (1520 / 980))) !important;
+    width: min(100%, calc((100vh - 95px) * (1520 / 980))) !important;
+    width: min(100%, calc((100dvh - 95px) * (1520 / 980))) !important;
     max-height: 100% !important;
     height: auto !important;
   }
@@ -12179,8 +12253,11 @@ body {
   }
 }
 
-/* Laptop / Chromebook Shorter Landscape Viewport Guard (601px - 760px tall, >= 900px wide) */
-@media (orientation: landscape) and (min-width: 900px) and (min-height: 601px) and (max-height: 760px) {
+/* Laptop / Chromebook Shorter Landscape Viewport Guard (601px - 760px tall, >= 681px wide) */
+@media (orientation: landscape) and (min-width: 681px) and (min-height: 601px) and (max-height: 760px) {
+  .casino-app-root {
+    --stage-chrome-v: 215px;
+  }
   .slot-stage-container {
     padding: 2px 10px !important;
     gap: clamp(8px, 1.2vw, 14px) !important;
@@ -12240,7 +12317,10 @@ body {
 }
 
 /* Under 680px landscape height: keep bonus meter ultra-compact and hide redundant bottom status pediment so cabinet maximizes */
-@media (orientation: landscape) and (min-width: 900px) and (min-height: 601px) and (max-height: 680px) {
+@media (orientation: landscape) and (min-width: 681px) and (min-height: 601px) and (max-height: 680px) {
+  .casino-app-root {
+    --stage-chrome-v: 190px;
+  }
   .cabinet-status-pediment {
     display: none !important;
   }
