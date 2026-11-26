@@ -3947,6 +3947,8 @@ export default function App() {
             </button>
           </div>
 
+          {/* 3D Slot Cabinet Container sized deterministically inside flex stage */}
+          <div className="reel-cabinet-stage-slot">
           <div ref={cabinetBoxRef} className={`reel-cabinet-box ${flowStreak >= 3 ? 'flow-momentum-active' : ''}`}>
             <img
               ref={setLowFetchPriorityRef}
@@ -4306,6 +4308,7 @@ export default function App() {
                 </div>
               </div>
             </div>
+          </div>
           </div>
 
           {/* 3D Bonus Collector Meter & Live Verified Winning Combination Pill */}

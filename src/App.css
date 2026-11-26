@@ -2966,19 +2966,18 @@ body {
 
 .slot-cabinet-wrapper {
   position: relative;
-  flex: 1 1 auto;
-  flex-shrink: 0;
+  flex: 1 1 0;
   min-height: 0;
   min-width: 0;
   width: 100%;
   height: 100%;
   max-height: 100%;
-  max-width: min(1200px, calc((100dvh - 160px) * (2000 / 1350)));
+  max-width: 1200px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
   transform: translateZ(0);
   backface-visibility: hidden;
   will-change: transform;
@@ -2987,12 +2986,26 @@ body {
   z-index: 10;
 }
 
+.reel-cabinet-stage-slot {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  container-type: size;
+}
+
 .reel-cabinet-box {
   position: relative;
-  width: auto;
-  height: 100%;
-  max-height: calc(100% - 36px);
+  width: min(100cqw, calc(100cqh * (2000 / 1350)));
+  height: auto;
+  max-height: 100%;
   max-width: 100%;
+  flex: 0 0 auto;
   aspect-ratio: 2000 / 1350;
   display: flex;
   align-items: center;
@@ -3391,15 +3404,18 @@ body {
 
 .psd-bottom-control-bar {
   position: absolute;
-  left: 11.5%;
-  right: 11.5%;
-  bottom: 3.8%;
-  height: 13.8%;
+  left: 11.2%;
+  right: 11.2%;
+  bottom: 3.4%;
+  height: 14.2%;
   z-index: 16;
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: end;
-  padding: 0 3.5% 0.8%;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-rows: 100%;
+  align-items: center;
+  padding: 0 2.6%;
+  overflow: visible;
+  container-type: size;
 }
 
 .psd-ui-base-img {
@@ -3420,8 +3436,11 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-around;
-  height: 68%;
-  padding-bottom: 2%;
+  height: 86cqh;
+  max-height: 86cqh;
+  padding-bottom: 0;
+  gap: 1.2cqw;
+  min-width: 0;
 }
 
 .psd-stat-block {
@@ -3429,11 +3448,13 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 1.5cqh;
+  min-width: 0;
+  max-height: 100%;
 }
 
 .psd-label-img {
-  height: clamp(9px, 1.15vw, 15px);
+  height: clamp(6px, 16cqh, 15px);
   width: auto;
   object-fit: contain;
 }
@@ -3441,14 +3462,14 @@ body {
 .psd-Selector-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: clamp(2px, 0.7cqw, 8px);
 }
 
 .psd-arrow-btn {
   background: transparent;
   border: none;
   cursor: pointer;
-  padding: 3px;
+  padding: 1px 2px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3456,7 +3477,7 @@ body {
 }
 
 .psd-arrow-btn img {
-  height: clamp(12px, 1.4vw, 18px);
+  height: clamp(8px, 21cqh, 18px);
   width: auto;
 }
 
@@ -3472,12 +3493,13 @@ body {
 
 .psd-stat-value {
   font-family: var(--font-display);
-  font-size: clamp(0.92rem, 1.7vw, 1.45rem);
+  font-size: clamp(0.76rem, 2.85cqw, 1.4rem);
   font-weight: 900;
   color: #00ffff;
   text-shadow: 0 0 10px #00ffff, 0 0 18px #ff00ff, 0 2px 5px #000;
-  min-width: 28px;
+  min-width: 0;
   text-align: center;
+  line-height: 1;
 }
 
 .psd-stat-value.coins-number {
@@ -3488,7 +3510,7 @@ body {
 .psd-stat-value.lines-display {
   color: #fef08a;
   text-shadow: 0 0 10px rgba(251, 191, 36, 0.75), 0 2px 4px #000;
-  min-width: 32px;
+  min-width: 1.5ch;
 }
 
 .psd-bet-stacked-display {
@@ -3500,43 +3522,45 @@ body {
 
 .psd-bet-subtext {
   font-family: var(--font-body, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-  font-size: clamp(0.58rem, 0.8vw, 0.78rem);
+  font-size: clamp(0.5rem, 1.28cqw, 0.78rem);
   font-weight: 700;
   color: #fef08a;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
   white-space: nowrap;
-  letter-spacing: 0.02em;
-  margin-top: -2px;
+  letter-spacing: 0.01em;
+  margin-top: 0;
+  line-height: 1;
 }
 
 .psd-stat-value.win-display {
   color: #34d399;
   text-shadow: 0 0 12px rgba(52, 211, 153, 0.8), 0 2px 4px #000;
-  min-width: 48px;
+  min-width: 1.8ch;
 }
 
 .psd-stat-value.coinval-display {
-  font-size: clamp(0.78rem, 1.3vw, 1.15rem);
+  font-size: clamp(0.66rem, 2.35cqw, 1.15rem);
   white-space: nowrap;
   letter-spacing: -0.02em;
-  min-width: 58px;
+  min-width: 0;
 }
 
 .psd-stat-value.bet-display {
-  font-size: clamp(0.85rem, 1.45vw, 1.3rem);
+  font-size: clamp(0.72rem, 2.55cqw, 1.28rem);
   white-space: nowrap;
   color: #fbbf24;
   text-shadow: 0 0 10px rgba(245, 158, 11, 0.8), 0 2px 4px #000;
-  min-width: 54px;
+  min-width: 0;
 }
 
 .psd-ui-center-buttons {
   position: relative;
   z-index: 4;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
-  height: 100%;
+  height: 96cqh;
+  max-height: 96cqh;
 }
 
 .psd-wing-btn {
@@ -3544,7 +3568,11 @@ body {
   background: transparent;
   border: none;
   cursor: pointer;
-  width: clamp(96px, 11.5vw, 154px);
+  height: 68cqh;
+  max-height: 68cqh;
+  width: auto;
+  max-width: 14cqw;
+  aspect-ratio: 220 / 88;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3552,11 +3580,11 @@ body {
 }
 
 .psd-wing-btn.autoplay-wing {
-  margin-right: -14px;
+  margin-right: -1cqw;
 }
 
 .psd-wing-btn.maxbet-wing {
-  margin-left: -14px;
+  margin-left: -1cqw;
 }
 
 .psd-wing-btn:hover:not(:disabled) {
@@ -3570,13 +3598,14 @@ body {
 
 .wing-btn-bg {
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: contain;
   display: block;
 }
 
 .wing-btn-label {
   position: absolute;
-  height: 66%;
+  height: 62%;
   width: auto;
   pointer-events: none;
   filter: drop-shadow(0 0 6px #00ffff) drop-shadow(0 2px 4px #000);
@@ -3585,7 +3614,7 @@ body {
 .wing-btn-live-text {
   position: absolute;
   font-family: var(--font-display);
-  font-size: clamp(0.68rem, 1vw, 0.9rem);
+  font-size: clamp(0.55rem, 1.45cqw, 0.9rem);
   font-weight: 900;
   color: #39ff14;
   text-shadow: 0 0 8px #39ff14, 0 2px 4px #000;
@@ -3597,12 +3626,15 @@ body {
   background: transparent;
   border: none;
   cursor: pointer;
-  width: clamp(74px, 8.6vw, 114px);
+  height: 90cqh;
+  max-height: 90cqh;
+  width: auto;
+  max-width: none;
   aspect-ratio: 154 / 163;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 2px;
+  margin-bottom: 0;
   transition: transform 0.18s ease, filter 0.18s ease;
 }
 
@@ -3652,13 +3684,14 @@ body {
 
 .cabinet-status-pediment {
   width: 90%;
-  margin-top: -10px;
+  margin-top: 1px;
+  flex-shrink: 0;
   z-index: 15;
   display: grid;
   grid-template-columns: 190px 1fr 190px;
   align-items: center;
   gap: 12px;
-  padding: 8px 18px;
+  padding: 5px 16px;
   border-radius: 14px;
   background: linear-gradient(90deg, rgba(8, 14, 36, 0.96) 0%, rgba(20, 28, 66, 0.96) 50%, rgba(8, 14, 36, 0.96) 100%);
   border: 2px solid #fbbf24;
@@ -4715,8 +4748,9 @@ body {
     width: clamp(92px, 9.5vw, 140px);
   }
   .cabinet-status-pediment {
-    grid-template-columns: 1fr;
-    text-align: center;
+    grid-template-columns: auto 1fr auto;
+    gap: 8px;
+    padding: 3px 10px;
   }
 }
 
@@ -4740,8 +4774,9 @@ body {
 
 .cabinet-bonus-and-win-bar {
   width: 96%;
-  margin-top: -10px;
-  margin-bottom: 6px;
+  margin-top: 1px;
+  margin-bottom: 2px;
+  flex-shrink: 0;
   z-index: 16;
   display: grid;
   grid-template-columns: 1.05fr 1.35fr;
@@ -10308,8 +10343,8 @@ body {
   padding-right: var(--safe-right);
 }
 
-/* Desktop vs Mobile Header Actions Display */
-@media (min-width: 1024px) {
+/* Desktop vs Compact/Laptop/Mobile Header Actions Display */
+@media (min-width: 1641px) and (min-height: 621px) {
   .desktop-actions {
     display: flex !important;
   }
@@ -10321,17 +10356,59 @@ body {
   }
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1640px), (max-height: 620px) {
   .desktop-actions {
     display: none !important;
   }
   .mobile-quick-actions {
     display: flex !important;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+    flex-shrink: 0;
   }
   .dc-casino-topbar {
-    padding: 8px 12px;
+    padding: 4px 10px;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .dc-topbar-brand {
+    flex-shrink: 1;
+    min-width: 0;
+    gap: 8px;
+  }
+  .dc-crest-badge {
+    width: 30px;
+    height: 30px;
+    font-size: 0.9rem;
+    flex-shrink: 0;
+  }
+  .dc-casino-name {
+    font-size: 0.86rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dc-creator-tag {
+    display: none !important;
+  }
+  .dc-sweepstakes-control-center {
+    flex-shrink: 0;
+    gap: 5px;
+  }
+  .dc-pay-btn {
+    padding: 3px 8px;
+  }
+  .dc-pay-btn .pay-btn-secondary {
+    display: none;
+  }
+  .sweepstakes-mode-switch-box .mode-prize-tag {
+    display: none;
+  }
+}
+
+@media (max-width: 1120px) {
+  .mobile-quick-actions .ambient-music-widget {
+    display: none !important;
   }
 }
 
@@ -10881,12 +10958,12 @@ body {
   }
 
   /* LARGER CABINET & REELS IN PORTRAIT: Maximize tile/symbol size */
-  .reel-cabinet-box {
+  .reel-cabinet-stage-slot > .reel-cabinet-box {
     position: relative !important;
     aspect-ratio: 5 / 3.42 !important; /* Tight aspect ratio built around the 5x3 reels + top arch */
-    width: 100% !important;
-    max-width: min(98vw, calc((100dvh - 165px) * (5 / 3.42))) !important;
-    max-height: calc(100dvh - 165px) !important;
+    width: min(100cqw, calc(100cqh * (5 / 3.42))) !important;
+    max-width: 100% !important;
+    max-height: 100% !important;
     height: auto !important;
     margin: 0 auto !important;
     border-radius: 16px !important;
@@ -10897,7 +10974,7 @@ body {
       inset 0 0 16px rgba(255, 215, 0, 0.25) !important;
     overflow: hidden !important;
     background: linear-gradient(180deg, #120422 0%, #06010e 100%) !important;
-    flex-shrink: 1 !important;
+    flex-shrink: 0 !important;
   }
 
   /* Hide baked-in 2000x1350 frame side pillars so reels expand to 96% width */
@@ -11522,11 +11599,12 @@ body {
     flex-direction: column !important;
     align-items: center !important;
     justify-content: center !important;
-    width: clamp(50px, 8.2vw, 100px) !important;
-    max-width: 105px !important;
-    min-width: 48px !important;
-    height: 100% !important;
-    max-height: calc(100dvh - 40px) !important;
+    width: clamp(64px, 9vw, 125px) !important;
+    max-width: 130px !important;
+    min-width: 52px !important;
+    height: calc(100% - 8px) !important;
+    max-height: calc(100% - 8px) !important;
+    overflow: hidden !important;
     flex-shrink: 0 !important;
     z-index: 12 !important;
     cursor: pointer !important;
@@ -11545,7 +11623,7 @@ body {
   }
 
   .anubis-guardian-column .guardian-body-img {
-    max-height: clamp(135px, 64vh, 250px) !important;
+    max-height: clamp(115px, 50vh, 230px) !important;
     width: auto !important;
     max-width: 100% !important;
     object-fit: contain !important;
@@ -11651,40 +11729,44 @@ body {
   }
 
   .slot-stage-container {
-    height: calc(100dvh - 30px) !important;
-    max-height: calc(100dvh - 30px) !important;
-    padding: 0 max(3px, env(safe-area-inset-left, 3px)) 0 max(3px, env(safe-area-inset-right, 3px)) !important;
+    flex: 1 1 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: 100% !important;
+    padding: 2px max(6px, env(safe-area-inset-left, 6px)) 2px max(6px, env(safe-area-inset-right, 6px)) !important;
     margin: 0 auto !important;
     overflow: hidden !important;
     display: flex !important;
     flex-direction: row !important;
     align-items: center !important;
     justify-content: center !important;
-    gap: clamp(2px, 0.7vw, 6px) !important;
+    gap: clamp(4px, 0.9vw, 10px) !important;
     box-sizing: border-box !important;
   }
 
   .slot-cabinet-wrapper {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
     height: 100% !important;
-    max-height: calc(100dvh - 31px) !important;
-    width: min(calc((100dvh - 48px) * (1520 / 980)), calc(100vw - 2 * clamp(50px, 8.2vw, 100px) - 10px)) !important;
-    max-width: min(calc((100dvh - 48px) * (1520 / 980)), calc(100vw - 2 * clamp(50px, 8.2vw, 100px) - 10px)) !important;
-    flex: 0 0 auto !important;
+    max-height: 100% !important;
+    width: 100% !important;
+    max-width: 100% !important;
     display: flex !important;
     flex-direction: column !important;
     justify-content: center !important;
     align-items: center !important;
     margin: 0 auto !important;
-    gap: 1px !important;
+    gap: 2px !important;
   }
 
   /* LARGER CABINET, REELS & TILES IN MOBILE HORIZONTAL / LANDSCAPE VIEW */
-  .reel-cabinet-box {
+  .reel-cabinet-stage-slot > .reel-cabinet-box {
     aspect-ratio: 1520 / 980 !important;
-    width: 100% !important;
+    width: min(100cqw, calc(100cqh * (1520 / 980))) !important;
     max-width: 100% !important;
     height: auto !important;
-    max-height: calc(100dvh - 51px) !important;
+    max-height: 100% !important;
     position: relative !important;
     display: flex !important;
     align-items: center !important;
@@ -11740,21 +11822,23 @@ body {
   .psd-bottom-control-bar {
     left: 2% !important;
     right: 2% !important;
-    bottom: 1% !important;
+    bottom: 0.6% !important;
     height: 15.8% !important;
     display: grid !important;
+    align-items: center !important;
     z-index: 25 !important;
   }
 
   .psd-stat-value.coins-number {
-    font-size: clamp(0.72rem, 1.8vw, 1.15rem) !important;
+    font-size: clamp(0.62rem, 2.2cqw, 1.15rem) !important;
     white-space: nowrap !important;
   }
 
   .psd-spin-button {
-    max-height: 52px !important;
+    height: 90cqh !important;
+    max-height: 54px !important;
     width: auto !important;
-    aspect-ratio: 1 / 1 !important;
+    aspect-ratio: 154 / 163 !important;
   }
 
   /* Mega Win Video Modal Phone Landscape Tuning */
@@ -11893,43 +11977,50 @@ body {
   .slot-stage-container {
     flex: 1 1 0 !important;
     min-height: 0 !important;
-    max-height: calc(100dvh - 44px) !important;
+    max-height: 100% !important;
     overflow: hidden !important;
-    padding: 2px 8px !important;
-    gap: 6px !important;
+    padding: 4px 8px !important;
+    gap: 8px !important;
   }
 
   .anubis-guardian-column {
     display: flex !important;
-    width: clamp(82px, 10.5vw, 130px) !important;
+    width: clamp(84px, 10.5vw, 132px) !important;
+    max-height: 100% !important;
+  }
+
+  .anubis-guardian-column .guardian-body-img {
+    max-height: clamp(160px, 52vh, 300px) !important;
+    width: auto !important;
+    max-width: 100% !important;
+    object-fit: contain !important;
   }
 
   .slot-cabinet-wrapper {
     flex: 1 1 0 !important;
+    min-width: 0 !important;
     min-height: 0 !important;
     max-height: 100% !important;
-    max-width: calc((100dvh - 88px) * (2000 / 1350)) !important;
+    max-width: 100% !important;
   }
 
-  .reel-cabinet-box {
+  .reel-cabinet-stage-slot > .reel-cabinet-box {
     aspect-ratio: 2000 / 1350 !important;
-    height: 100% !important;
+    width: min(100cqw, calc(100cqh * (2000 / 1350))) !important;
+    height: auto !important;
     max-height: 100% !important;
-    width: auto !important;
     max-width: 100% !important;
   }
 
   .cabinet-bonus-and-win-bar {
-    margin: 2px auto !important;
-    height: 26px !important;
+    margin: 2px auto 0 !important;
     min-height: 26px !important;
   }
 
   .cabinet-status-pediment {
-    margin-top: 2px !important;
-    padding: 2px 8px !important;
-    height: 32px !important;
-    min-height: 32px !important;
+    margin: 2px auto 0 !important;
+    padding: 3px 10px !important;
+    min-height: 28px !important;
   }
 }
 
@@ -12001,11 +12092,14 @@ body {
   }
   .slot-cabinet-wrapper {
     flex: 1 1 0 !important;
-    max-width: min(94vw, calc((100dvh - 120px) * (2000 / 1350))) !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    max-width: 100% !important;
   }
-  .reel-cabinet-box {
+  .reel-cabinet-stage-slot > .reel-cabinet-box {
     aspect-ratio: 2000 / 1350 !important;
-    width: 100% !important;
+    width: min(100cqw, calc(100cqh * (2000 / 1350))) !important;
+    height: auto !important;
   }
   .mobile-floating-control-dock {
     display: none !important;
@@ -12038,8 +12132,8 @@ body {
   }
 }
 
-/* 3. Automotive / Android Auto Center Consoles & Ultrawide Mobile Landscape (16:9, 8:3, 21:9, 24:9) */
-@media (orientation: landscape) and (min-aspect-ratio: 18/9), (orientation: landscape) and (max-height: 520px) and (min-width: 860px) {
+/* 3. Automotive / Android Auto Center Consoles & Short Ultrawide Mobile Landscape (height <= 520px) */
+@media (orientation: landscape) and (max-height: 520px) and (min-aspect-ratio: 18/9), (orientation: landscape) and (max-height: 520px) and (min-width: 860px) {
   .casino-app-root {
     padding: 0 !important;
   }
@@ -12050,8 +12144,9 @@ body {
     padding: max(1px, env(safe-area-inset-top, 1px)) 10px 1px !important;
   }
   .slot-stage-container {
-    height: calc(100dvh - 30px) !important;
-    max-height: calc(100dvh - 30px) !important;
+    flex: 1 1 0 !important;
+    height: auto !important;
+    max-height: 100% !important;
     padding: 0 max(6px, env(safe-area-inset-right, 6px)) 0 max(6px, env(safe-area-inset-left, 6px)) !important;
     gap: 6px !important;
   }
@@ -12060,12 +12155,16 @@ body {
     width: clamp(54px, 8vw, 96px) !important;
   }
   .slot-cabinet-wrapper {
-    width: min(calc((100dvh - 48px) * (1520 / 980)), calc(100vw - 2 * clamp(54px, 8vw, 96px) - 16px)) !important;
-    max-width: min(calc((100dvh - 48px) * (1520 / 980)), calc(100vw - 2 * clamp(54px, 8vw, 96px) - 16px)) !important;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
   }
-  .reel-cabinet-box {
+  .reel-cabinet-stage-slot > .reel-cabinet-box {
     aspect-ratio: 1520 / 980 !important;
-    max-height: calc(100dvh - 50px) !important;
+    width: min(100cqw, calc(100cqh * (1520 / 980))) !important;
+    max-height: 100% !important;
     height: auto !important;
   }
   /* Automotive Touch Ergonomics: minimum 48dp touch targets */
@@ -12077,6 +12176,73 @@ body {
   .dc-action-btn {
     min-height: 28px !important;
     padding: 3px 10px !important;
+  }
+}
+
+/* Laptop / Chromebook Shorter Landscape Viewport Guard (601px - 760px tall, >= 900px wide) */
+@media (orientation: landscape) and (min-width: 900px) and (min-height: 601px) and (max-height: 760px) {
+  .slot-stage-container {
+    padding: 2px 10px !important;
+    gap: clamp(8px, 1.2vw, 14px) !important;
+  }
+  .anubis-guardian-column {
+    display: flex !important;
+    width: clamp(92px, 10.5vw, 155px) !important;
+    max-height: 100% !important;
+  }
+  .anubis-guardian-column .guardian-body-img {
+    max-height: clamp(180px, 54vh, 330px) !important;
+    width: auto !important;
+    max-width: 100% !important;
+    object-fit: contain !important;
+  }
+  .anubis-guardian-column .guardian-pedestal-plaque {
+    width: 88% !important;
+    margin-top: -16px !important;
+  }
+  .anubis-guardian-column .guardian-floor-runes {
+    display: none !important;
+  }
+  .casino-jackpots-strip {
+    height: 24px !important;
+    min-height: 22px !important;
+    margin: 0 auto !important;
+  }
+  .casino-jackpots-strip .jackpot-marquee-bar {
+    height: 24px !important;
+    min-height: 22px !important;
+  }
+  .cabinet-bonus-and-win-bar {
+    margin: 1px auto 0 !important;
+    gap: 8px !important;
+  }
+  .scarab-collector-meter {
+    padding: 3px 8px !important;
+    gap: 6px !important;
+  }
+  .meter-scarab-3d-icon {
+    width: 24px !important;
+    height: 24px !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+  }
+  .meter-gem-pip {
+    height: 6px !important;
+  }
+  .verified-win-pill {
+    padding: 4px 10px !important;
+    font-size: 0.62rem !important;
+  }
+  .cabinet-status-pediment {
+    margin: 1px auto 0 !important;
+    padding: 2px 10px !important;
+  }
+}
+
+/* Under 680px landscape height: keep bonus meter ultra-compact and hide redundant bottom status pediment so cabinet maximizes */
+@media (orientation: landscape) and (min-width: 900px) and (min-height: 601px) and (max-height: 680px) {
+  .cabinet-status-pediment {
+    display: none !important;
   }
 }
 
@@ -23156,21 +23322,20 @@ html[data-perf-tier="lite"] .pillar-neon-inlay-pulse {
    LEGAL & COMPLIANCE FOOTER — Sweepstakes Rules (AMOE) one tap away
    ========================================================================== */
 .dc-legal-footer {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 60;
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  z-index: 30;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding: 6px 12px;
-  background: rgba(8, 6, 18, 0.88);
+  padding: 4px 12px;
+  background: rgba(8, 6, 18, 0.92);
   border-top: 1px solid rgba(139, 92, 246, 0.25);
   backdrop-filter: blur(6px);
-  font-size: 0.68rem;
+  font-size: 0.64rem;
   color: #a5b4fc;
 }
 .dc-legal-brand { opacity: 0.75; letter-spacing: 0.04em; }
@@ -23182,7 +23347,7 @@ html[data-perf-tier="lite"] .pillar-neon-inlay-pulse {
   font: inherit;
   font-weight: 700;
   letter-spacing: 0.03em;
-  padding: 3px 8px;
+  padding: 2px 7px;
   border-radius: 6px;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
@@ -23194,17 +23359,16 @@ html[data-perf-tier="lite"] .pillar-neon-inlay-pulse {
   letter-spacing: 0.05em;
   white-space: nowrap;
 }
-/* Mobile: collapse to a single-row, tighter strip above the dock */
+/* Compact mobile footer strip inside app root (never overlaps controls) */
 @media (max-width: 768px) {
   .dc-legal-footer {
     gap: 6px;
-    padding: 4px 8px;
-    bottom: 64px; /* sit above the mobile dock nav */
-    font-size: 0.6rem;
+    padding: 3px 8px;
+    font-size: 0.58rem;
   }
   .dc-legal-brand { display: none; }
   .dc-legal-links button { padding: 2px 5px; }
-  .dc-legal-amoe { font-size: 0.58rem; }
+  .dc-legal-amoe { font-size: 0.56rem; }
 }
 
 /* ==========================================================================
