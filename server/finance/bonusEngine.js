@@ -1,4 +1,4 @@
-import { FREE_SPINS_CONFIG, BONUS_CONFIG, PAYLINES } from '../../src/config/slotConfig.js';
+import { FREE_SPINS_CONFIG, BLACKLIGHT_FREE_SPINS_CONFIG, BONUS_CONFIG, PAYLINES } from '../../src/config/slotConfig.js';
 import { ServerRNG } from '../engine/ServerRNG.js';
 
 const COLS = 5;
