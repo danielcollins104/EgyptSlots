@@ -117,6 +117,8 @@ export function loadConfig(env = process.env, overrides = {}) {
     // the FIRST one is the Web client ID handed to the browser. Client IDs are public; no client secret is needed.
     google: {
       clientIds: list(env.GOOGLE_CLIENT_IDS || env.GOOGLE_CLIENT_ID, []),
+      // iOS OAuth client used by the native Google Sign-In SDK in the iOS app (also accepted as an ID-token audience).
+      iosClientId: env.GOOGLE_IOS_CLIENT_ID || null,
     },
 
     // Persistent sessions: short-lived bearer access sessions + a rotating HttpOnly refresh cookie ("keep me signed in").
@@ -125,6 +127,9 @@ export function loadConfig(env = process.env, overrides = {}) {
       refreshAbsoluteDays: num(env.DC_REFRESH_ABSOLUTE_DAYS, 90),
       refreshCookieName: isProd ? '__Host-dc_rt' : 'dc_rt',
       cookieSecure: isProd,
+      // Capacitor app WebView origins (Android androidScheme=https, iOS capacitor://). Requests from these origins may
+      // opt into receiving the refresh token in the response body so the app can keep it in Keychain/Keystore.
+      nativeOrigins: list(env.DC_NATIVE_ORIGINS, ['capacitor://localhost', 'https://localhost']),
     },
 
     providers: {

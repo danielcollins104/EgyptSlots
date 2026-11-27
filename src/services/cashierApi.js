@@ -1,14 +1,27 @@
-// Thin client for the server-authoritative back office. The browser only REQUESTS actions and renders results;
+// Thin client for the server-authoritative back office. The browser / native app only REQUESTS actions and renders results;
 // it never computes balances, prices, outcomes or approvals.
 //
 // Session model (industry-standard split):
-//   - short-lived bearer ACCESS token: kept in sessionStorage (per tab, never localStorage)
-//   - long-lived REFRESH token: an HttpOnly + Secure + SameSite=Strict cookie the JS can never read; rotated on every
-//     use with server-side reuse detection. On a new tab / browser restart we silently exchange it for a new access
-//     token, so players stay signed in ("keep me signed in") without exposing a long-lived secret to scripts.
+//   - short-lived bearer ACCESS token: kept in sessionStorage (per tab / app launch, never localStorage)
+//   - long-lived REFRESH token:
+//       * Web: an HttpOnly + Secure + SameSite=Strict cookie the JS can never read
+//       * Native Android/iOS (Capacitor): encrypted in Android Keystore / iOS Keychain via capacitor-secure-storage-plugin
+//     Rotated on every use with server-side reuse detection. On a new tab / app restart we silently exchange it for a
+//     new access token, so players stay signed in ("keep me signed in") without exposing a long-lived secret in localStorage.
 
-const API_BASE = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE) || '';
+export function isNativeCapacitor() {
+  try {
+    return typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.());
+  } catch {
+    return false;
+  }
+}
+
+const ENV_API_BASE = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE) || '';
+const API_BASE = ENV_API_BASE || (isNativeCapacitor() ? 'https://oopsiwon.com' : '');
 const TOKEN_KEY = 'dc_api_session_v1';
+const NATIVE_REFRESH_KEY = 'dc_native_refresh_token_v1';
+
 // Endpoints that must never trigger the automatic refresh-and-retry loop.
 const NO_RETRY_PATHS = new Set([
   '/api/auth/login',
@@ -22,6 +35,31 @@ const NO_RETRY_PATHS = new Set([
   '/api/auth/step-up',
   '/api/auth/step-up/google',
 ]);
+
+async function getNativeRefreshToken() {
+  if (!isNativeCapacitor()) return null;
+  try {
+    const { SecureStoragePlugin } = await import('capacitor-secure-storage-plugin');
+    const res = await SecureStoragePlugin.get({ key: NATIVE_REFRESH_KEY });
+    return res?.value || null;
+  } catch {
+    return null;
+  }
+}
+
+async function setNativeRefreshToken(token) {
+  if (!isNativeCapacitor()) return;
+  try {
+    const { SecureStoragePlugin } = await import('capacitor-secure-storage-plugin');
+    if (token) {
+      await SecureStoragePlugin.set({ key: NATIVE_REFRESH_KEY, value: String(token) });
+    } else {
+      await SecureStoragePlugin.remove({ key: NATIVE_REFRESH_KEY }).catch(() => {});
+    }
+  } catch {
+    /* ignore */
+  }
+}
 
 const notifyAuthChanged = () => {
   try {
@@ -81,7 +119,7 @@ async function request(method, path, body, { idempotent = false, idempotencyKey 
   try { data = await res.json(); } catch {}
   if (!res.ok || data.success === false) {
     if (res.status === 401 && data.error?.code === 'AUTH_REQUIRED') {
-      // Access session expired: silently rotate the refresh cookie once, then replay the same request.
+      // Access session expired: silently rotate the refresh token once, then replay the same request.
       if (!retried && !NO_RETRY_PATHS.has(path) && (await refreshSession())) {
         return request(method, path, body, { idempotencyKey: idemKey }, true);
       }
@@ -94,24 +132,37 @@ async function request(method, path, body, { idempotent = false, idempotencyKey 
 
 let refreshInFlight = null;
 /**
- * Exchanges the HttpOnly refresh cookie for a fresh access session (single-flight per tab).
+ * Exchanges the HttpOnly refresh cookie (Web) or Keychain/Keystore refresh token (Native) for a fresh access session.
  * Resolves to the server payload, or null when there is no valid saved sign-in.
  */
 export function refreshSession() {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = (async () => {
     try {
+      const native = isNativeCapacitor();
+      let payload = {};
+      if (native) {
+        const storedRt = await getNativeRefreshToken();
+        if (!storedRt) return null;
+        payload = { client: 'native', refreshToken: storedRt };
+      }
       const res = await fetch(`${API_BASE}/api/auth/refresh`, {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: '{}',
+        body: JSON.stringify(payload),
         credentials: 'include',
       });
       let data = {};
       try { data = await res.json(); } catch {}
       if (res.ok && data.success !== false && data.token) {
+        if (native && data.refreshToken) {
+          await setNativeRefreshToken(data.refreshToken);
+        }
         sessionStore.set(data.token);
         return data;
+      }
+      if (native && res.status === 401) {
+        await setNativeRefreshToken(null);
       }
       return null;
     } catch {
@@ -123,7 +174,12 @@ export function refreshSession() {
   return refreshInFlight;
 }
 
-const setTokenFrom = (d) => {
+const withNativeFlag = (payload = {}) => (isNativeCapacitor() ? { ...payload, client: 'native' } : payload);
+
+const setTokenFrom = async (d) => {
+  if (isNativeCapacitor() && d?.refreshToken) {
+    await setNativeRefreshToken(d.refreshToken);
+  }
   if (d?.token) sessionStore.set(d.token);
   return d;
 };
@@ -135,24 +191,33 @@ export const api = {
     if (sessionStore.get()) return true;
     return Boolean(await refreshSession());
   },
-  async register(payload) { return setTokenFrom(await request('POST', '/api/auth/register', payload)); },
-  async login(payload) { return setTokenFrom(await request('POST', '/api/auth/login', payload)); },
+  async register(payload) { return setTokenFrom(await request('POST', '/api/auth/register', withNativeFlag(payload))); },
+  async login(payload) { return setTokenFrom(await request('POST', '/api/auth/login', withNativeFlag(payload))); },
   async logout() {
     try {
-      await request('POST', '/api/auth/logout', {});
+      const native = isNativeCapacitor();
+      const rt = native ? await getNativeRefreshToken() : null;
+      await request('POST', '/api/auth/logout', native && rt ? { client: 'native', refreshToken: rt } : {});
     } finally {
+      await setNativeRefreshToken(null);
       sessionStore.set(null);
-      // Google's sign-out hygiene: never let One Tap auto-select the account right after an explicit logout.
+      // Google's sign-out hygiene: never let One Tap / native Credential Manager auto-select right after logout.
       try { if (typeof window !== 'undefined') window.google?.accounts?.id?.disableAutoSelect?.(); } catch {}
+      if (isNativeCapacitor()) {
+        try {
+          const { SocialLogin } = await import('@capgo/capacitor-social-login');
+          await SocialLogin.logout({ provider: 'google' });
+        } catch {}
+      }
     }
   },
   stepUp: (password) => request('POST', '/api/auth/step-up', { password }),
 
-  // Sign in with Google (the server verifies Google's ID token; the browser never decides validity)
+  // Sign in with Google (the server verifies Google's ID token; the browser/app never decides validity)
   authProviders: () => request('GET', '/api/auth/providers'),
   googleNonce: () => request('POST', '/api/auth/google/nonce', {}),
-  async googleSignIn(payload) { return setTokenFrom(await request('POST', '/api/auth/google', payload)); },
-  async googleComplete(payload) { return setTokenFrom(await request('POST', '/api/auth/google/complete', payload)); },
+  async googleSignIn(payload) { return setTokenFrom(await request('POST', '/api/auth/google', withNativeFlag(payload))); },
+  async googleComplete(payload) { return setTokenFrom(await request('POST', '/api/auth/google/complete', withNativeFlag(payload))); },
   stepUpGoogle: (credential) => request('POST', '/api/auth/step-up/google', { credential }),
 
   me: () => request('GET', '/api/me'),

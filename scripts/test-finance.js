@@ -2809,13 +2809,13 @@ test('Google routes fail closed when unconfigured; providers endpoint exposes on
   const call = (m, p, body) => router.handleRequest(m, p, { 'content-type': 'application/json' }, body ? JSON.stringify(body) : '', {}, { ip: '6.6.6.6' });
   const prov = await call('GET', '/api/auth/providers');
   assert.equal(prov.status, 200);
-  assert.deepEqual(prov.body.providers.google, { enabled: false, clientId: null });
+  assert.deepEqual(prov.body.providers.google, { enabled: false, clientId: null, iosClientId: null });
   assert.equal((await call('POST', '/api/auth/google/nonce', {})).status, 503);
   assert.equal((await call('POST', '/api/auth/google', { credential: 'x'.repeat(40) })).status, 503);
 
   const g = googleEnv();
   const on = await g.req('GET', '/api/auth/providers');
-  assert.deepEqual(on.body.providers.google, { enabled: true, clientId: GOOGLE_CLIENT });
+  assert.deepEqual(on.body.providers.google, { enabled: true, clientId: GOOGLE_CLIENT, iosClientId: null });
   assert.ok(!JSON.stringify(on.body).toLowerCase().includes('secret'));
 });
 
@@ -3000,6 +3000,89 @@ test('Production cookie hardening + CSP allows Google Identity Services only whe
   assert.ok(/script-src[^;]*https:\/\/accounts\.google\.com\/gsi\/client/.test(withG));
   assert.ok(/frame-src[^;]*https:\/\/accounts\.google\.com\/gsi\//.test(withG));
   assert.ok(/connect-src[^;]*https:\/\/accounts\.google\.com\/gsi\//.test(withG));
+});
+
+test('Native Capacitor Google Sign-In (iosClientId audience) and Keychain/Keystore refresh token lifecycle', async () => {
+  const IOS_CLIENT = 'ios-native-client.apps.googleusercontent.com';
+  const kit = googleKit();
+  const f = fresh(
+    { google: { clientIds: [GOOGLE_CLIENT], iosClientId: IOS_CLIENT } },
+    { fetchImpl: kit.fetchImpl }
+  );
+  const router = new ApiRouter({ finance: f });
+  const call = (m, p, body, { origin = 'capacitor://localhost', token } = {}) =>
+    router.handleRequest(
+      m,
+      p,
+      {
+        'content-type': 'application/json',
+        ...(origin ? { origin } : {}),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body === undefined ? '' : JSON.stringify(body),
+      {},
+      { ip: '10.9.8.7' }
+    );
+
+  // 1. /api/auth/providers exposes both Web/Android clientId and iOS clientId, plus CORS allows Capacitor native origins
+  const prov = await call('GET', '/api/auth/providers', undefined, { origin: 'capacitor://localhost' });
+  assert.equal(prov.status, 200);
+  assert.equal(prov.headers['Access-Control-Allow-Origin'], 'capacitor://localhost');
+  assert.deepEqual(prov.body.providers.google, {
+    enabled: true,
+    clientId: GOOGLE_CLIENT,
+    iosClientId: IOS_CLIENT,
+  });
+
+  // 2. Native iOS Google ID token with aud=IOS_CLIENT is verified and completes registration with a body refreshToken
+  const nonceRes = await call('POST', '/api/auth/google/nonce', {});
+  const iosClaims = gClaims({ aud: IOS_CLIENT, azp: IOS_CLIENT, email: 'ios.native@gmail.com', nonce: nonceRes.body.nonce });
+  const gStep1 = await call('POST', '/api/auth/google', { credential: kit.sign(iosClaims), client: 'native' });
+  assert.equal(gStep1.status, 200);
+  assert.equal(gStep1.body.needsProfile, true);
+
+  const gStep2 = await call('POST', '/api/auth/google/complete', {
+    signupTicket: gStep1.body.signupTicket,
+    dob: '1991-06-15',
+    state: 'TX',
+    acceptTerms: true,
+    client: 'native',
+  });
+  assert.equal(gStep2.status, 200);
+  assert.ok(gStep2.body.token);
+  assert.match(gStep2.body.refreshToken, /^dcr_[0-9a-f]{64}$/);
+  assert.equal(gStep2.headers['Set-Cookie'], undefined, 'native client gets body refreshToken instead of cookie');
+
+  // 3. Web / untrusted origins NEVER receive refreshToken in JSON body even if they spoof client:"native"
+  const webSpoof = await call(
+    'POST',
+    '/api/auth/register',
+    { email: 'spoof@example.com', password: PW, dob: '1990-01-01', state: 'TX', client: 'native' },
+    { origin: 'https://evil.example' }
+  );
+  assert.equal(webSpoof.status, 200);
+  assert.equal(webSpoof.body.refreshToken, undefined, 'untrusted origin cannot extract refreshToken in body');
+  assert.ok(webSpoof.headers['Set-Cookie'], 'falls back to HttpOnly cookie');
+
+  // 4. Native Android/iOS refresh rotates the Keychain/Keystore token and logout revokes the family
+  const rot = await call('POST', '/api/auth/refresh', {
+    client: 'native',
+    refreshToken: gStep2.body.refreshToken,
+  });
+  assert.equal(rot.status, 200);
+  assert.ok(rot.body.token && rot.body.token !== gStep2.body.token);
+  assert.ok(rot.body.refreshToken && rot.body.refreshToken !== gStep2.body.refreshToken);
+
+  const out = await call('POST', '/api/auth/logout', {
+    client: 'native',
+    refreshToken: rot.body.refreshToken,
+  });
+  assert.equal(out.status, 200);
+  const afterOut = await call('POST', '/api/auth/refresh', {
+    client: 'native',
+    refreshToken: rot.body.refreshToken,
+  });
+  assert.equal(afterOut.status, 401);
 });
 
 await runAll();

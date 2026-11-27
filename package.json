@@ -35,6 +35,8 @@
     "@capacitor/android": "^8.6.0",
     "@capacitor/core": "^8.6.0",
     "@capacitor/ios": "^8.6.0",
+    "@capgo/capacitor-social-login": "^8.7.13",
+    "capacitor-secure-storage-plugin": "^0.14.2",
     "gsap": "^3.15.0",
     "lucide-react": "^0.460.0",
     "pixi.js": "^8.22.0",

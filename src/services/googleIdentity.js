@@ -1,41 +1,111 @@
-// Google Identity Services (GIS) loader: "Sign in with Google" button + One Tap, FedCM-enabled.
-// The browser only obtains Google's signed ID token and forwards it to OUR server, which verifies the signature,
-// audience, expiry and single-use nonce before any session is issued. No Google secret ever ships to the client.
+// Google Sign-In adapter for BOTH Web (Google Identity Services button + One Tap, FedCM) and
+// Native Android / iOS apps (@capgo/capacitor-social-login -> Android Credential Manager & iOS GoogleSignIn SDK).
+//
+// In both environments the client only obtains Google's signed ID token (`credential` / `idToken`) bound to a
+// single-use server nonce and forwards it to OUR backend, which verifies the RS256 signature, audience, expiry
+// and nonce before any session is issued. No Google secret ever ships to the client.
 
-import { api } from './cashierApi';
+import { api, isNativeCapacitor } from './cashierApi';
 
 const GSI_SRC = 'https://accounts.google.com/gsi/client';
 let loadPromise = null;
-let clientIdPromise = null;
+let configPromise = null;
+let nativeInitKey = null;
 
-/**
- * Google blocks OAuth inside embedded WebViews (Capacitor/Electron) and on non-http(s) origins,
- * so the button is only offered where it can actually work.
- */
-export function isGoogleSignInSupported() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
-  if (!/^https?:$/.test(window.location?.protocol || '')) return false;
+export function getCapacitorPlatform() {
   try {
-    if (window.Capacitor?.isNativePlatform?.()) return false;
+    return (typeof window !== 'undefined' && window.Capacitor?.getPlatform?.()) || 'web';
   } catch {
-    /* ignore */
+    return 'web';
   }
+}
+
+export function isWebGoogleSignInSupported() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  if (isNativeCapacitor()) return false;
+  if (!/^https?:$/.test(window.location?.protocol || '')) return false;
   if (/\bElectron\//.test(navigator.userAgent || '')) return false;
   return true;
 }
 
-/** Resolves the public Web OAuth client ID configured on the server (null when Google sign-in is off). */
-export function getGoogleClientId() {
-  if (!clientIdPromise) {
-    clientIdPromise = api
+export function isGoogleSignInSupported() {
+  return isNativeCapacitor() || isWebGoogleSignInSupported();
+}
+
+/**
+ * Resolves the public OAuth client IDs configured on the server:
+ *   `{ enabled, clientId (Web / Android webClientId), iosClientId }`
+ */
+export function getGoogleProviderConfig() {
+  if (!configPromise) {
+    configPromise = api
       .authProviders()
-      .then((d) => (d?.providers?.google?.enabled && d.providers.google.clientId ? String(d.providers.google.clientId) : null))
+      .then((d) => {
+        const g = d?.providers?.google;
+        if (!g?.enabled || !g.clientId) return null;
+        return {
+          clientId: String(g.clientId),
+          iosClientId: g.iosClientId ? String(g.iosClientId) : null,
+        };
+      })
       .catch(() => {
-        clientIdPromise = null; // retry next time (transient network error)
+        configPromise = null; // retry next time on transient network error
         return null;
       });
   }
-  return clientIdPromise;
+  return configPromise;
+}
+
+export async function getGoogleClientId() {
+  const cfg = await getGoogleProviderConfig();
+  return cfg?.clientId || null;
+}
+
+/**
+ * Native Android (Google Credential Manager) & iOS (GoogleSignIn SDK) one-tap login via @capgo/capacitor-social-login.
+ * Binds a fresh single-use server nonce into Google's ID token and returns the signed `idToken`.
+ */
+export async function triggerNativeGoogleSignIn() {
+  const cfg = await getGoogleProviderConfig();
+  if (!cfg?.clientId) throw new Error('Google sign-in is not configured on the server.');
+  const platform = getCapacitorPlatform();
+  if (platform === 'ios' && !cfg.iosClientId) {
+    throw new Error('iOS Google sign-in requires GOOGLE_IOS_CLIENT_ID to be configured.');
+  }
+
+  const { SocialLogin } = await import('@capgo/capacitor-social-login');
+  const initKey = `${cfg.clientId}|${cfg.iosClientId || ''}`;
+  if (nativeInitKey !== initKey) {
+    await SocialLogin.initialize({
+      google: {
+        webClientId: cfg.clientId,
+        ...(cfg.iosClientId
+          ? { iOSClientId: cfg.iosClientId, iOSServerClientId: cfg.clientId }
+          : {}),
+        mode: 'online',
+        // Avoid AuthorizationClient hang on stock Capacitor BridgeActivity; we only need the signed idToken.
+        skipAuthOnlyAuthorizationAfterSignIn: true,
+      },
+    });
+    nativeInitKey = initKey;
+  }
+
+  const { nonce } = await api.googleNonce();
+  // Note: On stock Capacitor BridgeActivity on Android, passing custom `scopes` throws at runtime
+  // because `email` and `profile` are included automatically by Credential Manager.
+  const res = await SocialLogin.login({
+    provider: 'google',
+    options: {
+      nonce,
+      filterByAuthorizedAccounts: false,
+    },
+  });
+
+  const idToken = res?.result?.idToken;
+  if (!idToken) {
+    throw new Error('Google sign-in did not return an ID token.');
+  }
+  return idToken;
 }
 
 export function loadGoogleIdentity() {
@@ -62,8 +132,7 @@ export function loadGoogleIdentity() {
 }
 
 /**
- * (Re)initialises GIS with a fresh single-use server nonce. GIS keeps one global config, so the latest call wins;
- * we re-initialise after every attempt because each nonce can only be redeemed once.
+ * (Re)initialises Web GIS with a fresh single-use server nonce.
  */
 export async function initGoogleIdentity({ clientId, nonce, onCredential }) {
   const gsi = await loadGoogleIdentity();

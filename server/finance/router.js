@@ -73,7 +73,7 @@ export class FinanceApiRouter {
 
   _cors(headers) {
     const origin = headers.origin || headers.Origin;
-    const allowed = this.f.config.corsOrigins;
+    const allowed = [...this.f.config.corsOrigins, ...(this.f.config.session?.nativeOrigins || [])];
     const out = { ...SECURITY_HEADERS, Vary: 'Origin' };
     if (origin && allowed.includes(origin)) {
       out['Access-Control-Allow-Origin'] = origin;
@@ -142,6 +142,9 @@ export class FinanceApiRouter {
         f: this.f, params, query, body: json, rawBody, headers: h, ip, token, cookies,
         userAgent: h['user-agent'] || null,
         idem: h['idempotency-key'] || json.idempotencyKey,
+        // Native app (Capacitor WebView origin) that explicitly asked to keep its refresh token in OS secure storage.
+        // Browsers cannot forge Origin, so script on the website can never switch itself into this mode.
+        nativeClient: json.client === 'native' && (this.f.config.session?.nativeOrigins || []).includes(h.origin),
         refreshCookieValue: cookies[this.f.config.session?.refreshCookieName || 'dc_rt'] || null,
         setRefreshCookie: (refresh) => {
           if (!refresh?.refreshToken) return;
@@ -150,6 +153,14 @@ export class FinanceApiRouter {
         },
         clearRefreshCookie: () => { cookieOut = this._refreshCookie(null); },
       };
+      // Delivers a refresh token: HttpOnly cookie for browsers, response body for native apps (stored in Keychain/Keystore).
+      ctxObj.deliverRefresh = (refresh, out) => {
+        if (!refresh?.refreshToken) return out;
+        if (ctxObj.nativeClient) return { ...out, refreshToken: refresh.refreshToken, refreshExpiresAt: refresh.refreshExpiresAt };
+        ctxObj.setRefreshCookie(refresh);
+        return out;
+      };
+      ctxObj.presentedRefreshToken = ctxObj.nativeClient && typeof json.refreshToken === 'string' ? json.refreshToken : ctxObj.refreshCookieValue;
       const edgeGeo = extractEdgeGeo({ ctxGeo: ctx.geo, headers: h, trustProxy: Boolean(this.f.config.trustProxy) });
       if (route.opts.auth) {
         const a = this.f.accounts.authenticate(token, route.opts.role || null);
@@ -189,10 +200,11 @@ export class FinanceApiRouter {
 
     /** Issues the persistent refresh cookie for players who chose "keep me signed in" (the default). */
     const finishLogin = (c, out) => {
+      let result = { ...out, geo: c.f.accounts.getJurisdictionStatus(out.user, c.geo) };
       if (out?.token && out.user?.role === 'PLAYER' && c.body.remember !== false) {
-        c.setRefreshCookie(c.f.accounts.issueRefreshToken(out.user.id, { ip: c.ip, userAgent: c.userAgent }));
+        result = c.deliverRefresh(c.f.accounts.issueRefreshToken(out.user.id, { ip: c.ip, userAgent: c.userAgent }), result);
       }
-      return { ...out, geo: c.f.accounts.getJurisdictionStatus(out.user, c.geo) };
+      return result;
     };
     /** Verifies a Google credential server-side and burns its single-use nonce. */
     const verifyGoogle = async (c) => {
@@ -225,21 +237,20 @@ export class FinanceApiRouter {
     // Auth
     this._r('POST', '/api/auth/register', { limit: 'auth' }, (c) => finishLogin(c, c.f.accounts.register(c.body, c.ip)));
     this._r('POST', '/api/auth/login', { limit: 'auth' }, (c) => finishLogin(c, c.f.accounts.login(c.body, c.ip)));
-    this._r('POST', '/api/auth/logout', { optionalAuth: true }, ({ f, token, refreshCookieValue, clearRefreshCookie }) => {
+    this._r('POST', '/api/auth/logout', { optionalAuth: true }, ({ f, token, presentedRefreshToken, clearRefreshCookie }) => {
       if (token) f.accounts.logout(token);
-      if (refreshCookieValue) f.accounts.revokeRefreshToken(refreshCookieValue);
+      if (presentedRefreshToken) f.accounts.revokeRefreshToken(presentedRefreshToken);
       clearRefreshCookie();
       return {};
     });
     this._r('POST', '/api/auth/step-up', { ...P, limit: 'auth' }, ({ f, token, body }) => f.accounts.stepUp(token, body.password));
 
-    // Persistent sessions: rotate the HttpOnly refresh cookie -> fresh short-lived access session.
+    // Persistent sessions: rotate the refresh token (HttpOnly cookie on web, Keychain/Keystore on native) -> fresh access session.
     this._r('POST', '/api/auth/refresh', { limit: 'refresh', requireJson: true, refresh: true }, (c) => {
-      if (!c.refreshCookieValue) throw new AppError(401, 'REFRESH_MISSING', 'No saved sign-in on this device.');
-      const out = c.f.accounts.rotateRefreshToken(c.refreshCookieValue, { ip: c.ip, userAgent: c.userAgent });
-      if (out.refresh) c.setRefreshCookie(out.refresh);
-      const { refresh: _omit, ...rest } = out;
-      return { ...rest, geo: c.f.accounts.getJurisdictionStatus(out.user, c.geo) };
+      if (!c.presentedRefreshToken) throw new AppError(401, 'REFRESH_MISSING', 'No saved sign-in on this device.');
+      const out = c.f.accounts.rotateRefreshToken(c.presentedRefreshToken, { ip: c.ip, userAgent: c.userAgent });
+      const { refresh, ...rest } = out;
+      return c.deliverRefresh(refresh, { ...rest, geo: c.f.accounts.getJurisdictionStatus(out.user, c.geo) });
     });
 
     // Sign in with Google (Google Identity Services button + One Tap). The browser only forwards Google's credential.

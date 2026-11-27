@@ -29,6 +29,10 @@ export function createFinanceWithDb({ db, env = {}, config: configOverrides = {}
   const spins = new SpinService({ db, ledger, accounts, audit, missions, config });
   const squareCatalog = createSquareCatalog({ config, fetchImpl, audit });
   const admin = new AdminService({ db, ledger, audit, accounts, payments, redemptions, gateway, config, squareCatalog, nowpaymentsPayouts });
-  const google = new GoogleIdTokenVerifier({ clientIds: config.google?.clientIds || [], fetchImpl });
+  const google = new GoogleIdTokenVerifier({
+    clientIds: [...(config.google?.clientIds || []), ...(config.google?.iosClientId ? [config.google.iosClientId] : [])],
+    iosClientId: config.google?.iosClientId || null,
+    fetchImpl,
+  });
   return { config, db, ledger, audit, accounts, payments, gateway, redemptions, missions, spins, admin, squareCatalog, nowpaymentsPayouts, google };
 }

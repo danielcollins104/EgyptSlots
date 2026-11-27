@@ -51,8 +51,9 @@ function maxAgeMs(cacheControl) {
 }
 
 export class GoogleIdTokenVerifier {
-  constructor({ clientIds = [], fetchImpl, jwksUrl = GOOGLE_JWKS_URL, now = () => Date.now() } = {}) {
+  constructor({ clientIds = [], iosClientId = null, fetchImpl, jwksUrl = GOOGLE_JWKS_URL, now = () => Date.now() } = {}) {
     this.clientIds = [...new Set((clientIds || []).map((c) => String(c).trim()).filter(Boolean))];
+    this.iosClientId = iosClientId ? String(iosClientId).trim() : null;
     this.fetchImpl = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     this.jwksUrl = jwksUrl;
     this.now = now;
@@ -64,9 +65,13 @@ export class GoogleIdTokenVerifier {
     return this.clientIds.length > 0;
   }
 
-  /** Public, non-secret configuration for the browser (the web OAuth client ID is designed to be public). */
+  /** Public, non-secret configuration for the browser / native apps (OAuth client IDs are designed to be public). */
   publicConfig() {
-    return { enabled: this.enabled, clientId: this.enabled ? this.clientIds[0] : null };
+    return {
+      enabled: this.enabled,
+      clientId: this.enabled ? this.clientIds[0] : null,
+      iosClientId: this.enabled ? this.iosClientId : null,
+    };
   }
 
   async _loadKeys(force = false) {
