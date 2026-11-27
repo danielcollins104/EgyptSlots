@@ -369,4 +369,53 @@ CREATE TABLE IF NOT EXISTS geo_checks (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_geo_checks_user ON geo_checks(user_id, updated_at);
+
+-- Federated identities (Sign in with Google). Keyed by the provider's stable subject ID, never by email.
+CREATE TABLE IF NOT EXISTS user_identities (
+  provider TEXT NOT NULL CHECK (provider IN ('google')),
+  subject TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  email TEXT,
+  created_at TEXT NOT NULL,
+  last_login_at TEXT,
+  PRIMARY KEY (provider, subject)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_identities_user_provider ON user_identities(user_id, provider);
+
+-- Single-use, short-lived nonces bound into Google ID tokens (replay protection).
+CREATE TABLE IF NOT EXISTS auth_nonces (
+  nonce_hash TEXT PRIMARY KEY,
+  purpose TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+-- Single-use tickets that carry a VERIFIED Google identity into profile completion (age/state) or password linking.
+CREATE TABLE IF NOT EXISTS oauth_tickets (
+  ticket_hash TEXT PRIMARY KEY,
+  purpose TEXT NOT NULL CHECK (purpose IN ('signup','link')),
+  provider TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  email TEXT NOT NULL,
+  name TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+-- Persistent "keep me signed in" refresh tokens (hashed, rotated on every use, reuse-detected per family).
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+  token_hash TEXT PRIMARY KEY,
+  family_id TEXT NOT NULL,
+  family_created_at TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT,
+  rotated_at TEXT,
+  replaced_by_hash TEXT,
+  ip TEXT,
+  user_agent TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_family ON refresh_tokens(family_id);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user ON refresh_tokens(user_id);
 `;

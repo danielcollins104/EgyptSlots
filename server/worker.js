@@ -83,6 +83,11 @@ export class FinanceLedgerDO extends DurableObject {
       console.error('[DO alarm expireStale]', e?.message || e);
     }
     try {
+      this.finance?.accounts?.purgeExpiredAuthArtifacts();
+    } catch (e) {
+      console.error('[DO alarm purgeAuth]', e?.message || e);
+    }
+    try {
       await this.ctx.storage.setAlarm(Date.now() + ALARM_INTERVAL_MS);
     } catch (e) {
       console.error('[DO alarm reschedule]', e?.message || e);

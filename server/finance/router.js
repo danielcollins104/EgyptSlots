@@ -36,6 +36,21 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
+/** Minimal RFC 6265 cookie-header parser (first occurrence wins). */
+export function parseCookies(header) {
+  const out = {};
+  for (const part of String(header || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i <= 0) continue;
+    const k = part.slice(0, i).trim();
+    if (!k || k in out) continue;
+    let v = part.slice(i + 1).trim();
+    if (v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1);
+    try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
+  }
+  return out;
+}
+
 /**
  * Runtime-agnostic HTTP API router for the server-authoritative casino back office.
  * Zero `node:sqlite`, `node:fs`, or legacy SecurityServer imports — runs identically
@@ -62,11 +77,21 @@ export class FinanceApiRouter {
     const out = { ...SECURITY_HEADERS, Vary: 'Origin' };
     if (origin && allowed.includes(origin)) {
       out['Access-Control-Allow-Origin'] = origin;
+      out['Access-Control-Allow-Credentials'] = 'true';
       out['Access-Control-Allow-Methods'] = 'GET, POST, DELETE, OPTIONS';
       out['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, Idempotency-Key';
       out['Access-Control-Max-Age'] = '600';
     }
     return out;
+  }
+
+  /** Serialises the HttpOnly refresh cookie. `value === null` clears it. */
+  _refreshCookie(value, maxAgeSeconds = 0) {
+    const s = this.f.config.session || {};
+    const name = s.refreshCookieName || 'dc_rt';
+    const parts = [`${name}=${value === null ? '' : value}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${value === null ? 0 : Math.max(0, Math.floor(maxAgeSeconds))}`];
+    if (s.cookieSecure) parts.push('Secure');
+    return parts.join('; ');
   }
 
   async handleRequest(method, rawPath, headers = {}, body = '', _env = {}, ctx = {}) {
@@ -76,11 +101,14 @@ export class FinanceApiRouter {
     const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
     const outHeaders = this._cors(h);
     const ip = ctx.ip || 'unknown';
-    const reply = (status, payload) => ({ status, headers: outHeaders, body: payload });
+    let cookieOut = null;
+    const withCookie = (hdrs) => (cookieOut ? { ...hdrs, 'Set-Cookie': cookieOut } : hdrs);
+    const reply = (status, payload) => ({ status, headers: withCookie(outHeaders), body: payload });
     if (method === 'OPTIONS') return { status: 204, headers: outHeaders, body: null };
+    let route = null;
 
     try {
-      const route = this.routes.find((r) => r.method === method && r.re.test(path));
+      route = this.routes.find((r) => r.method === method && r.re.test(path));
       if (!route) {
         if (LEGACY_BLOCKED.has(path) || !this.fallback) {
           return reply(404, { success: false, error: { code: 'NOT_FOUND', message: 'Not found.' } });
@@ -89,11 +117,15 @@ export class FinanceApiRouter {
       }
 
       const cls = route.opts.limit || 'general';
-      const [limit, win] = { auth: [10, 60000], webhook: [300, 60000], spin: [8, 1000], general: [180, 60000] }[cls];
+      const [limit, win] = { auth: [10, 60000], refresh: [30, 60000], webhook: [300, 60000], spin: [8, 1000], general: [180, 60000] }[cls];
       if (!this.limiter.hit(`${cls}:${ip}`, limit, win)) throw new AppError(429, 'RATE_LIMITED', 'Too many requests.');
 
       const rawBody = typeof body === 'string' ? body : JSON.stringify(body || {});
       let json = {};
+      // Cookie-authenticated routes always require JSON so cross-site form posts are impossible (forces CORS preflight).
+      if (route.opts.requireJson && !String(h['content-type'] || '').toLowerCase().startsWith('application/json')) {
+        throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE', 'JSON required.');
+      }
       if (method === 'POST' && !route.opts.raw && rawBody.length > 0) {
         if (!String(h['content-type'] || '').toLowerCase().startsWith('application/json')) throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE', 'JSON required.');
         try { json = JSON.parse(rawBody); } catch { throw bad('INVALID_JSON', 'Malformed JSON.'); }
@@ -104,8 +136,20 @@ export class FinanceApiRouter {
       const params = Object.fromEntries(route.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
       const authz = String(h.authorization || '');
       const token = authz.startsWith('Bearer ') ? authz.slice(7).trim() : null;
+      const cookies = parseCookies(h.cookie);
 
-      const ctxObj = { f: this.f, params, query, body: json, rawBody, headers: h, ip, token, idem: h['idempotency-key'] || json.idempotencyKey };
+      const ctxObj = {
+        f: this.f, params, query, body: json, rawBody, headers: h, ip, token, cookies,
+        userAgent: h['user-agent'] || null,
+        idem: h['idempotency-key'] || json.idempotencyKey,
+        refreshCookieValue: cookies[this.f.config.session?.refreshCookieName || 'dc_rt'] || null,
+        setRefreshCookie: (refresh) => {
+          if (!refresh?.refreshToken) return;
+          const secs = (Date.parse(refresh.refreshExpiresAt) - Date.now()) / 1000;
+          cookieOut = this._refreshCookie(refresh.refreshToken, secs);
+        },
+        clearRefreshCookie: () => { cookieOut = this._refreshCookie(null); },
+      };
       const edgeGeo = extractEdgeGeo({ ctxGeo: ctx.geo, headers: h, trustProxy: Boolean(this.f.config.trustProxy) });
       if (route.opts.auth) {
         const a = this.f.accounts.authenticate(token, route.opts.role || null);
@@ -126,8 +170,10 @@ export class FinanceApiRouter {
       const data = await route.handler(ctxObj);
       return reply(200, { success: true, ...data });
     } catch (e) {
+      // A dead/stolen refresh token must not linger in the browser.
+      if (route?.opts?.refresh && e instanceof AppError && e.status === 401) cookieOut = this._refreshCookie(null);
       if (e instanceof AppError) {
-        return { status: e.status, headers: outHeaders, body: { success: false, error: { code: e.code, message: e.message } } };
+        return { status: e.status, headers: withCookie(outHeaders), body: { success: false, error: { code: e.code, message: e.message } } };
       }
       console.error(`[API ERROR] ${method} ${path}:`, e?.stack || e);
       return { status: 500, headers: outHeaders, body: { success: false, error: { code: 'INTERNAL', message: 'Internal error.' } } };
@@ -140,6 +186,22 @@ export class FinanceApiRouter {
     const F = { auth: true, role: 'FINANCE' };
     const FS = { auth: true, role: 'FINANCE', stepUp: true };
     const AS = { auth: true, role: 'ADMIN', stepUp: true };
+
+    /** Issues the persistent refresh cookie for players who chose "keep me signed in" (the default). */
+    const finishLogin = (c, out) => {
+      if (out?.token && out.user?.role === 'PLAYER' && c.body.remember !== false) {
+        c.setRefreshCookie(c.f.accounts.issueRefreshToken(out.user.id, { ip: c.ip, userAgent: c.userAgent }));
+      }
+      return { ...out, geo: c.f.accounts.getJurisdictionStatus(out.user, c.geo) };
+    };
+    /** Verifies a Google credential server-side and burns its single-use nonce. */
+    const verifyGoogle = async (c) => {
+      const claims = await c.f.google.verify(c.body.credential);
+      if (!c.f.accounts.consumeAuthNonce(claims.nonce, 'google')) {
+        throw new AppError(401, 'GOOGLE_NONCE_INVALID', 'Google sign-in expired. Please try again.');
+      }
+      return claims;
+    };
 
     this._r('GET', '/api/health', {}, () => ({ status: 'healthy', version: '4.1.0-ledger' }));
 
@@ -161,16 +223,38 @@ export class FinanceApiRouter {
     );
 
     // Auth
-    this._r('POST', '/api/auth/register', { limit: 'auth' }, ({ f, body, ip, geo }) => {
-      const out = f.accounts.register(body, ip);
-      return { ...out, geo: f.accounts.getJurisdictionStatus(out.user, geo) };
+    this._r('POST', '/api/auth/register', { limit: 'auth' }, (c) => finishLogin(c, c.f.accounts.register(c.body, c.ip)));
+    this._r('POST', '/api/auth/login', { limit: 'auth' }, (c) => finishLogin(c, c.f.accounts.login(c.body, c.ip)));
+    this._r('POST', '/api/auth/logout', { optionalAuth: true }, ({ f, token, refreshCookieValue, clearRefreshCookie }) => {
+      if (token) f.accounts.logout(token);
+      if (refreshCookieValue) f.accounts.revokeRefreshToken(refreshCookieValue);
+      clearRefreshCookie();
+      return {};
     });
-    this._r('POST', '/api/auth/login', { limit: 'auth' }, ({ f, body, ip, geo }) => {
-      const out = f.accounts.login(body, ip);
-      return { ...out, geo: f.accounts.getJurisdictionStatus(out.user, geo) };
-    });
-    this._r('POST', '/api/auth/logout', P, ({ f, token }) => { f.accounts.logout(token); return {}; });
     this._r('POST', '/api/auth/step-up', { ...P, limit: 'auth' }, ({ f, token, body }) => f.accounts.stepUp(token, body.password));
+
+    // Persistent sessions: rotate the HttpOnly refresh cookie -> fresh short-lived access session.
+    this._r('POST', '/api/auth/refresh', { limit: 'refresh', requireJson: true, refresh: true }, (c) => {
+      if (!c.refreshCookieValue) throw new AppError(401, 'REFRESH_MISSING', 'No saved sign-in on this device.');
+      const out = c.f.accounts.rotateRefreshToken(c.refreshCookieValue, { ip: c.ip, userAgent: c.userAgent });
+      if (out.refresh) c.setRefreshCookie(out.refresh);
+      const { refresh: _omit, ...rest } = out;
+      return { ...rest, geo: c.f.accounts.getJurisdictionStatus(out.user, c.geo) };
+    });
+
+    // Sign in with Google (Google Identity Services button + One Tap). The browser only forwards Google's credential.
+    this._r('GET', '/api/auth/providers', {}, ({ f }) => ({ providers: { google: f.google.publicConfig() }, persistentSessions: true }));
+    this._r('POST', '/api/auth/google/nonce', { limit: 'refresh' }, ({ f }) => {
+      if (!f.google.enabled) throw new AppError(503, 'GOOGLE_DISABLED', 'Google sign-in is not configured.');
+      return f.accounts.issueAuthNonce('google');
+    });
+    this._r('POST', '/api/auth/google', { limit: 'auth' }, async (c) => {
+      const claims = await verifyGoogle(c);
+      const out = c.f.accounts.googleSignIn(claims, c.ip);
+      return out.token ? finishLogin(c, out) : out;
+    });
+    this._r('POST', '/api/auth/google/complete', { limit: 'auth' }, (c) => finishLogin(c, c.f.accounts.completeGoogleSignup(c.body, c.ip)));
+    this._r('POST', '/api/auth/step-up/google', { ...P, limit: 'auth' }, async (c) => c.f.accounts.stepUpWithGoogle(c.session, c.user, await verifyGoogle(c)));
     this._r('GET', '/api/me', P, ({ f, user, geo }) => {
       const geoStatus = f.accounts.getJurisdictionStatus(user, geo);
       return {

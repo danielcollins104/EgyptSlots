@@ -7,9 +7,11 @@ import {
   Crown,
   Gift,
   ShieldCheck,
+  Info,
 } from 'lucide-react';
 import { api, ApiError } from '../services/cashierApi';
 import { soundEngine } from '../audio/soundEngine';
+import GoogleSignInButton from './GoogleSignInButton';
 
 const US_STATES =
   'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(
@@ -19,7 +21,8 @@ const DEFAULT_BLOCKED_STATES = ['WA', 'ID', 'MI', 'NV', 'MT', 'CT', 'NY', 'NJ', 
 
 /**
  * Real server-backed Player Authentication Modal.
- * Authenticates strictly against POST /api/auth/login and POST /api/auth/register.
+ * Authenticates strictly against the server (/api/auth/login, /api/auth/register, /api/auth/google*).
+ * "Continue with Google" forwards Google's signed ID token to the server, which verifies it before any session exists.
  * Never mints localStorage identities, balances, or guest tokens.
  */
 export default function AuthModal({
@@ -29,7 +32,7 @@ export default function AuthModal({
   reason = 'spin_required',
   entertainmentOnly = true,
 }) {
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
+  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register' | 'google_complete'
   const [nameInput, setNameInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
@@ -38,14 +41,20 @@ export default function AuthModal({
   const [blockedStates, setBlockedStates] = useState(DEFAULT_BLOCKED_STATES);
   const [stateRestricted, setStateRestricted] = useState(false);
   const [agreeTerms, setAgreeTerms] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
   const [successUser, setSuccessUser] = useState(null);
+  const [googleSignup, setGoogleSignup] = useState(null); // { ticket, email }
+  const [linkTicket, setLinkTicket] = useState(null);
+  const [googleResetKey, setGoogleResetKey] = useState(0);
   const stateSelectRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg('');
+    setInfoMsg('');
     setStateRestricted(false);
     setSuccessUser(null);
     let live = true;
@@ -70,6 +79,59 @@ export default function AuthModal({
     onClose?.();
   };
 
+  const switchMode = (mode) => {
+    setAuthMode(mode);
+    setErrorMsg('');
+    setInfoMsg('');
+    if (mode !== 'google_complete') setGoogleSignup(null);
+  };
+
+  const finishSuccess = async (authRes) => {
+    // Hydrate authoritative user + server wallet balance immediately
+    const me = await api.me();
+    setSuccessUser(me.user || authRes.user);
+    soundEngine.playBigWinCelebration?.('mini');
+    setTimeout(() => {
+      onLoginSuccess?.(me);
+      onClose?.();
+      setSuccessUser(null);
+    }, 650);
+  };
+
+  const handleGoogleCredential = async (credential) => {
+    soundEngine.playButtonClick(700);
+    setLoading(true);
+    setErrorMsg('');
+    setInfoMsg('');
+    try {
+      const res = await api.googleSignIn({ credential, remember: rememberMe });
+      if (res.needsProfile) {
+        setGoogleSignup({ ticket: res.signupTicket, email: res.profile?.email || '' });
+        setNameInput(res.profile?.name || '');
+        setAgreeTerms(false);
+        setAuthMode('google_complete');
+        setInfoMsg('Google verified your email. Add your date of birth and state to finish creating your free account.');
+        return;
+      }
+      if (res.needsLink) {
+        setLinkTicket(res.linkTicket);
+        setEmailInput(res.email || '');
+        setPasswordInput('');
+        setAuthMode('login');
+        setInfoMsg(
+          `An account already exists for ${res.email}. Enter its password once to link Google - after that it's one click.`
+        );
+        return;
+      }
+      await finishSuccess(res);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : err?.message || 'Google sign-in failed. Please try again.');
+    } finally {
+      setLoading(false);
+      setGoogleResetKey((k) => k + 1); // fresh single-use nonce for any further attempt
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     soundEngine.playButtonClick(700);
@@ -78,7 +140,7 @@ export default function AuthModal({
 
     try {
       let authRes;
-      if (authMode === 'register') {
+      if (authMode === 'register' || authMode === 'google_complete') {
         if (!agreeTerms) {
           throw new ApiError(
             400,
@@ -88,30 +150,35 @@ export default function AuthModal({
               : 'Please confirm you are 18+ and accept the Terms, Privacy Policy, and Official Rules.'
           );
         }
+      }
+      if (authMode === 'google_complete') {
+        authRes = await api.googleComplete({
+          signupTicket: googleSignup?.ticket,
+          name: nameInput.trim() || undefined,
+          dob: dobInput,
+          state: stateInput,
+          acceptTerms: true,
+          remember: rememberMe,
+        });
+      } else if (authMode === 'register') {
         authRes = await api.register({
           email: emailInput.trim(),
           password: passwordInput,
           name: nameInput.trim() || undefined,
           dob: dobInput,
           state: stateInput,
+          remember: rememberMe,
         });
       } else {
         authRes = await api.login({
           email: emailInput.trim(),
           password: passwordInput,
+          remember: rememberMe,
+          ...(linkTicket ? { linkTicket } : {}),
         });
+        setLinkTicket(null);
       }
-
-      // Hydrate authoritative user + server wallet balance immediately
-      const me = await api.me();
-      setSuccessUser(me.user || authRes.user);
-      soundEngine.playBigWinCelebration?.('mini');
-
-      setTimeout(() => {
-        onLoginSuccess?.(me);
-        onClose?.();
-        setSuccessUser(null);
-      }, 650);
+      await finishSuccess(authRes);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'RESTRICTED_JURISDICTION') {
         setStateRestricted(true);
@@ -119,6 +186,9 @@ export default function AuthModal({
           `${stateInput || 'That state'} is not currently supported. Please pick a different eligible US state below.`
         );
         setTimeout(() => stateSelectRef.current?.focus(), 0);
+      } else if (err instanceof ApiError && err.code === 'SIGNUP_TICKET_INVALID') {
+        switchMode('login');
+        setErrorMsg(err.message);
       } else {
         setErrorMsg(
           err instanceof ApiError
@@ -132,13 +202,18 @@ export default function AuthModal({
   };
 
   const subtitle =
-    reason === 'sc_spin' || reason === 'sc_toggle'
+    authMode === 'google_complete'
+      ? 'One last step to finish your Google sign-up'
+      : reason === 'sc_spin' || reason === 'sc_toggle'
       ? entertainmentOnly
         ? 'Sign in to access your server-verified Gold Coins wallet'
         : 'Sign in or create a free account for server-verified play'
       : reason === 'spin_required'
       ? 'Sign in or create a free account to spin with your server-verified wallet'
       : 'Sign in or create your secure server-backed account';
+
+  const needsProfileFields = authMode === 'register' || authMode === 'google_complete';
+  const showGoogle = authMode !== 'google_complete';
 
   return (
     <div
@@ -156,7 +231,11 @@ export default function AuthModal({
             </div>
             <div>
               <h2 className="sc-cashier-title">
-                {authMode === 'register' ? 'CREATE FREE ACCOUNT' : 'PLAYER SIGN IN'}
+                {authMode === 'register'
+                  ? 'CREATE FREE ACCOUNT'
+                  : authMode === 'google_complete'
+                  ? 'FINISH SIGN-UP'
+                  : 'PLAYER SIGN IN'}
               </h2>
               <p className="sc-cashier-subtitle">{subtitle}</p>
             </div>
@@ -181,15 +260,17 @@ export default function AuthModal({
             </div>
           ) : (
             <>
-              <div className="sc-auth-bonus-banner">
-                <Gift size={18} className="sc-emerald-icon" />
-                <div>
-                  <strong>FREE SERVER-VERIFIED WELCOME BONUS</strong>
-                  <span>
-                    New accounts receive 10,000 Gold Coins in the secure ledger + daily free coins
-                  </span>
+              {authMode !== 'google_complete' && (
+                <div className="sc-auth-bonus-banner">
+                  <Gift size={18} className="sc-emerald-icon" />
+                  <div>
+                    <strong>FREE SERVER-VERIFIED WELCOME BONUS</strong>
+                    <span>
+                      New accounts receive 10,000 Gold Coins in the secure ledger + daily free coins
+                    </span>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {errorMsg && (
                 <div className="sc-error-banner" role="alert">
@@ -198,33 +279,73 @@ export default function AuthModal({
                 </div>
               )}
 
-              <div className="sc-auth-mode-tabs">
-                <button
-                  type="button"
-                  className={`sc-auth-mode-tab ${authMode === 'login' ? 'active' : ''}`}
-                  onClick={() => {
-                    setAuthMode('login');
-                    setErrorMsg('');
+              {infoMsg && !errorMsg && (
+                <div
+                  role="status"
+                  style={{
+                    display: 'flex',
+                    gap: 8,
+                    alignItems: 'flex-start',
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: 'rgba(52, 211, 153, 0.12)',
+                    border: '1px solid rgba(52, 211, 153, 0.45)',
+                    color: '#d1fae5',
+                    fontSize: '0.8rem',
+                    lineHeight: 1.4,
                   }}
                 >
-                  <Mail size={14} />
-                  <span>Sign In</span>
-                </button>
-                <button
-                  type="button"
-                  className={`sc-auth-mode-tab ${authMode === 'register' ? 'active' : ''}`}
-                  onClick={() => {
-                    setAuthMode('register');
-                    setErrorMsg('');
-                  }}
-                >
-                  <Crown size={14} />
-                  <span>Create Free Account</span>
-                </button>
-              </div>
+                  <Info size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>{infoMsg}</span>
+                </div>
+              )}
+
+              {authMode !== 'google_complete' && (
+                <div className="sc-auth-mode-tabs">
+                  <button
+                    type="button"
+                    className={`sc-auth-mode-tab ${authMode === 'login' ? 'active' : ''}`}
+                    onClick={() => switchMode('login')}
+                  >
+                    <Mail size={14} />
+                    <span>Sign In</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`sc-auth-mode-tab ${authMode === 'register' ? 'active' : ''}`}
+                    onClick={() => switchMode('register')}
+                  >
+                    <Crown size={14} />
+                    <span>Create Free Account</span>
+                  </button>
+                </div>
+              )}
+
+              {showGoogle && (
+                <GoogleSignInButton
+                  oneTap
+                  resetKey={googleResetKey}
+                  onCredential={handleGoogleCredential}
+                  dividerLabel={authMode === 'register' ? 'or sign up with email' : 'or sign in with email'}
+                />
+              )}
 
               <form onSubmit={handleSubmit} className="sc-auth-form">
-                {authMode === 'register' && (
+                {authMode === 'google_complete' && googleSignup?.email && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      border: '1px solid rgba(240, 200, 105, 0.3)',
+                      color: '#e8ddc4',
+                      fontSize: '0.82rem',
+                    }}
+                  >
+                    Google account: <strong>{googleSignup.email}</strong>
+                  </div>
+                )}
+                {needsProfileFields && (
                   <input
                     type="text"
                     value={nameInput}
@@ -235,29 +356,33 @@ export default function AuthModal({
                     className="sc-input"
                   />
                 )}
-                <input
-                  type="email"
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="Email address"
-                  autoComplete="email"
-                  required
-                  className="sc-input"
-                />
-                <input
-                  type="password"
-                  value={passwordInput}
-                  onChange={(e) => setPasswordInput(e.target.value)}
-                  placeholder={
-                    authMode === 'register' ? 'Password (10+ characters)' : 'Password'
-                  }
-                  autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
-                  minLength={authMode === 'register' ? 10 : 1}
-                  required
-                  className="sc-input"
-                />
+                {authMode !== 'google_complete' && (
+                  <>
+                    <input
+                      type="email"
+                      value={emailInput}
+                      onChange={(e) => setEmailInput(e.target.value)}
+                      placeholder="Email address"
+                      autoComplete="email"
+                      required
+                      className="sc-input"
+                    />
+                    <input
+                      type="password"
+                      value={passwordInput}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                      placeholder={
+                        authMode === 'register' ? 'Password (10+ characters)' : 'Password'
+                      }
+                      autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                      minLength={authMode === 'register' ? 10 : 1}
+                      required
+                      className="sc-input"
+                    />
+                  </>
+                )}
 
-                {authMode === 'register' && (
+                {needsProfileFields && (
                   <>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <input
@@ -349,13 +474,48 @@ export default function AuthModal({
                   </>
                 )}
 
+                <label
+                  style={{
+                    display: 'flex',
+                    gap: 8,
+                    alignItems: 'center',
+                    fontSize: '0.78rem',
+                    color: '#e8ddc4',
+                    lineHeight: 1.4,
+                    minHeight: 32,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    style={{ width: 18, height: 18, flexShrink: 0 }}
+                  />
+                  <span>Keep me signed in on this device (uncheck on shared computers)</span>
+                </label>
+
                 <button type="submit" className="sc-submit-redeem-btn" disabled={loading}>
                   {loading
                     ? 'Verifying with server…'
+                    : authMode === 'google_complete'
+                    ? 'Finish & Play'
                     : authMode === 'register'
                     ? 'Create Account & Play'
+                    : linkTicket
+                    ? 'Sign In & Link Google'
                     : 'Sign In & Sync Wallet'}
                 </button>
+
+                {authMode === 'google_complete' && (
+                  <button
+                    type="button"
+                    className="sc-auth-mode-tab"
+                    onClick={() => switchMode('login')}
+                    style={{ alignSelf: 'center', minHeight: 44 }}
+                  >
+                    Cancel
+                  </button>
+                )}
               </form>
 
               <p

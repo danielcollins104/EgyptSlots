@@ -38,16 +38,19 @@ export function buildCsp(cfg = config) {
   const sqPci = prod ? 'https://pci-connect.squareup.com' : 'https://pci-connect.squareupsandbox.com';
   const cashAppConnect = hasSquare ? 'https://api.cash.app https://sandbox.api.cash.app' : '';
   const cashAppFrames = hasSquare ? 'https://cash.app https://*.cash.app' : '';
-  const scriptSrc = ["'self'", "'wasm-unsafe-eval'", sqJs, ...hashes, ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : [])].join(' ');
-  const imgSrc = ["'self'", 'data:', 'blob:', ...(hasSquare ? [cashAppFrames] : [])].join(' ');
+  // Google Identity Services (Sign in with Google button + One Tap), only when a client ID is configured.
+  const hasGoogle = Boolean(cfg.google?.clientIds?.length);
+  const gsi = hasGoogle ? 'https://accounts.google.com/gsi/' : '';
+  const scriptSrc = ["'self'", "'wasm-unsafe-eval'", sqJs, ...(hasGoogle ? ['https://accounts.google.com/gsi/client'] : []), ...hashes, ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : [])].join(' ');
+  const imgSrc = ["'self'", 'data:', 'blob:', ...(hasSquare ? [cashAppFrames] : []), ...(hasGoogle ? ['https://*.googleusercontent.com'] : [])].join(' ');
   return [
     "default-src 'self'", `script-src ${scriptSrc}`,
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' data: https://fonts.gstatic.com",
+    `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com ${gsi ? 'https://accounts.google.com/gsi/style' : ''}`.trim(), "font-src 'self' data: https://fonts.gstatic.com",
     `img-src ${imgSrc}`, "media-src 'self' data: blob:", "worker-src 'self' blob:",
     // The browser talks to this origin, optional split API origins, and Square/Cash App Pay tokenisation endpoints.
-    `connect-src 'self' ${cfg.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')} ${sqApi} ${sqPci} ${cashAppConnect}`.replace(/\s+/g, ' ').trim(),
-    // Square & Cash App Pay run inside provider-hosted iframes.
-    `frame-src 'self' ${sqJs} ${sqPci} ${cashAppFrames}`.replace(/\s+/g, ' ').trim(),
+    `connect-src 'self' ${cfg.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')} ${sqApi} ${sqPci} ${cashAppConnect} ${gsi}`.replace(/\s+/g, ' ').trim(),
+    // Square, Cash App Pay & Google sign-in run inside provider-hosted iframes.
+    `frame-src 'self' ${sqJs} ${sqPci} ${cashAppFrames} ${gsi}`.replace(/\s+/g, ' ').trim(),
     "frame-ancestors 'self'", "base-uri 'self'", "form-action 'self'", "object-src 'none'",
   ].join('; ');
 }

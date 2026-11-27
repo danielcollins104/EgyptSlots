@@ -16,6 +16,7 @@ import { CRYPTO_NETWORKS } from '../server/finance/config.js';
 import { deriveOutcome } from '../server/finance/spin.js';
 import { lookupGeoFromCoords } from '../server/finance/geo.js';
 import { SlotMathEngine } from '../src/engine/math/SlotMathEngine.js';
+import { GoogleIdTokenVerifier } from '../server/finance/googleAuth.js';
 
 let passed = 0;
 let failed = 0;
@@ -2716,6 +2717,289 @@ test('Cash App Pay (Square), player cancel, simultaneous limit enforcement, payo
   const recon = f.admin.reconciliation();
   assert.equal(recon.ok, true);
   assert.equal(recon.trialBalance.balanced, true);
+});
+
+console.log('\n--- Sign in with Google & persistent sessions ---');
+const GOOGLE_CLIENT = 'test-web-client.apps.googleusercontent.com';
+const googleKit = () => {
+  const mk = (kid) => {
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    return { kid, privateKey, jwk: { ...publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' } };
+  };
+  const k1 = mk('kid-1');
+  const published = [k1.jwk];
+  let fetches = 0;
+  const fetchImpl = async () => {
+    fetches++;
+    return { ok: true, headers: { get: () => 'public, max-age=3600' }, json: async () => ({ keys: [...published] }) };
+  };
+  const sign = (claims, key = k1) => {
+    const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const h = enc({ alg: 'RS256', kid: key.kid, typ: 'JWT' });
+    const p = enc(claims);
+    return `${h}.${p}.${crypto.sign('RSA-SHA256', Buffer.from(`${h}.${p}`), key.privateKey).toString('base64url')}`;
+  };
+  return { fetchImpl, sign, mk, published, k1, fetches: () => fetches };
+};
+const gClaims = (over = {}) => {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    iss: 'https://accounts.google.com', aud: GOOGLE_CLIENT, azp: GOOGLE_CLIENT,
+    sub: `g-${crypto.randomBytes(6).toString('hex')}`, email: `g${crypto.randomBytes(3).toString('hex')}@gmail.com`,
+    email_verified: true, name: 'Goo Gle', iat: now, exp: now + 3600, ...over,
+  };
+};
+let gIp = 0;
+const googleEnv = () => {
+  const f = fresh({ google: { clientIds: [GOOGLE_CLIENT] } });
+  const kit = googleKit();
+  f.google = new GoogleIdTokenVerifier({ clientIds: [GOOGLE_CLIENT], fetchImpl: kit.fetchImpl });
+  const router = new ApiRouter({ finance: f });
+  const req = (method, p, body, { token, cookie, ip, contentType = 'application/json' } = {}) =>
+    router.handleRequest(
+      method, p,
+      { ...(contentType ? { 'content-type': contentType } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...(cookie ? { cookie } : {}) },
+      body === undefined ? '' : JSON.stringify(body), {}, { ip: ip || `5.5.${(gIp >> 8) & 255}.${gIp++ & 255}` }
+    );
+  const post = (p, body = {}, opts) => req('POST', p, body, opts);
+  const nonce = async () => (await post('/api/auth/google/nonce')).body.nonce;
+  const credential = async (over = {}) => kit.sign(gClaims({ nonce: await nonce(), ...over }));
+  return { f, kit, router, req, post, nonce, credential };
+};
+const cookiePair = (res) => String(res.headers['Set-Cookie'] || '').split(';')[0];
+
+test('Google ID token verifier: signature, audience, issuer, expiry, email_verified, malformed input, key rotation', async () => {
+  const kit = googleKit();
+  let clock = Date.now();
+  const v = new GoogleIdTokenVerifier({ clientIds: [GOOGLE_CLIENT], fetchImpl: kit.fetchImpl, now: () => clock });
+  const ok = await v.verify(kit.sign(gClaims({ email: 'Mixed.Case@Gmail.com' })));
+  assert.equal(ok.email, 'mixed.case@gmail.com');
+  assert.equal(kit.fetches(), 1);
+  await v.verify(kit.sign(gClaims()));
+  assert.equal(kit.fetches(), 1, 'JWKS cached between verifications');
+
+  const forger = kit.mk('kid-1'); // same kid, attacker-controlled key
+  await rejects(() => v.verify(kit.sign(gClaims(), forger)), 'INVALID_GOOGLE_TOKEN');
+  await rejects(() => v.verify(kit.sign(gClaims({ aud: 'someone-elses-client' }))), 'INVALID_GOOGLE_TOKEN');
+  await rejects(() => v.verify(kit.sign(gClaims({ iss: 'https://evil.example' }))), 'INVALID_GOOGLE_TOKEN');
+  const past = Math.floor(clock / 1000) - 7200;
+  await rejects(() => v.verify(kit.sign(gClaims({ iat: past, exp: past + 3600 }))), 'INVALID_GOOGLE_TOKEN');
+  await rejects(() => v.verify(kit.sign(gClaims({ email_verified: false }))), 'GOOGLE_EMAIL_UNVERIFIED');
+  await rejects(() => v.verify('not-a-jwt'), 'INVALID_GOOGLE_TOKEN');
+  const none = `${Buffer.from(JSON.stringify({ alg: 'none', kid: 'kid-1' })).toString('base64url')}.${Buffer.from(JSON.stringify(gClaims())).toString('base64url')}.`;
+  await rejects(() => v.verify(none), 'INVALID_GOOGLE_TOKEN');
+
+  // Google rotates keys: unknown kid triggers exactly one JWKS refetch (rate-limited), then verifies
+  const k2 = kit.mk('kid-2');
+  kit.published.push(k2.jwk);
+  clock += 31_000;
+  const rotated = await v.verify(kit.sign(gClaims(), k2));
+  assert.ok(rotated.sub);
+  assert.equal(kit.fetches(), 2);
+  await rejects(() => v.verify(kit.sign(gClaims(), kit.mk('kid-unknown'))), 'INVALID_GOOGLE_TOKEN');
+  assert.equal(kit.fetches(), 2, 'unknown-kid refetch is throttled');
+
+  const off = new GoogleIdTokenVerifier({ clientIds: [], fetchImpl: kit.fetchImpl });
+  await rejects(() => off.verify(kit.sign(gClaims())), 'GOOGLE_DISABLED');
+});
+
+test('Google routes fail closed when unconfigured; providers endpoint exposes only the public client ID', async () => {
+  const f = fresh();
+  const router = new ApiRouter({ finance: f });
+  const call = (m, p, body) => router.handleRequest(m, p, { 'content-type': 'application/json' }, body ? JSON.stringify(body) : '', {}, { ip: '6.6.6.6' });
+  const prov = await call('GET', '/api/auth/providers');
+  assert.equal(prov.status, 200);
+  assert.deepEqual(prov.body.providers.google, { enabled: false, clientId: null });
+  assert.equal((await call('POST', '/api/auth/google/nonce', {})).status, 503);
+  assert.equal((await call('POST', '/api/auth/google', { credential: 'x'.repeat(40) })).status, 503);
+
+  const g = googleEnv();
+  const on = await g.req('GET', '/api/auth/providers');
+  assert.deepEqual(on.body.providers.google, { enabled: true, clientId: GOOGLE_CLIENT });
+  assert.ok(!JSON.stringify(on.body).toLowerCase().includes('secret'));
+});
+
+test('Google sign-up: verified token -> DOB/state/terms completion -> atomic account with linked identity; nonce + ticket are single-use', async () => {
+  const g = googleEnv();
+  const claims = gClaims({ email: 'new.player@gmail.com' });
+  const n1 = await g.nonce();
+  const cred = g.kit.sign({ ...claims, nonce: n1 });
+  const first = await g.post('/api/auth/google', { credential: cred });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.needsProfile, true);
+  assert.ok(first.body.signupTicket?.startsWith('dct_'));
+  assert.equal(first.body.token, undefined, 'no session before age/state compliance');
+  assert.equal(g.f.db.get('SELECT COUNT(*) c FROM users WHERE email = ?', 'new.player@gmail.com').c, 0);
+
+  // replayed credential (same nonce) and missing / forged nonce are rejected
+  assert.equal((await g.post('/api/auth/google', { credential: cred })).body.error.code, 'GOOGLE_NONCE_INVALID');
+  assert.equal((await g.post('/api/auth/google', { credential: g.kit.sign(gClaims()) })).body.error.code, 'GOOGLE_NONCE_INVALID');
+  assert.equal((await g.post('/api/auth/google', { credential: g.kit.sign(gClaims({ nonce: 'made-up-nonce-value-123' })) })).body.error.code, 'GOOGLE_NONCE_INVALID');
+
+  const ticket = first.body.signupTicket;
+  const under = await g.post('/api/auth/google/complete', { signupTicket: ticket, dob: '2015-01-01', state: 'TX', acceptTerms: true });
+  assert.equal(under.body.error.code, 'UNDERAGE');
+  const noTerms = await g.post('/api/auth/google/complete', { signupTicket: ticket, dob: '1990-01-01', state: 'TX' });
+  assert.equal(noTerms.body.error.code, 'TERMS_REQUIRED');
+  const done = await g.post('/api/auth/google/complete', { signupTicket: ticket, dob: '1990-01-01', state: 'TX', acceptTerms: true });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.ok(done.body.token);
+  assert.equal(done.body.user.email, 'new.player@gmail.com');
+  assert.equal(done.body.user.hasPassword, false);
+  assert.equal(done.body.user.googleLinked, true);
+  assert.match(String(done.headers['Set-Cookie']), /^dc_rt=dcr_[0-9a-f]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+/);
+  assert.equal(g.f.accounts.balance(done.body.user.id).gc, g.f.config.compliance.welcomeGc);
+  assert.equal((await g.post('/api/auth/google/complete', { signupTicket: ticket, dob: '1990-01-01', state: 'TX', acceptTerms: true })).body.error.code, 'SIGNUP_TICKET_INVALID');
+
+  // returning player: one click straight to a session for the same Google subject
+  const again = await g.post('/api/auth/google', { credential: g.kit.sign({ ...claims, nonce: await g.nonce(), iat: Math.floor(Date.now() / 1000) }) });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.user.id, done.body.user.id);
+  assert.ok(again.body.token);
+
+  // Google-only accounts have no usable password
+  await rejects(() => g.f.accounts.login({ email: 'new.player@gmail.com', password: 'anything-at-all-123' }, '8.8.8.1'), 'BAD_CREDENTIALS');
+  const audit = g.f.db.all("SELECT action FROM audit_log WHERE target_id = ?", done.body.user.id).map((r) => r.action);
+  assert.ok(audit.includes('USER_REGISTERED_GOOGLE'));
+});
+
+test('Google linking: Gmail/Workspace emails auto-link; other domains need a password-confirmed link ticket; staff never use Google', async () => {
+  const g = googleEnv();
+  const gm = mkUser(g.f, { email: 'existing.player@gmail.com' });
+  const linked = await g.post('/api/auth/google', { credential: await g.credential({ email: 'existing.player@gmail.com' }) });
+  assert.equal(linked.body.user.id, gm.id);
+  assert.equal(linked.body.user.googleLinked, true);
+  assert.equal(linked.body.user.hasPassword, true);
+
+  const ws = mkUser(g.f, { email: 'pat@corp.example' });
+  const wsRes = await g.post('/api/auth/google', { credential: await g.credential({ email: 'pat@corp.example', hd: 'corp.example' }) });
+  assert.equal(wsRes.body.user.id, ws.id, 'Workspace hd claim is authoritative');
+
+  const other = mkUser(g.f, { email: 'sam@example.org' });
+  const subject = `g-link-${crypto.randomBytes(4).toString('hex')}`;
+  const needs = await g.post('/api/auth/google', { credential: await g.credential({ email: 'sam@example.org', sub: subject }) });
+  assert.equal(needs.body.needsLink, true);
+  assert.equal(needs.body.token, undefined);
+  assert.equal(g.f.db.get('SELECT COUNT(*) c FROM user_identities WHERE subject = ?', subject).c, 0, 'not linked without password');
+  // a link ticket cannot be redeemed by a different account
+  const wrong = await g.post('/api/auth/login', { email: 'existing.player@gmail.com', password: PW, linkTicket: needs.body.linkTicket });
+  assert.equal(wrong.status, 200);
+  assert.equal(wrong.body.googleLinked, false);
+  const needs2 = await g.post('/api/auth/google', { credential: await g.credential({ email: 'sam@example.org', sub: subject }) });
+  const ok = await g.post('/api/auth/login', { email: 'sam@example.org', password: PW, linkTicket: needs2.body.linkTicket });
+  assert.equal(ok.body.googleLinked, true);
+  const oneClick = await g.post('/api/auth/google', { credential: await g.credential({ email: 'sam@example.org', sub: subject }) });
+  assert.equal(oneClick.body.user.id, other.id);
+  assert.ok(oneClick.body.token);
+
+  g.f.accounts.createStaff({ email: 'boss@gmail.com', password: 'a-very-long-staff-password', name: 'Boss', role: 'ADMIN' });
+  const staff = await g.post('/api/auth/google', { credential: await g.credential({ email: 'boss@gmail.com' }) });
+  assert.equal(staff.status, 403);
+  assert.equal(staff.body.error.code, 'STAFF_PASSWORD_REQUIRED');
+});
+
+test('Google step-up: Google-only players re-confirm with THEIR linked Google account; password step-up cannot be used', async () => {
+  const g = googleEnv();
+  const claims = gClaims();
+  const first = await g.post('/api/auth/google', { credential: g.kit.sign({ ...claims, nonce: await g.nonce() }) });
+  const done = await g.post('/api/auth/google/complete', { signupTicket: first.body.signupTicket, dob: '1990-01-01', state: 'TX', acceptTerms: true });
+  const token = done.body.token;
+  assert.equal((await g.post('/api/auth/step-up', { password: 'whatever-password' }, { token })).status, 401);
+  const stranger = await g.post('/api/auth/step-up/google', { credential: await g.credential() }, { token });
+  assert.equal(stranger.status, 401);
+  assert.equal(stranger.body.error.code, 'BAD_CREDENTIALS');
+  const mine = await g.post('/api/auth/step-up/google', { credential: g.kit.sign({ ...claims, nonce: await g.nonce(), iat: Math.floor(Date.now() / 1000) }) }, { token });
+  assert.equal(mine.status, 200, JSON.stringify(mine.body));
+  assert.ok(mine.body.stepUpUntil);
+  const sess = g.f.db.get('SELECT last_step_up_at FROM sessions WHERE user_id = ? AND last_step_up_at IS NOT NULL', done.body.user.id);
+  assert.ok(sess?.last_step_up_at);
+});
+
+test('Persistent sessions: HttpOnly refresh cookie rotates; reuse revokes the family; logout/expiry/closure/remember=false/staff', async () => {
+  const g = googleEnv();
+  const reg = await g.post('/api/auth/register', { email: 'persist@example.com', password: PW, dob: '1990-01-01', state: 'TX' });
+  const c1 = cookiePair(reg);
+  assert.match(c1, /^dc_rt=dcr_[0-9a-f]{64}$/);
+  const maxAge = Number(/Max-Age=(\d+)/.exec(reg.headers['Set-Cookie'])[1]);
+  assert.ok(maxAge > 29 * 86400 && maxAge <= 30 * 86400);
+  assert.ok(!JSON.stringify(reg.body).includes('dcr_'), 'refresh token never appears in a JSON body');
+
+  // new tab / browser restart: cookie -> fresh access session + rotated cookie
+  const r1 = await g.post('/api/auth/refresh', {}, { cookie: `other=1; ${c1}` });
+  assert.equal(r1.status, 200, JSON.stringify(r1.body));
+  assert.ok(r1.body.token && r1.body.token !== reg.body.token);
+  const c2 = cookiePair(r1);
+  assert.ok(c2 && c2 !== c1);
+  assert.equal((await g.req('GET', '/api/me', undefined, { token: r1.body.token })).status, 200);
+
+  assert.equal((await g.req('POST', '/api/auth/refresh', undefined, { cookie: c2, contentType: null })).status, 415, 'JSON required (CSRF hardening)');
+  assert.equal((await g.post('/api/auth/refresh', {})).body.error.code, 'REFRESH_MISSING');
+
+  // two tabs racing with the same cookie within the leeway: served, but no new cookie is minted
+  const race = await g.post('/api/auth/refresh', {}, { cookie: c1 });
+  assert.equal(race.status, 200);
+  assert.equal(race.headers['Set-Cookie'], undefined);
+
+  // genuine reuse of a rotated token (outside leeway) => whole family revoked, cookie cleared, audited
+  const h1 = crypto.createHash('sha256').update(c1.split('=')[1]).digest('hex');
+  g.f.db.run('UPDATE refresh_tokens SET rotated_at = ? WHERE token_hash = ?', iso(Date.now() - 5 * 60e3), h1);
+  const reuse = await g.post('/api/auth/refresh', {}, { cookie: c1 });
+  assert.equal(reuse.status, 401);
+  assert.equal(reuse.body.error.code, 'REFRESH_REUSED');
+  assert.match(String(reuse.headers['Set-Cookie']), /^dc_rt=; .*Max-Age=0/);
+  assert.equal((await g.post('/api/auth/refresh', {}, { cookie: c2 })).status, 401, 'descendant token revoked too');
+  assert.ok(g.f.db.get("SELECT 1 x FROM audit_log WHERE action = 'REFRESH_TOKEN_REUSE_DETECTED'"));
+
+  // logout revokes the device's refresh family and clears the cookie (works even without an access token)
+  const login = await g.post('/api/auth/login', { email: 'persist@example.com', password: PW });
+  const c3 = cookiePair(login);
+  const out = await g.post('/api/auth/logout', {}, { cookie: c3 });
+  assert.equal(out.status, 200);
+  assert.match(String(out.headers['Set-Cookie']), /Max-Age=0/);
+  assert.equal((await g.post('/api/auth/refresh', {}, { cookie: c3 })).status, 401);
+
+  // remember=false => no persistent cookie
+  const ephemeral = await g.post('/api/auth/login', { email: 'persist@example.com', password: PW, remember: false });
+  assert.equal(ephemeral.status, 200);
+  assert.equal(ephemeral.headers['Set-Cookie'], undefined);
+
+  // expiry and account closure
+  const c4 = cookiePair(await g.post('/api/auth/login', { email: 'persist@example.com', password: PW }));
+  g.f.db.run('UPDATE refresh_tokens SET expires_at = ? WHERE token_hash = ?', iso(Date.now() - 1000), crypto.createHash('sha256').update(c4.split('=')[1]).digest('hex'));
+  assert.equal((await g.post('/api/auth/refresh', {}, { cookie: c4 })).body.error.code, 'REFRESH_EXPIRED');
+  const c5 = cookiePair(await g.post('/api/auth/login', { email: 'persist@example.com', password: PW }));
+  g.f.db.run("UPDATE users SET status = 'closed' WHERE email = ?", 'persist@example.com');
+  assert.equal((await g.post('/api/auth/refresh', {}, { cookie: c5 })).status, 401);
+
+  // absolute family lifetime caps sliding renewal
+  const u = mkUser(g.f);
+  const t = g.f.accounts.issueRefreshToken(u.id, { familyCreatedAt: iso(Date.now() - 89.5 * 86400e3) });
+  assert.ok(Date.parse(t.refreshExpiresAt) - Date.now() < 0.6 * 86400e3);
+
+  // staff never receive persistent cookies
+  g.f.accounts.createStaff({ email: 'fin-persist@example.com', password: 'a-very-long-staff-password', name: 'Fin', role: 'FINANCE' });
+  const staff = await g.post('/api/auth/login', { email: 'fin-persist@example.com', password: 'a-very-long-staff-password' });
+  assert.equal(staff.status, 200);
+  assert.equal(staff.headers['Set-Cookie'], undefined);
+
+  g.f.accounts.purgeExpiredAuthArtifacts();
+  assert.equal(g.f.db.get('SELECT COUNT(*) c FROM auth_nonces WHERE expires_at < ?', iso(Date.now())).c, 0);
+});
+
+test('Production cookie hardening + CSP allows Google Identity Services only when configured', async () => {
+  const prodF = fresh({ session: { refreshCookieName: '__Host-dc_rt', cookieSecure: true } });
+  const router = new ApiRouter({ finance: prodF });
+  const reg = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json', origin: 'https://evil.example' }, JSON.stringify({ email: 'prodcookie@example.com', password: PW, dob: '1990-01-01', state: 'TX' }), {}, { ip: '4.4.4.4' });
+  assert.match(String(reg.headers['Set-Cookie']), /^__Host-dc_rt=dcr_[0-9a-f]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
+  assert.equal(reg.headers['Access-Control-Allow-Origin'], undefined, 'no CORS for unlisted origins');
+
+  const { buildCsp } = await import('../server/server.js');
+  const without = buildCsp({ ...fresh().config, corsOrigins: [] });
+  assert.ok(!without.includes('accounts.google.com'));
+  const withG = buildCsp({ ...fresh().config, google: { clientIds: [GOOGLE_CLIENT] }, corsOrigins: [] });
+  assert.ok(/script-src[^;]*https:\/\/accounts\.google\.com\/gsi\/client/.test(withG));
+  assert.ok(/frame-src[^;]*https:\/\/accounts\.google\.com\/gsi\//.test(withG));
+  assert.ok(/connect-src[^;]*https:\/\/accounts\.google\.com\/gsi\//.test(withG));
 });
 
 await runAll();

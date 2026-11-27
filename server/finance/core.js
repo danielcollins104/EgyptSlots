@@ -9,6 +9,7 @@ import { MissionsService } from './missionsService.js';
 import { AdminService } from './admin.js';
 import { createSquareCatalog } from './squareCatalog.js';
 import { createNowPaymentsPayouts } from './nowpayments.js';
+import { GoogleIdTokenVerifier } from './googleAuth.js';
 
 /**
  * Runtime-agnostic composition root for the server-authoritative finance backend.
@@ -28,5 +29,6 @@ export function createFinanceWithDb({ db, env = {}, config: configOverrides = {}
   const spins = new SpinService({ db, ledger, accounts, audit, missions, config });
   const squareCatalog = createSquareCatalog({ config, fetchImpl, audit });
   const admin = new AdminService({ db, ledger, audit, accounts, payments, redemptions, gateway, config, squareCatalog, nowpaymentsPayouts });
-  return { config, db, ledger, audit, accounts, payments, gateway, redemptions, missions, spins, admin, squareCatalog, nowpaymentsPayouts };
+  const google = new GoogleIdTokenVerifier({ clientIds: config.google?.clientIds || [], fetchImpl });
+  return { config, db, ledger, audit, accounts, payments, gateway, redemptions, missions, spins, admin, squareCatalog, nowpaymentsPayouts, google };
 }

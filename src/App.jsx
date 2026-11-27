@@ -1204,7 +1204,17 @@ export default function App() {
         }
       })
       .catch(() => {});
-    syncFromServer();
+    // Persistent sign-in: reuse this tab's access session, or silently exchange the HttpOnly refresh cookie.
+    // A successful restore updates the session store, which triggers the subscription below to sync.
+    if (api.hasSession()) {
+      syncFromServer();
+    } else {
+      api.restoreSession()
+        .then((restored) => {
+          if (!restored) syncFromServer();
+        })
+        .catch(() => syncFromServer());
+    }
     return sessionStore.subscribe(() => {
       syncFromServer();
     });

@@ -113,6 +113,20 @@ export function loadConfig(env = process.env, overrides = {}) {
       adjustMaxGc: num(env.DC_ADMIN_ADJUST_MAX_GC, 1000000),
     },
 
+    // Sign in with Google (Google Identity Services). Comma-separated OAuth client IDs accepted as ID-token `aud`;
+    // the FIRST one is the Web client ID handed to the browser. Client IDs are public; no client secret is needed.
+    google: {
+      clientIds: list(env.GOOGLE_CLIENT_IDS || env.GOOGLE_CLIENT_ID, []),
+    },
+
+    // Persistent sessions: short-lived bearer access sessions + a rotating HttpOnly refresh cookie ("keep me signed in").
+    session: {
+      refreshTtlDays: num(env.DC_REFRESH_TTL_DAYS, 30),
+      refreshAbsoluteDays: num(env.DC_REFRESH_ABSOLUTE_DAYS, 90),
+      refreshCookieName: isProd ? '__Host-dc_rt' : 'dc_rt',
+      cookieSecure: isProd,
+    },
+
     providers: {
       // 'sandbox' is hard-disabled in production by the registry regardless of this flag.
       enabled: list(env.DC_PAYMENT_PROVIDERS, isProd ? [] : ['sandbox']),

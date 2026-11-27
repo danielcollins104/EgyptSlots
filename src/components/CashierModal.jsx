@@ -3,6 +3,7 @@ import { X, ShieldCheck, Wallet, Clock, CheckCircle2, AlertTriangle, Copy, LogOu
 import { api, ApiError } from '../services/cashierApi';
 import SquareCheckout from './SquareCheckout';
 import Readable from './Readable';
+import GoogleSignInButton from './GoogleSignInButton';
 
 /**
  * Cashier / Gold Coins Store Modal.
@@ -300,10 +301,13 @@ export default function CashierModal({
 }
 
 function AuthPanel({ onAuthed, flash, entertainmentOnly, blockedStates = DEFAULT_BLOCKED_STATES }) {
-  const [mode, setMode] = useState('login');
-  const [f, setF] = useState({ email: '', password: '', dob: '', state: '', agree: false });
+  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'google_complete'
+  const [f, setF] = useState({ email: '', password: '', dob: '', state: '', agree: false, remember: true });
   const [stateRestricted, setStateRestricted] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [googleSignup, setGoogleSignup] = useState(null);
+  const [linkTicket, setLinkTicket] = useState(null);
+  const [googleResetKey, setGoogleResetKey] = useState(0);
   const stateSelectRef = useRef(null);
   const set = (k) => (e) => {
     const val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
@@ -314,11 +318,37 @@ function AuthPanel({ onAuthed, flash, entertainmentOnly, blockedStates = DEFAULT
       if (!blocked) flash('', '');
     }
   };
+  const onGoogleCredential = async (credential) => {
+    setBusy(true);
+    try {
+      const res = await api.googleSignIn({ credential, remember: f.remember });
+      if (res.needsProfile) {
+        setGoogleSignup({ ticket: res.signupTicket, email: res.profile?.email || '' });
+        setMode('google_complete');
+        flash('ok', 'Google verified your email. Add your date of birth and state to finish.');
+        return;
+      }
+      if (res.needsLink) {
+        setLinkTicket(res.linkTicket);
+        setF((prev) => ({ ...prev, email: res.email || prev.email, password: '' }));
+        setMode('login');
+        flash('ok', `An account already exists for ${res.email}. Enter its password once to link Google.`);
+        return;
+      }
+      flash('', '');
+      await onAuthed();
+    } catch (err) {
+      flash('err', errText(err));
+    } finally {
+      setBusy(false);
+      setGoogleResetKey((k) => k + 1);
+    }
+  };
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
     try {
-      if (mode === 'register') {
+      if (mode === 'register' || mode === 'google_complete') {
         if (!f.agree) {
           throw new ApiError(
             400,
@@ -328,9 +358,14 @@ function AuthPanel({ onAuthed, flash, entertainmentOnly, blockedStates = DEFAULT
               : 'Please confirm you are of legal age and accept the Terms and Sweepstakes Rules.'
           );
         }
-        await api.register({ email: f.email, password: f.password, dob: f.dob, state: f.state });
+      }
+      if (mode === 'google_complete') {
+        await api.googleComplete({ signupTicket: googleSignup?.ticket, dob: f.dob, state: f.state, acceptTerms: true, remember: f.remember });
+      } else if (mode === 'register') {
+        await api.register({ email: f.email, password: f.password, dob: f.dob, state: f.state, remember: f.remember });
       } else {
-        await api.login({ email: f.email, password: f.password });
+        await api.login({ email: f.email, password: f.password, remember: f.remember, ...(linkTicket ? { linkTicket } : {}) });
+        setLinkTicket(null);
       }
       setStateRestricted(false);
       flash('', '');
@@ -340,18 +375,32 @@ function AuthPanel({ onAuthed, flash, entertainmentOnly, blockedStates = DEFAULT
         setStateRestricted(true);
         flash('err', `${f.state || 'That state'} is not currently eligible. Please pick a different state below.`);
         setTimeout(() => stateSelectRef.current?.focus(), 0);
+      } else if (err instanceof ApiError && err.code === 'SIGNUP_TICKET_INVALID') {
+        setMode('login');
+        setGoogleSignup(null);
+        flash('err', errText(err));
       } else {
         flash('err', errText(err));
       }
     } finally { setBusy(false); }
   };
   const isSelectedBlocked = stateRestricted || (Boolean(f.state) && blockedStates.includes(f.state));
+  const needsProfile = mode === 'register' || mode === 'google_complete';
   return (
     <form onSubmit={submit} style={{ maxWidth: 460 }}>
-      <h3 style={{ color: '#ffd978' }}>{mode === 'login' ? 'Sign in to your secure wallet' : 'Create your account'}</h3>
-      <div className="cx-row"><input className="cx-in" type="email" placeholder="Email" autoComplete="email" value={f.email} onChange={set('email')} required /></div>
-      <div className="cx-row"><input className="cx-in" type="password" placeholder="Password (10+ characters)" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password} onChange={set('password')} required /></div>
-      {mode === 'register' && (
+      <h3 style={{ color: '#ffd978' }}>{mode === 'login' ? 'Sign in to your secure wallet' : mode === 'google_complete' ? 'Finish your Google sign-up' : 'Create your account'}</h3>
+      {mode !== 'google_complete' && (
+        <GoogleSignInButton resetKey={googleResetKey} onCredential={onGoogleCredential} dividerLabel="or use email" />
+      )}
+      {mode === 'google_complete' ? (
+        <p className="cx-note">Google account: <b>{googleSignup?.email}</b></p>
+      ) : (
+        <>
+          <div className="cx-row"><input className="cx-in" type="email" placeholder="Email" autoComplete="email" value={f.email} onChange={set('email')} required /></div>
+          <div className="cx-row"><input className="cx-in" type="password" placeholder="Password (10+ characters)" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password} onChange={set('password')} required /></div>
+        </>
+      )}
+      {needsProfile && (
         <>
           <div className="cx-row">
             <input className="cx-in" type="date" aria-label="Date of birth" value={f.dob} onChange={set('dob')} required />
@@ -385,9 +434,13 @@ function AuthPanel({ onAuthed, flash, entertainmentOnly, blockedStates = DEFAULT
           </label>
         </>
       )}
+      <label className="cx-note" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <input type="checkbox" checked={f.remember} onChange={set('remember')} style={{ width: 24, height: 24 }} />
+        Keep me signed in on this device
+      </label>
       <div className="cx-row">
-        <button className="cx-btn" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}</button>
-        <button type="button" className="cx-btn sec" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>{mode === 'login' ? 'New here? Register' : 'Have an account? Sign in'}</button>
+        <button className="cx-btn" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? (linkTicket ? 'Sign in & link Google' : 'Sign in') : mode === 'google_complete' ? 'Finish & play' : 'Create account'}</button>
+        <button type="button" className="cx-btn sec" onClick={() => { setGoogleSignup(null); setMode(mode === 'login' ? 'register' : 'login'); }}>{mode === 'login' ? 'New here? Register' : 'Have an account? Sign in'}</button>
       </div>
     </form>
   );
@@ -835,6 +888,7 @@ function RedeemPanel({ user, balance, flash, refresh }) {
   const [amount, setAmount] = useState('');
   const [destId, setDestId] = useState('');
   const [nd, setNd] = useState({ method: 'crypto', network: 'base', token: 'USDC', currency: 'usdcbase', address: '', password: '' });
+  const [googleStepKey, setGoogleStepKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     const [m, d, r] = await Promise.all([api.redemptionMethods(), api.destinations(), api.redemptions()]);
@@ -919,6 +973,30 @@ function RedeemPanel({ user, balance, flash, refresh }) {
             </div>
           )}
           <div className="cx-row"><input className="cx-in" placeholder={addrPlaceholder} value={nd.address} onChange={(e) => setNd({ ...nd, address: e.target.value.trim() })} /></div>
+          {user.hasPassword === false ? (
+            <div className="cx-row" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+              <p className="cx-note">{nd.address ? 'Confirm it is you with Google to save this address:' : 'Enter an address, then confirm with Google.'}</p>
+              {nd.address && (
+                <GoogleSignInButton
+                  text="signin_with"
+                  divider={false}
+                  resetKey={googleStepKey}
+                  onCredential={(credential) => run(async () => {
+                    try {
+                      await api.stepUpGoogle(credential);
+                      const payload = nd.method === 'nowpayments'
+                        ? { method: 'nowpayments', currency: nd.currency, address: nd.address }
+                        : { method: 'crypto', network: nd.network, token: nd.token, address: nd.address };
+                      await api.addDestination(payload);
+                      setNd({ ...nd, address: '', password: '' });
+                    } finally {
+                      setGoogleStepKey((k) => k + 1);
+                    }
+                  }, `Address saved. For your security it can be used after a ${methods.coolingHours ?? 24}-hour cooling period.`)}
+                />
+              )}
+            </div>
+          ) : (
           <div className="cx-row"><input className="cx-in" type="password" placeholder="Re-enter your password to confirm" autoComplete="current-password" value={nd.password} onChange={(e) => setNd({ ...nd, password: e.target.value })} />
             <button className="cx-btn" disabled={busy || !nd.address || !nd.password} onClick={() => run(async () => {
               await api.stepUp(nd.password);
@@ -928,6 +1006,7 @@ function RedeemPanel({ user, balance, flash, refresh }) {
               await api.addDestination(payload);
               setNd({ ...nd, address: '', password: '' });
             }, `Address saved. For your security it can be used after a ${methods.coolingHours ?? 24}-hour cooling period.`)}>Save address</button></div>
+          )}
           <p className="cx-note">Double-check the network: sending to a wallet on the wrong network can permanently lose funds. New addresses have a security cooling-off period.</p>
         </details>
       )}

@@ -5,6 +5,13 @@ import { evaluateGeoEligibility, lookupGeoFromCoords } from './geo.js';
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const DUMMY_PASSWORD_HASH = `scrypt$${'00'.repeat(16)}$${'00'.repeat(64)}`;
+const NONCE_TTL_MS = 10 * 60 * 1000;
+const OAUTH_TICKET_TTL_MS = 15 * 60 * 1000;
+// Two tabs restoring a session at the same moment both present the same refresh cookie; tolerate that briefly.
+const REFRESH_REUSE_LEEWAY_MS = 60 * 1000;
+
+/** Password slot for Google-only accounts: not an scrypt hash, so no password can ever verify against it. */
+const unusablePasswordHash = (provider) => `oauth$${provider}$${crypto.randomBytes(16).toString('hex')}`;
 
 export function hashPassword(pw) {
   const salt = crypto.randomBytes(16);
@@ -29,27 +36,35 @@ export class Accounts {
   }
 
   // ---- registration / login ------------------------------------------------
-  register({ email, password, name, dob, state }, ip = null) {
-    const cleanEmail = String(email || '').trim().toLowerCase();
-    if (!EMAIL_RE.test(cleanEmail)) throw bad('INVALID_EMAIL', 'A valid email is required.');
-    if (typeof password !== 'string' || password.length < 10 || password.length > 200) {
-      throw bad('WEAK_PASSWORD', 'Password must be 10-200 characters.');
-    }
+  /** Validates age + state of residence for any new player (password or Google). */
+  _validatePlayerProfile({ dob, state }) {
     const st = String(state || '').toUpperCase();
     if (!US_STATES.includes(st)) throw bad('INVALID_STATE', 'A valid US state of residence is required.');
     const restrictedState = this.config.compliance.blockedStates.includes(st);
     const age = ageFromDob(dob);
     if (age === null) throw bad('INVALID_DOB', 'Date of birth must be YYYY-MM-DD.');
     if (age < this.config.compliance.minAge) throw forbidden('UNDERAGE', `You must be at least ${this.config.compliance.minAge}.`);
+    return { st, restrictedState };
+  }
 
+  /** Atomically creates a PLAYER, wallet, welcome GC and (optionally) a linked federated identity. */
+  _createPlayer({ email, passwordHash, name, dob, state, identity = null }, ip = null, auditAction = 'USER_REGISTERED') {
+    const { st, restrictedState } = this._validatePlayerProfile({ dob, state });
     const id = newId('usr');
-    const hash = hashPassword(password);
+    const hash = typeof passwordHash === 'function' ? passwordHash() : passwordHash;
+    const now = nowIso();
     try {
       this.db.tx(() => {
         this.db.run(
           'INSERT INTO users (id,email,password_hash,name,role,dob,state,created_at) VALUES (?,?,?,?,?,?,?,?)',
-          id, cleanEmail, hash, String(name || cleanEmail.split('@')[0]).slice(0, 60), 'PLAYER', dob, st, nowIso()
+          id, email, hash, String(name || email.split('@')[0]).slice(0, 60), 'PLAYER', dob, st, now
         );
+        if (identity) {
+          this.db.run(
+            'INSERT INTO user_identities (provider,subject,user_id,email,created_at,last_login_at) VALUES (?,?,?,?,?,?)',
+            identity.provider, identity.subject, id, identity.email || email, now, now
+          );
+        }
         this.ledger.createWallet(id);
         if (this.config.compliance.welcomeGc > 0) {
           this.ledger.post({ userId: id, type: 'WELCOME_GC', currency: 'GC', amount: this.config.compliance.welcomeGc, idempotencyKey: `welcome:${id}`, refType: 'user', refId: id });
@@ -59,7 +74,17 @@ export class Accounts {
       if (/UNIQUE/.test(String(e.message))) throw new AppError(409, 'EMAIL_TAKEN', 'Registration could not be completed.');
       throw e;
     }
-    this.audit.record({ actorId: id, actorRole: 'PLAYER', action: 'USER_REGISTERED', targetType: 'user', targetId: id, ip, details: { state: st, scRestrictedState: restrictedState } });
+    this.audit.record({ actorId: id, actorRole: 'PLAYER', action: auditAction, targetType: 'user', targetId: id, ip, details: { state: st, scRestrictedState: restrictedState, ...(identity ? { provider: identity.provider } : {}) } });
+    return id;
+  }
+
+  register({ email, password, name, dob, state }, ip = null) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(cleanEmail)) throw bad('INVALID_EMAIL', 'A valid email is required.');
+    if (typeof password !== 'string' || password.length < 10 || password.length > 200) {
+      throw bad('WEAK_PASSWORD', 'Password must be 10-200 characters.');
+    }
+    const id = this._createPlayer({ email: cleanEmail, passwordHash: () => hashPassword(password), name, dob, state }, ip);
     return { user: this.publicUser(this.getUser(id)), canClaimDaily: this.canClaimDaily(id), ...this.createSession(id, ip) };
   }
 
@@ -93,7 +118,7 @@ export class Accounts {
     );
   }
 
-  login({ email, password }, ip = null) {
+  login({ email, password, linkTicket = null }, ip = null) {
     const cleanEmail = String(email || '').trim().toLowerCase();
     // Throttle per account AND per IP so one attacker cannot lock out a victim from everywhere.
     const keys = [this._throttleKey(`${cleanEmail}|${ip || ''}`), this._throttleKey(`ip:${ip || ''}`)];
@@ -108,7 +133,242 @@ export class Accounts {
     if (user.status === 'closed') throw forbidden('ACCOUNT_CLOSED', 'Account closed.');
     this.db.run('DELETE FROM auth_throttle WHERE key = ?', keys[0]);
     this.audit.record({ actorId: user.id, actorRole: user.role, action: 'LOGIN', targetType: 'user', targetId: user.id, ip });
-    return { user: this.publicUser(user), canClaimDaily: this.canClaimDaily(user.id), ...this.createSession(user.id, ip, user.role !== 'PLAYER') };
+    const googleLinked = linkTicket ? this._redeemLinkTicket(linkTicket, user, ip) : false;
+    return {
+      user: this.publicUser(this.getUser(user.id)),
+      canClaimDaily: this.canClaimDaily(user.id),
+      ...(linkTicket ? { googleLinked } : {}),
+      ...this.createSession(user.id, ip, user.role !== 'PLAYER'),
+    };
+  }
+
+  // ---- Sign in with Google ---------------------------------------------------
+  /** Issues a single-use nonce that the browser binds into the Google ID token (prevents token replay). */
+  issueAuthNonce(purpose = 'google') {
+    const nonce = crypto.randomBytes(24).toString('base64url');
+    const now = nowIso();
+    this.db.run('DELETE FROM auth_nonces WHERE expires_at < ?', now);
+    this.db.run(
+      'INSERT INTO auth_nonces (nonce_hash,purpose,created_at,expires_at) VALUES (?,?,?,?)',
+      sha256(nonce), purpose, now, new Date(Date.now() + NONCE_TTL_MS).toISOString()
+    );
+    return { nonce, expiresAt: new Date(Date.now() + NONCE_TTL_MS).toISOString() };
+  }
+
+  /** Atomically consumes a nonce; returns true exactly once for a valid, unexpired nonce. */
+  consumeAuthNonce(nonce, purpose = 'google') {
+    if (typeof nonce !== 'string' || nonce.length < 16 || nonce.length > 128) return false;
+    const r = this.db.run('DELETE FROM auth_nonces WHERE nonce_hash = ? AND purpose = ? AND expires_at > ?', sha256(nonce), purpose, nowIso());
+    return r.changes === 1;
+  }
+
+  _issueOAuthTicket(purpose, { provider, subject, email, name }) {
+    const ticket = `dct_${crypto.randomBytes(32).toString('hex')}`;
+    const now = nowIso();
+    const expiresAt = new Date(Date.now() + OAUTH_TICKET_TTL_MS).toISOString();
+    this.db.run('DELETE FROM oauth_tickets WHERE expires_at < ?', now);
+    this.db.run(
+      'INSERT INTO oauth_tickets (ticket_hash,purpose,provider,subject,email,name,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?)',
+      sha256(ticket), purpose, provider, subject, email, name ? String(name).slice(0, 60) : null, now, expiresAt
+    );
+    return { ticket, expiresAt };
+  }
+
+  _consumeOAuthTicket(ticket, purpose) {
+    if (typeof ticket !== 'string' || !ticket.startsWith('dct_') || ticket.length > 100) return null;
+    const h = sha256(ticket);
+    return this.db.tx(() => {
+      const row = this.db.get('SELECT * FROM oauth_tickets WHERE ticket_hash = ? AND purpose = ?', h, purpose);
+      if (!row) return null;
+      this.db.run('DELETE FROM oauth_tickets WHERE ticket_hash = ?', h);
+      return row.expires_at > nowIso() ? row : null;
+    });
+  }
+
+  _linkIdentity(user, { provider, subject, email }, ip, via) {
+    const existing = this.db.get('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?', provider, subject);
+    if (existing && existing.user_id !== user.id) throw new AppError(409, 'IDENTITY_IN_USE', 'That Google account is already linked to a different player account.');
+    const mine = this.db.get('SELECT subject FROM user_identities WHERE user_id = ? AND provider = ?', user.id, provider);
+    if (mine && mine.subject !== subject) throw new AppError(409, 'IDENTITY_CONFLICT', 'A different Google account is already linked to this player account.');
+    if (!existing) {
+      const now = nowIso();
+      this.db.run(
+        'INSERT INTO user_identities (provider,subject,user_id,email,created_at,last_login_at) VALUES (?,?,?,?,?,?)',
+        provider, subject, user.id, email, now, now
+      );
+      this.audit.record({ actorId: user.id, actorRole: user.role, action: 'IDENTITY_LINKED', targetType: 'user', targetId: user.id, ip, details: { provider, via } });
+    }
+  }
+
+  _redeemLinkTicket(linkTicket, user, ip) {
+    const t = this._consumeOAuthTicket(linkTicket, 'link');
+    if (!t || user.role !== 'PLAYER' || t.email !== user.email) return false;
+    try {
+      this._linkIdentity(user, { provider: t.provider, subject: t.subject, email: t.email }, ip, 'password_login');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Resolves VERIFIED Google claims to a player session, a profile-completion ticket (new players must still
+   * supply DOB + state for age/jurisdiction compliance) or a password-link ticket (existing email whose ownership
+   * Google is not authoritative for). Staff accounts can never use social login.
+   */
+  googleSignIn(claims, ip = null) {
+    const subject = String(claims.sub);
+    const email = String(claims.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) throw bad('INVALID_EMAIL', 'Your Google account must have a valid email address.');
+    let identity = this.db.get('SELECT * FROM user_identities WHERE provider = ? AND subject = ?', 'google', subject);
+    let user = identity ? this.getUser(identity.user_id) : null;
+
+    if (!user) {
+      const existing = this.db.get('SELECT * FROM users WHERE email = ?', email);
+      if (existing) {
+        if (existing.role !== 'PLAYER') throw forbidden('STAFF_PASSWORD_REQUIRED', 'Staff accounts must sign in with email and password.');
+        // Google is only authoritative for Gmail addresses and Google Workspace domains (`hd` claim).
+        const authoritative = /@(gmail|googlemail)\.com$/.test(email) || (typeof claims.hd === 'string' && claims.hd.length > 0 && email.endsWith(`@${String(claims.hd).toLowerCase()}`));
+        if (!authoritative) {
+          const { ticket, expiresAt } = this._issueOAuthTicket('link', { provider: 'google', subject, email, name: claims.name });
+          return { needsLink: true, linkTicket: ticket, linkTicketExpiresAt: expiresAt, email };
+        }
+        this._linkIdentity(existing, { provider: 'google', subject, email }, ip, 'verified_email');
+        user = existing;
+      } else {
+        const { ticket, expiresAt } = this._issueOAuthTicket('signup', { provider: 'google', subject, email, name: claims.name });
+        return { needsProfile: true, signupTicket: ticket, signupTicketExpiresAt: expiresAt, profile: { email, name: claims.name ? String(claims.name).slice(0, 60) : '' } };
+      }
+    }
+
+    if (user.status === 'closed') throw forbidden('ACCOUNT_CLOSED', 'Account closed.');
+    if (user.role !== 'PLAYER') throw forbidden('STAFF_PASSWORD_REQUIRED', 'Staff accounts must sign in with email and password.');
+    this.db.run('UPDATE user_identities SET last_login_at = ?, email = ? WHERE provider = ? AND subject = ?', nowIso(), email, 'google', subject);
+    this.audit.record({ actorId: user.id, actorRole: user.role, action: 'LOGIN', targetType: 'user', targetId: user.id, ip, details: { method: 'google' } });
+    return { user: this.publicUser(this.getUser(user.id)), canClaimDaily: this.canClaimDaily(user.id), ...this.createSession(user.id, ip) };
+  }
+
+  /** Second step for brand-new Google players: age + state + terms, then the account is created atomically. */
+  completeGoogleSignup({ signupTicket, dob, state, name, acceptTerms } = {}, ip = null) {
+    if (acceptTerms !== true) throw bad('TERMS_REQUIRED', 'Please confirm you are 18+ and accept the Terms of Service and Privacy Policy.');
+    this._validatePlayerProfile({ dob, state }); // fail fast without burning the ticket
+    const t = this._consumeOAuthTicket(signupTicket, 'signup');
+    if (!t) throw new AppError(401, 'SIGNUP_TICKET_INVALID', 'Your Google sign-up expired. Please choose "Continue with Google" again.');
+    const id = this._createPlayer(
+      {
+        email: t.email,
+        passwordHash: () => unusablePasswordHash(t.provider),
+        name: String(name || '').trim() || t.name,
+        dob,
+        state,
+        identity: { provider: t.provider, subject: t.subject, email: t.email },
+      },
+      ip,
+      'USER_REGISTERED_GOOGLE'
+    );
+    return { user: this.publicUser(this.getUser(id)), canClaimDaily: this.canClaimDaily(id), ...this.createSession(id, ip) };
+  }
+
+  /** Step-up for Google-only players: a fresh Google credential for the SAME linked Google account. */
+  stepUpWithGoogle(session, user, claims) {
+    const ident = this.db.get('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?', 'google', String(claims.sub));
+    if (!ident || ident.user_id !== user.id) throw new AppError(401, 'BAD_CREDENTIALS', 'That Google account is not linked to this player account.');
+    if (Date.now() / 1000 - Number(claims.iat) > this.config.admin.stepUpWindowMinutes * 60) {
+      throw new AppError(401, 'REAUTH_STALE', 'Please confirm with Google again.');
+    }
+    this.db.run('UPDATE sessions SET last_step_up_at = ? WHERE token_hash = ?', nowIso(), session.token_hash);
+    this.audit.record({ actorId: user.id, actorRole: user.role, action: 'STEP_UP', targetType: 'user', targetId: user.id, details: { method: 'google' } });
+    return { stepUpUntil: new Date(Date.now() + this.config.admin.stepUpWindowMinutes * 60e3).toISOString() };
+  }
+
+  // ---- persistent sessions (rotating refresh tokens) -------------------------
+  _refreshCfg() {
+    const s = this.config.session || {};
+    return { ttlMs: (s.refreshTtlDays ?? 30) * 86400e3, absoluteMs: (s.refreshAbsoluteDays ?? 90) * 86400e3 };
+  }
+
+  /** Issues a refresh token (players only). Only its SHA-256 hash is stored. */
+  issueRefreshToken(userId, { ip = null, userAgent = null, familyId = null, familyCreatedAt = null } = {}) {
+    const user = this.getUser(userId);
+    if (!user || user.role !== 'PLAYER' || user.status === 'closed') return null;
+    const { ttlMs, absoluteMs } = this._refreshCfg();
+    const token = `dcr_${crypto.randomBytes(32).toString('hex')}`;
+    const now = nowIso();
+    const famCreated = familyCreatedAt || now;
+    const expiresMs = Math.min(Date.now() + ttlMs, Date.parse(famCreated) + absoluteMs);
+    const expiresAt = new Date(expiresMs).toISOString();
+    this.db.run(
+      `INSERT INTO refresh_tokens (token_hash,family_id,family_created_at,user_id,created_at,expires_at,ip,user_agent)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      sha256(token), familyId || newId('rtf'), famCreated, userId, now, expiresAt, ip, userAgent ? String(userAgent).slice(0, 200) : null
+    );
+    return { refreshToken: token, refreshExpiresAt: expiresAt };
+  }
+
+  /**
+   * Rotates a refresh token and mints a new access session. Presenting an already-rotated token outside a short
+   * concurrency leeway (two tabs refreshing at once) is treated as theft: the whole token family is revoked.
+   */
+  rotateRefreshToken(token, { ip = null, userAgent = null } = {}) {
+    const fail = (code = 'REFRESH_INVALID') => new AppError(401, code, 'Your saved sign-in has expired. Please sign in again.');
+    if (typeof token !== 'string' || !/^dcr_[0-9a-f]{64}$/.test(token)) throw fail();
+    const h = sha256(token);
+    const outcome = this.db.tx(() => {
+      const row = this.db.get('SELECT * FROM refresh_tokens WHERE token_hash = ?', h);
+      if (!row) return { error: 'REFRESH_INVALID' };
+      const now = nowIso();
+      if (row.revoked_at) {
+        const benign = row.rotated_at && row.replaced_by_hash && Date.now() - Date.parse(row.rotated_at) < REFRESH_REUSE_LEEWAY_MS;
+        if (!benign) {
+          this.db.run('UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE family_id = ?', now, row.family_id);
+          return { error: 'REFRESH_REUSED', reuse: row };
+        }
+        const user = this.getUser(row.user_id);
+        if (!user || user.status === 'closed' || user.role !== 'PLAYER') return { error: 'REFRESH_INVALID' };
+        return { user, next: null };
+      }
+      if (row.expires_at <= now) return { error: 'REFRESH_EXPIRED' };
+      const user = this.getUser(row.user_id);
+      if (!user || user.status === 'closed' || user.role !== 'PLAYER') {
+        this.db.run('UPDATE refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL', now, row.family_id);
+        return { error: 'REFRESH_INVALID' };
+      }
+      const next = this.issueRefreshToken(user.id, { ip, userAgent, familyId: row.family_id, familyCreatedAt: row.family_created_at });
+      this.db.run(
+        'UPDATE refresh_tokens SET revoked_at = ?, rotated_at = ?, replaced_by_hash = ? WHERE token_hash = ?',
+        now, now, next ? sha256(next.refreshToken) : null, h
+      );
+      return { user, next };
+    });
+    if (outcome.error) {
+      if (outcome.reuse) {
+        this.audit.record({ actorId: outcome.reuse.user_id, actorRole: 'PLAYER', action: 'REFRESH_TOKEN_REUSE_DETECTED', targetType: 'user', targetId: outcome.reuse.user_id, ip, details: { family: outcome.reuse.family_id } });
+      }
+      throw fail(outcome.error);
+    }
+    const { user, next } = outcome;
+    return {
+      user: this.publicUser(user),
+      canClaimDaily: this.canClaimDaily(user.id),
+      ...this.createSession(user.id, ip),
+      refresh: next,
+    };
+  }
+
+  /** Revokes the whole refresh-token family that `token` belongs to (sign-out on this device). */
+  revokeRefreshToken(token) {
+    if (typeof token !== 'string' || !/^dcr_[0-9a-f]{64}$/.test(token)) return;
+    const row = this.db.get('SELECT family_id FROM refresh_tokens WHERE token_hash = ?', sha256(token));
+    if (row) this.db.run('UPDATE refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL', nowIso(), row.family_id);
+  }
+
+  /** Housekeeping for expired auth artifacts (called by the Durable Object alarm). */
+  purgeExpiredAuthArtifacts() {
+    const now = nowIso();
+    const stale = new Date(Date.now() - 7 * 86400e3).toISOString();
+    this.db.run('DELETE FROM auth_nonces WHERE expires_at < ?', now);
+    this.db.run('DELETE FROM oauth_tickets WHERE expires_at < ?', now);
+    this.db.run('DELETE FROM refresh_tokens WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)', now, stale);
   }
 
   createSession(userId, ip = null, staff = false) {
@@ -156,7 +416,12 @@ export class Accounts {
   getUser(id) { return this.db.get('SELECT * FROM users WHERE id = ?', id); }
 
   publicUser(u) {
-    return { id: u.id, email: u.email, name: u.name, role: u.role, state: u.state, kycStatus: u.kyc_status, status: u.status };
+    const google = this.db.get('SELECT 1 AS x FROM user_identities WHERE user_id = ? AND provider = ?', u.id, 'google');
+    return {
+      id: u.id, email: u.email, name: u.name, role: u.role, state: u.state, kycStatus: u.kyc_status, status: u.status,
+      hasPassword: String(u.password_hash || '').startsWith('scrypt$'),
+      googleLinked: Boolean(google),
+    };
   }
 
   // ---- geo sensor & compliance gates ---------------------------------------
