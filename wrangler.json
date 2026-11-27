@@ -17,7 +17,8 @@
     "DC_STORE_MODE": "sweepstakes",
     "DC_SC_PLAY_ENABLED": "true",
     "DC_REDEMPTION_METHODS": "",
-    "DC_PAYMENT_PROVIDERS": "nowpayments"
+    "DC_PAYMENT_PROVIDERS": "nowpayments",
+    "GOOGLE_CLIENT_IDS": "190214777128-09gd83ltvsgr3enc778ftlbfik498dld.apps.googleusercontent.com"
   },
   "durable_objects": {
     "bindings": [
