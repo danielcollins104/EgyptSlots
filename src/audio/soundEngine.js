@@ -462,7 +462,8 @@ class SoundEngine {
 
     this.triggerHaptics([22, 30, 40, 25, 50]);
     const now = this.ctx.currentTime;
-    const totalSec = Math.max(0.6, Math.min(2.6, Number(durationSec) || 1.65));
+    // Extended ceiling covers the slow-mo tick reveal (cruise + landing ≈ 3.7s)
+    const totalSec = Math.max(0.6, Math.min(4.4, Number(durationSec) || 1.65));
 
     // 1. Sustained rising harmonic tension pad that swells in volume over totalSec
     const padNotes = [HARMONIC_SCALE.C4, HARMONIC_SCALE.G4, HARMONIC_SCALE.D5, HARMONIC_SCALE.E5];
@@ -496,7 +497,7 @@ class SoundEngine {
     ];
     let cursor = 0.04;
     let stepIdx = 0;
-    while (cursor < totalSec - 0.04 && stepIdx < 24) {
+    while (cursor < totalSec - 0.04 && stepIdx < 48) {
       const progress = Math.min(1, cursor / totalSec);
       // Accelerating tempo: interval shrinks from 0.135s -> 0.042s
       const stepInterval = 0.135 - progress * 0.093;
@@ -593,6 +594,56 @@ class SoundEngine {
   playReelTick(colIndex = 0) {
     // Continuous reel clicking stays silent to maintain hypnotic flow state
     return;
+  }
+
+  /**
+   * SLOW-MO SUSPENSE TICK ("Watch Every Symbol" Reveal)
+   * One audible wooden-clave "tock" per symbol that ticks past during the slow-motion
+   * anticipation reveal. Pitch climbs exponentially with each successive tick while the
+   * haptic pulse strengthens — mirroring the accelerating-heartbeat riser underneath.
+   * Base pitch follows the C-Major pentatonic column ladder so later reels feel higher.
+   */
+  playSuspenseTick(step = 1, colIndex = 4) {
+    if (this.muted || !this._canPlay('suspenseTick', 90)) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const safeStep = Math.max(1, Math.min(14, step));
+    const safeCol = Math.max(0, Math.min(4, colIndex));
+    const progress = (safeStep - 1) / 13;
+
+    // Escalating haptic pulse per tick (stronger as the reveal approaches the wire)
+    this.triggerHaptics([Math.round(12 + progress * 26)]);
+
+    const now = this.ctx.currentTime;
+    const baseFreq = (REEL_STOP_BASS[safeCol] || HARMONIC_SCALE.A3) * 2;
+    const tickFreq = Math.min(HARMONIC_SCALE.C6, baseFreq * Math.pow(1.0595, safeStep - 1));
+    const gain = 0.05 + progress * 0.075;
+
+    // Wooden clave tock, rising in pitch with each tick
+    this._playWarmNote({
+      freq: tickFreq,
+      endFreq: tickFreq * 0.82,
+      startTime: now,
+      duration: 0.06,
+      peakGain: gain,
+      type: 'triangle',
+      filterCutoff: 900 + progress * 1600,
+      attackSec: 0.004,
+    });
+
+    // Faint shimmering overtone that only emerges on the final ticks
+    if (progress > 0.45) {
+      this._playWarmNote({
+        freq: tickFreq * 2,
+        startTime: now + 0.008,
+        duration: 0.05,
+        peakGain: gain * 0.4,
+        type: 'sine',
+        filterCutoff: 2400,
+        attackSec: 0.005,
+      });
+    }
   }
 
   initTickBuffers() {
