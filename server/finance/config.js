@@ -74,6 +74,8 @@ export function loadConfig(env = process.env, overrides = {}) {
       // Free Alternative Method of Entry (no purchase necessary) - one claim per UTC day.
       amoeDailyGc: num(env.DC_AMOE_DAILY_GC, 2000),
       amoeDailySc: num(env.DC_AMOE_DAILY_SC_CENTS, 20), // cents (0.20 SC)
+      // Free entry REQUEST (web form / mail-in fulfilled by staff): same SC as the smallest paid package, once per ISO week.
+      amoeRequestPeriodDays: num(env.DC_AMOE_REQUEST_PERIOD_DAYS, 7),
     },
 
     game: {

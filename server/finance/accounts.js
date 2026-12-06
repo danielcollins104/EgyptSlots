@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { AppError, bad, forbidden, newId, nowIso } from './ledger.js';
 import { US_STATES } from './config.js';
+import { SWEEPSTAKES_CONFIG } from '../../src/config/sweepstakesConfig.js';
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -195,6 +196,27 @@ export class Accounts {
       if (c.amoeDailyGc > 0) this.ledger.post({ userId: user.id, type: 'AMOE_GC', currency: 'GC', amount: c.amoeDailyGc, idempotencyKey: `${key}:GC`, refType: 'promo', refId: 'amoe_daily' });
       if (c.amoeDailySc > 0) this.ledger.post({ userId: user.id, type: 'AMOE_SC', currency: 'SC', amount: c.amoeDailySc, unplayedDelta: c.amoeDailySc, idempotencyKey: `${key}:SC`, refType: 'promo', refId: 'amoe_daily' });
       return { gc: c.amoeDailyGc, sc: c.amoeDailySc / 100 };
+    });
+  }
+
+  /**
+   * Equal-treatment free entry (no purchase necessary): grants exactly the SC bonus that the SMALLEST paid package
+   * includes - and the same GC base - once per period, so the free route is never materially worse than buying.
+   */
+  claimFreeEntryRequest(user) {
+    this.assertCanPlay(user);
+    const smallest = [...SWEEPSTAKES_CONFIG.storePackages].sort((a, b) => a.priceUsd - b.priceUsd)[0];
+    const scCents = Math.round(smallest.freeSweepsCoins * 100);
+    const gc = Math.round(smallest.goldCoins);
+    const days = this.config.compliance.amoeRequestPeriodDays;
+    const period = `p${Math.floor(Date.now() / (days * 86400e3))}`;
+    return this.db.tx(() => {
+      const r = this.db.run('INSERT OR IGNORE INTO promo_claims (user_id,promo_id,period_key,created_at) VALUES (?,?,?,?)', user.id, 'amoe_request', period, nowIso());
+      if (r.changes !== 1) throw new AppError(409, 'ALREADY_CLAIMED', `Free entry request already used this ${days}-day period.`);
+      const key = `amoe-req:${user.id}:${period}`;
+      this.ledger.post({ userId: user.id, type: 'AMOE_GC', currency: 'GC', amount: gc, idempotencyKey: `${key}:GC`, refType: 'promo', refId: 'amoe_request' });
+      if (scCents > 0) this.ledger.post({ userId: user.id, type: 'AMOE_SC', currency: 'SC', amount: scCents, unplayedDelta: scCents, idempotencyKey: `${key}:SC`, refType: 'promo', refId: 'amoe_request' });
+      return { gc, sc: scCents / 100, periodDays: days };
     });
   }
 

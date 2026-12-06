@@ -56,6 +56,26 @@ export function getPaymentReturnUrl(pkgId) {
   return `https://oopsiwon.com/?payment_success=true&pkg=${encodeURIComponent(pkgId || '')}`;
 }
 
+/**
+ * Promotional Sweeps Coins included free with a Gold Coin purchase, per USD of package price.
+ * Deliberately well below 1:1 so SC is a small free bonus and NOT the thing being bought; Gold Coins are
+ * priced on their own entertainment value. Counsel may lower this (0 = fully decoupled) without other code
+ * changes. Server override: DC_SC_BONUS_PER_USD. PLACEHOLDER VALUE - confirm with gaming counsel.
+ */
+const readEnv = (k) => {
+  try {
+    if (typeof process !== 'undefined' && process.env && process.env[k] !== undefined) return process.env[k];
+  } catch {}
+  return undefined;
+};
+const envRatio = Number(readEnv('DC_SC_BONUS_PER_USD'));
+export const SC_BONUS_PER_USD = Number.isFinite(envRatio) && readEnv('DC_SC_BONUS_PER_USD') !== '' && readEnv('DC_SC_BONUS_PER_USD') !== undefined ? Math.max(0, envRatio) : 0.25;
+
+/** Bonus SC for a package price (2dp, rounded down so the free bonus never rounds up past the ratio). */
+export function bonusScForPrice(priceUsd) {
+  return Math.floor(Number(priceUsd) * SC_BONUS_PER_USD * 100) / 100;
+}
+
 export const SWEEPSTAKES_CONFIG = {
   // Cashtag operator configuration for real payments
   cashtagHandle: CASHTAG_HANDLE,
@@ -373,47 +393,46 @@ export const SWEEPSTAKES_CONFIG = {
 };
 
 /**
- * Calculates dynamic Gold Coins and Free Sweeps Coins for any custom purchase amount ($USD)
- * with scaling VIP bonuses for high rollers.
+ * Gold Coin pricing for any custom purchase amount ($USD). Promotional SC follows the single flat
+ * SC_BONUS_PER_USD ratio - there are no volume/VIP SC bonus tiers.
  */
 export function calculateCustomPackage(amountUsd) {
   const raw = Number(amountUsd);
   const num = Number(Math.max(1, Math.min(1000000, isNaN(raw) ? 25 : raw)).toFixed(2));
-
-  // Tiered VIP bonuses matching & scaling across the store:
-  // >= $50,000  -> +25% Extra Free SC
-  // >= $10,000  -> +18% Extra Free SC
-  // >= $5,000   -> +15% Extra Free SC
-  // >= $100     -> +15% Extra Free SC
-  // >= $20      -> +10% Extra Free SC
-  // >= $10      -> +5% Extra Free SC
-  // <  $10      -> 1:1 Free SC (1.00 SC per $1.00)
-  let bonusRate = 0;
-  if (num >= 50000) bonusRate = 0.25;
-  else if (num >= 10000) bonusRate = 0.18;
-  else if (num >= 100) bonusRate = 0.15;
-  else if (num >= 20) bonusRate = 0.10;
-  else if (num >= 10) bonusRate = 0.05;
-
-  const freeSweepsCoins = Number((num * (1 + bonusRate)).toFixed(2));
   const gcPerDollar =
     num >= 100 ? 4000 : num >= 50 ? 3500 : num >= 20 ? 3000 : num >= 10 ? 2500 : 2000;
   const goldCoins = Math.round(num * gcPerDollar);
-  const bonusPct = Math.round(bonusRate * 100);
 
   return {
     id: `pkg_custom_${num}`,
     priceUsd: num,
     goldCoins,
-    freeSweepsCoins,
+    freeSweepsCoins: bonusScForPrice(num),
     popular: false,
-    badge: bonusPct > 0 ? `CUSTOM VIP • +${bonusPct}% SC` : 'CUSTOM AMOUNT',
-    tagline:
-      bonusPct > 0
-        ? `Custom Bundle (+${bonusPct}% Extra Free SC)`
-        : 'Custom Gold Coin & Free SC Bundle',
-    savings: bonusPct > 0 ? `${bonusPct}% Extra Free SC` : null,
+    badge: 'CUSTOM AMOUNT',
+    tagline: 'Custom Gold Coin package — includes free bonus Sweeps Coins',
+    savings: null,
     isCustom: true,
     cashAppPaymentLink: getCashAppPaymentLink(num),
   };
+}
+
+// ----------------------------------------------------------------------------
+// Purchase-copy compliance pass. Applied once at load so every surface (client + server) agrees:
+//  * SC is a flat, small free bonus (SC_BONUS_PER_USD) - never tiered, never rail-dependent.
+//  * No marketing that frames SC as the thing purchased (value, savings, "redeemable", cash-out/payout perks).
+// ----------------------------------------------------------------------------
+const SC_MARKETING_RE = /\bSC\b|sweeps|redeemable|real prize|cash ?out|payout|redemption|prize|settlement|\bvalue\b|bankroll|\+\d+%/i;
+for (const pkg of [
+  ...SWEEPSTAKES_CONFIG.storePackages,
+  SWEEPSTAKES_CONFIG.featuredRoyalPackage,
+  ...SWEEPSTAKES_CONFIG.highRollerPackages,
+  ...SWEEPSTAKES_CONFIG.rescuePackages,
+]) {
+  if (!pkg) continue;
+  pkg.freeSweepsCoins = bonusScForPrice(pkg.priceUsd);
+  if (SC_MARKETING_RE.test(pkg.badge || '')) pkg.badge = pkg.popular ? 'MOST POPULAR' : null;
+  if (SC_MARKETING_RE.test(pkg.tagline || '')) pkg.tagline = 'Gold Coins for entertainment — includes free bonus Sweeps Coins';
+  if (SC_MARKETING_RE.test(pkg.vipPerk || '')) pkg.vipPerk = null;
+  if (SC_MARKETING_RE.test(pkg.savings || '')) pkg.savings = null;
 }

@@ -125,6 +125,7 @@ export class ApiRouter {
     this._r('GET', '/api/balance', P, ({ f, user }) => ({ balance: f.accounts.balance(user.id) }));
     this._r('GET', '/api/ledger', P, ({ f, user }) => ({ history: f.ledger.history(user.id, 100) }));
     this._r('POST', '/api/promo/daily', P, ({ f, user }) => ({ granted: f.accounts.claimDaily(user), balance: f.accounts.balance(user.id) }));
+    this._r('POST', '/api/promo/free-entry', P, ({ f, user }) => ({ granted: f.accounts.claimFreeEntryRequest(user), balance: f.accounts.balance(user.id) }));
     this._r('POST', '/api/account/self-exclude', P, ({ f, user, body }) => f.accounts.selfExclude(user.id, Number(body.days)));
 
     // Cashier

@@ -30,7 +30,7 @@ export const cashAppProcessor = {
     label: 'Cash App Pay',
     shortLabel: 'Cash App',
     badge: '+5% FREE SC',
-    bonusScPct: 5,
+    bonusScPct: 0, // no payment-method-dependent SC bonus (compliance)
     subtitle: `Instant P2P transfer to ${CASHTAG_HANDLE} — include your order code (+5% Extra SC)`,
     enabled: true,
   },

@@ -26,7 +26,7 @@ export const cryptoProcessor = {
     label: 'Crypto Vault',
     shortLabel: 'Crypto (+5%)',
     badge: '+5% FREE SC',
-    bonusScPct: 5,
+    bonusScPct: 0, // no payment-method-dependent SC bonus (compliance)
     subtitle: 'USDT, Solana, Bitcoin & Ethereum with live on-chain verification',
     enabled: true,
   },

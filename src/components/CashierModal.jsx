@@ -239,7 +239,7 @@ function StorePanel({ flash, refresh }) {
     return (
       <div>
         <h3 style={{ color: '#ffd978' }}>Payment <Status s={status?.status || 'pending'} /></h3>
-        <p className="cx-note">Order {active.intent.id} · ${active.intent.amountUsd.toFixed(2)} · {active.intent.gc.toLocaleString()} GC + {fmtSc(active.intent.sc)} free promotional SC</p>
+        <p className="cx-note">Order {active.intent.id} · ${active.intent.amountUsd.toFixed(2)} · {active.intent.gc.toLocaleString()} GC, including {fmtSc(active.intent.sc)} free bonus SC</p>
         {a.type === 'crypto' && (
           <Readable label="the payment instructions">
             <p className="cx-note"><AlertTriangle size={14} /> {a.warning}</p>
@@ -269,7 +269,7 @@ function StorePanel({ flash, refresh }) {
             <h4>{p.title || p.id}</h4>
             <div className="cx-price">${p.priceUsd.toFixed(2)}</div>
             <div>{p.gc.toLocaleString()} GC</div>
-            <div className="cx-note">+ {fmtSc(p.sc)} SC free promotional entries</div>
+            <div className="cx-note">Includes {fmtSc(p.sc)} free bonus SC · no purchase necessary</div>
             {p.badge && <div className="cx-note">{p.badge}</div>}
           </button>
         ))}
@@ -407,7 +407,9 @@ function AccountPanel({ flash, refresh }) {
       <h3 style={{ color: '#ffd978' }}>Free daily entry (no purchase necessary)</h3>
       <p className="cx-note">Claim your free Gold Coins and Sweeps Coins once per day — no purchase required.</p>
       <div className="cx-row"><button className="cx-btn" disabled={busy} onClick={async () => { setBusy(true); try { const d = await api.dailyFree(); flash('ok', `Claimed ${d.granted.gc.toLocaleString()} GC + ${d.granted.sc.toFixed(2)} SC.`); refresh(); } catch (e) { flash('err', errText(e)); } finally { setBusy(false); } }}><CheckCircle2 size={16} /> Claim free daily entry</button></div>
-      <p className="cx-note">Alternate mail-in entry: see the Official Sweepstakes Rules.</p>
+      <h4 style={{ color: '#ffd978' }}>Free entry request</h4>
+      <p className="cx-note">Request the same Sweeps Coin amount included with our smallest Gold Coin package — free, no purchase necessary, once per week. A mail-in option is described in the Official Sweepstakes Rules.</p>
+      <div className="cx-row"><button className="cx-btn sec" disabled={busy} onClick={async () => { setBusy(true); try { const d = await api.freeEntry(); flash('ok', `Free entry granted: ${d.granted.gc.toLocaleString()} GC + ${d.granted.sc.toFixed(2)} SC.`); refresh(); } catch (e) { flash('err', errText(e)); } finally { setBusy(false); } }}>Request free entry</button></div>
       <h3 style={{ color: '#ffd978', marginTop: 24 }}>Responsible play</h3>
       <div className="cx-row">
         <select className="cx-sel" value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 7, 30, 90, 365].map((d) => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''}</option>)}</select>

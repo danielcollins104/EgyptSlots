@@ -3527,7 +3527,8 @@ export default function App() {
             <span>{turboFlow ? 'TURBO ON' : 'TURBO'}</span>
           </button>
 
-          <button
+          {DEMO_FORCED_OUTCOMES_ENABLED && (
+            <button
             className="dc-action-btn special-bonus"
             onClick={() => triggerSpin('lightning_suspense')}
             disabled={isSpinning}
@@ -3536,8 +3537,10 @@ export default function App() {
             <Zap size={15} color="#00f0ff" />
             <span>⚡ 3-Tile Strike</span>
           </button>
+          )}
 
-          <button
+          {DEMO_FORCED_OUTCOMES_ENABLED && (
+            <button
             className="dc-action-btn special-bonus"
             onClick={() => triggerSpin('bonus')}
             disabled={isSpinning}
@@ -3546,6 +3549,7 @@ export default function App() {
             <Gift size={15} />
             <span>{THEME_COPY.bonusSpinButtonLabel}</span>
           </button>
+          )}
 
           <button
             className="dc-action-btn special-bonus-direct"
@@ -3578,7 +3582,8 @@ export default function App() {
             <span>Free Spins (10)</span>
           </button>
 
-          <button
+          {DEMO_FORCED_OUTCOMES_ENABLED && (
+            <button
             className="dc-action-btn special-anubis"
             onClick={() => triggerSpin('anubis')}
             onMouseEnter={() => soundEngine.playButtonHover()}
@@ -3588,8 +3593,10 @@ export default function App() {
             <Flame size={15} />
             <span>{THEME_COPY.expandDemoButtonLabel}</span>
           </button>
+          )}
 
-          <button
+          {DEMO_FORCED_OUTCOMES_ENABLED && (
+            <button
             className="dc-action-btn special-bigwin"
             onClick={() => triggerSpin('bigwin')}
             onMouseEnter={() => soundEngine.playButtonHover()}
@@ -3599,6 +3606,7 @@ export default function App() {
             <Trophy size={15} />
             <span>{THEME_COPY.megaWinDemoButtonLabel}</span>
           </button>
+          )}
 
           <button
             className="dc-action-btn special-guardian-cycle"
@@ -4122,7 +4130,8 @@ export default function App() {
               </div>
             </button>
 
-            <button
+            {DEMO_FORCED_OUTCOMES_ENABLED && (
+              <button
               className="mobile-drawer-card bonus-card"
               onClick={() => {
                 setMobileMenuOpen(false);
@@ -4137,8 +4146,10 @@ export default function App() {
                 <small>Anubis &amp; Bastet Strike 3 Tiles → Supernova</small>
               </div>
             </button>
+            )}
 
-            <button
+            {DEMO_FORCED_OUTCOMES_ENABLED && (
+              <button
               className="mobile-drawer-card bonus-card"
               onClick={() => {
                 setMobileMenuOpen(false);
@@ -4152,6 +4163,7 @@ export default function App() {
                 <small>Spin 3+ Vault Keys</small>
               </div>
             </button>
+            )}
 
             <button
               className="mobile-drawer-card direct-vault-card"
@@ -4198,7 +4210,8 @@ export default function App() {
               </div>
             </button>
 
-            <button
+            {DEMO_FORCED_OUTCOMES_ENABLED && (
+              <button
               className="mobile-drawer-card anubis-card"
               onClick={() => {
                 setMobileMenuOpen(false);
@@ -4212,6 +4225,7 @@ export default function App() {
                 <small>1x3 Full Column Guardians</small>
               </div>
             </button>
+            )}
 
             <button
               className="mobile-drawer-card climax-card"
@@ -4227,7 +4241,8 @@ export default function App() {
               </div>
             </button>
 
-            <button
+            {DEMO_FORCED_OUTCOMES_ENABLED && (
+              <button
               className="mobile-drawer-card microwin-card"
               onClick={() => {
                 setMobileMenuOpen(false);
@@ -4241,8 +4256,10 @@ export default function App() {
                 <small>Quick Flow Payout</small>
               </div>
             </button>
+            )}
 
-            <button
+            {DEMO_FORCED_OUTCOMES_ENABLED && (
+              <button
               className="mobile-drawer-card miniwin-card"
               onClick={() => {
                 setMobileMenuOpen(false);
@@ -4256,8 +4273,10 @@ export default function App() {
                 <small>Emerald Bounty</small>
               </div>
             </button>
+            )}
 
-            <button
+            {DEMO_FORCED_OUTCOMES_ENABLED && (
+              <button
               className="mobile-drawer-card superwin-card"
               onClick={() => {
                 setMobileMenuOpen(false);
@@ -4271,8 +4290,10 @@ export default function App() {
                 <small>4-of-a-Kind Lapis</small>
               </div>
             </button>
+            )}
 
-            <button
+            {DEMO_FORCED_OUTCOMES_ENABLED && (
+              <button
               className="mobile-drawer-card bigwin-card"
               onClick={() => {
                 setMobileMenuOpen(false);
@@ -4286,8 +4307,10 @@ export default function App() {
                 <small>Temple Vault Payout</small>
               </div>
             </button>
+            )}
 
-            <button
+            {DEMO_FORCED_OUTCOMES_ENABLED && (
+              <button
               className="mobile-drawer-card megawin-card"
               onClick={() => {
                 setMobileMenuOpen(false);
@@ -4301,8 +4324,10 @@ export default function App() {
                 <small>Full Line Screen Jackpot</small>
               </div>
             </button>
+            )}
 
-            <button
+            {DEMO_FORCED_OUTCOMES_ENABLED && (
+              <button
               className="mobile-drawer-card ultrawin-card"
               onClick={() => {
                 setMobileMenuOpen(false);
@@ -4316,6 +4341,7 @@ export default function App() {
                 <small>Full Screen Celestial Triumph</small>
               </div>
             </button>
+            )}
 
             <button
               className="mobile-drawer-card guardian-stage-card"

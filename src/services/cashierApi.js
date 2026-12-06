@@ -53,6 +53,7 @@ export const api = {
   stepUp: (password) => request('POST', '/api/auth/step-up', { password }),
   me: () => request('GET', '/api/me'),
   dailyFree: () => request('POST', '/api/promo/daily', {}),
+  freeEntry: () => request('POST', '/api/promo/free-entry', {}),
   selfExclude: (days) => request('POST', '/api/account/self-exclude', { days }),
   ledger: () => request('GET', '/api/ledger'),
 

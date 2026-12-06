@@ -648,18 +648,18 @@ paymentService.saveResponsibleGamingState({
 // 15. MVC CHECKOUT ORCHESTRATOR, RAIL BONUS SC & WEBHOOK BONUS TOKENS SYNC
 // ----------------------------------------------------------------------------
 console.log('\n--- 15. Testing MVC Sweepstakes Checkout Orchestrator & Webhook Sync ---');
-const baseStarterPkg = SWEEPSTAKES_CONFIG.storePackages[0]; // $4.99 -> 5.00 SC
+const baseStarterPkg = SWEEPSTAKES_CONFIG.storePackages[0]; // $4.99 -> flat small SC bonus
 const cardPkg = sweepstakesCheckoutController.computePackageWithRailBonus(baseStarterPkg, 'card');
 const cashAppPkg = sweepstakesCheckoutController.computePackageWithRailBonus(baseStarterPkg, 'cashapp');
 const cryptoPkg = sweepstakesCheckoutController.computePackageWithRailBonus(baseStarterPkg, 'crypto');
 assert(
   cardPkg.freeSweepsCoins === baseStarterPkg.freeSweepsCoins && cardPkg.extraRailBonusSC === 0,
-  'Standard Card rail preserves exact base Sweeps Coins (5.00 SC on $4.99 starter pack)'
+  'Standard Card rail preserves exact base Sweeps Coins bonus'
 );
 assert(
-  cashAppPkg.freeSweepsCoins === Number((baseStarterPkg.freeSweepsCoins * 1.05).toFixed(2)) &&
-    cryptoPkg.freeSweepsCoins === Number((baseStarterPkg.freeSweepsCoins * 1.05).toFixed(2)),
-  'Cash App & Crypto Vault rails accurately compute +5% extra Sweeps Coins without jump-to-2000 corruption'
+  cashAppPkg.freeSweepsCoins === baseStarterPkg.freeSweepsCoins &&
+    cryptoPkg.freeSweepsCoins === baseStarterPkg.freeSweepsCoins,
+  'No payment rail grants extra Sweeps Coins (SC bonus is flat and independent of payment method)'
 );
 
 // (Card-form validation and saved-card vault tests removed: the in-app card rail was deleted in the
