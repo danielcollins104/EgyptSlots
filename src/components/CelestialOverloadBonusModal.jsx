@@ -404,9 +404,9 @@ export default function CelestialOverloadBonusModal({
       setCollectCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          if (collectFnRef.current) {
-            collectFnRef.current();
-          }
+          setTimeout(() => {
+            if (collectFnRef.current) collectFnRef.current();
+          }, 0);
           return 0;
         }
         return prev - 1;
@@ -428,7 +428,7 @@ export default function CelestialOverloadBonusModal({
         <header className="celestial-header">
           <div className="celestial-brand-badge">
             <Sparkles size={16} className="celestial-spark-icon" />
-            <span>🎉 FREE MONEY CELEBRATION • 100% GUARANTEED PRIZES!</span>
+            <span>✨ ROYAL BONUS CELEBRATION • 100% GUARANTEED PRIZES!</span>
             <button
               type="button"
               className={`bonus-autoplay-toggle-pill ${autoStrike ? 'autoplay-on' : 'autoplay-off'}`}

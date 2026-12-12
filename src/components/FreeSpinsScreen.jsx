@@ -595,8 +595,9 @@ export default function FreeSpinsScreen({
 
     return () => {
       cancelled = true;
+      hasStartedRef.current = false;
       if (launchTm) clearTimeout(launchTm);
-      if (autoLoopTimerRef.current) clearTimeout(autoLoopTimerRef.current);
+      clearAllSpinTimeouts();
     };
   }, [isOpen, bonusSessionId, initialSpins, isBlacklightSession, currencyMode, clearAllSpinTimeouts]);
 
@@ -611,7 +612,7 @@ export default function FreeSpinsScreen({
       setCollectCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          handleFinishAndCollect();
+          setTimeout(() => handleFinishAndCollect(), 0);
           return 0;
         }
         return prev - 1;

@@ -304,7 +304,7 @@ export default function BonusGameModal({
     setHwEntered(initialTab === 'holdspin');
     setAutoPlayBonus(true);
     autoPlayBonusRef.current = true;
-    setDoorsCountdown(1);
+    setDoorsCountdown(3);
     setTourFinishedCountdown(null);
     vaultRefillingRef.current = false;
     vaultDynamiteUsedRef.current = false;
@@ -650,19 +650,27 @@ export default function BonusGameModal({
     return order.find((id) => id !== activeTab) || order[0] || null;
   }, [hwCompleted, picksLeft, wheelSpinsLeft, raFlightsLeft, activeTab]);
 
-  // 1. ROYAL CHAKRA PORTALS: Snappy 1-second Auto-Start Countdown into the selected Bonus Chamber
+  // 1. ROYAL CHAKRA PORTALS: Clear 3-second Auto-Start Countdown so player sees all 4 Egyptian doors before entering
   useEffect(() => {
     if (!bonusSession || !serverBonusReady || activeTab !== 'doors' || !autoPlayBonus || !nextChamberId) {
-      setDoorsCountdown(1);
+      setDoorsCountdown(3);
       return;
     }
-    setDoorsCountdown(1);
-    const tm = setTimeout(() => {
-      soundEngine.playButtonClick?.(620);
-      setActiveTab(nextChamberId);
-      setDoorsCountdown(0);
-    }, 650);
-    return () => clearTimeout(tm);
+    setDoorsCountdown(3);
+    const interval = setInterval(() => {
+      setDoorsCountdown((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          setTimeout(() => {
+            soundEngine.playButtonClick?.(620);
+            setActiveTab(nextChamberId);
+          }, 0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
   }, [bonusSession, serverBonusReady, activeTab, autoPlayBonus, nextChamberId]);
 
   // 2. SACRED RELIC VAULT: Rapid auto-pick unsealed relics every 520ms while picks remain
@@ -750,9 +758,11 @@ export default function BonusGameModal({
         if (prev === null) return null;
         if (prev <= 1) {
           clearInterval(interval);
-          if (completeBonusFnRef.current) {
-            completeBonusFnRef.current();
-          }
+          setTimeout(() => {
+            if (completeBonusFnRef.current) {
+              completeBonusFnRef.current();
+            }
+          }, 0);
           return 0;
         }
         return prev - 1;
@@ -1339,15 +1349,15 @@ export default function BonusGameModal({
   const chamberGuideText =
     activeTab === 'doors'
       ? nextChamberId
-        ? `🎉 CONGRATULATIONS! YOU'RE IN THE FREE MONEY BONUS! Auto-starting your 4-Chamber Celebration Tour in ${doorsCountdown}s (or tap any chamber)!`
-        : `🎉 ALL 4 BONUS CHAMBERS COMPLETED! Total Free Money Won: +${formatAmt(totalCombinedBonusWin)} ${unitLabel}!`
+        ? `🎉 ROYAL BONUS UNLOCKED! Auto-starting your 4-Chamber Celebration Tour in ${doorsCountdown}s (or tap any chamber)!`
+        : `🎉 ALL 4 BONUS CHAMBERS COMPLETED! Total Bonus Won: +${formatAmt(totalCombinedBonusWin)} ${unitLabel}!`
       : activeTab === 'holdspin'
-      ? `🪙 FREE MONEY CHAMBER 1/4 (HOLD & WIN): Golden Orbs lock in & pay instant Free ${unitLabel}! Every new orb resets Respins back to 3 — 100% Automatic!`
+      ? `🪙 CHAMBER 1/4 (HOLD & WIN): Golden Orbs lock in & pay instant ${unitLabel}! Every new orb resets Respins back to 3.`
       : activeTab === 'vault'
-      ? `🏺 FREE MONEY CHAMBER 2/4 (RELIC VAULT): Every chest holds guaranteed Free ${unitLabel}, Multipliers, or Jackpots! Auto-opening chests for you now!`
+      ? `🏺 CHAMBER 2/4 (RELIC VAULT): Every chest reveals ${unitLabel}, Multipliers, or Royal Jackpots! Auto-opening chests now.`
       : activeTab === 'wheel'
-      ? `🎡 FREE MONEY CHAMBER 3/4 (CROWN CHAKRA WHEEL): Every spin wins guaranteed Free ${unitLabel}, 2× Upgrades, or Royal Pharaoh Jackpots! Auto-spinning for you now!`
-      : `☀️ FREE MONEY CHAMBER 4/4 (ASCENSION OF RA): The Sun Chariot climbs up to 100× Multiplier! Protected by Ra’s Shield — 100% Guaranteed Free ${unitLabel}!`;
+      ? `🎡 CHAMBER 3/4 (CROWN CHAKRA WHEEL): Every spin awards ${unitLabel}, 2× Upgrades, or Royal Pharaoh Jackpots!`
+      : `☀️ CHAMBER 4/4 (ASCENSION OF RA): The Sun Chariot climbs up to 100× Multiplier, protected by Ra’s Shield!`;
 
   // Next Available Chamber helper to encourage multi-chamber bonus tour (excluding current tab)
   const availableChambers = [
@@ -1366,8 +1376,8 @@ export default function BonusGameModal({
           {/* Centered Title & Hands-Free Auto-Play Toggle */}
           <div className="bonus-title-center-row">
             <div className="bonus-title-badge">
-              <Sparkles size={18} />
-              <span>🎉 {BONUS_CONFIG.modalTitle} • FREE MONEY CELEBRATION!</span>
+              <Sparkles size={16} />
+              <span>✨ {BONUS_CONFIG.modalTitle} • ROYAL BONUS CELEBRATION!</span>
             </div>
             <button
               type="button"
@@ -1385,7 +1395,7 @@ export default function BonusGameModal({
 
           {/* Crystal-Clear 1-Sentence Plain-English Celebration Guide */}
           <div className="bonus-celebration-guide-bar">
-            <span className="guide-free-money-tag">100% FREE BONUS MONEY</span>
+            <span className="guide-free-money-tag">ROYAL BONUS REWARDS</span>
             <span className="guide-plain-text">{chamberGuideText}</span>
           </div>
 
@@ -1492,9 +1502,9 @@ export default function BonusGameModal({
         {activeTab === 'doors' && (
           <div className="bonus-doors-stage">
             <div className="doors-hero-header">
-              <h2 className="doors-hero-title">🎉 FREE MONEY BONUS CELEBRATION! 🎉</h2>
+              <h2 className="doors-hero-title">✨ ROYAL CHAKRA BONUS PORTALS ✨</h2>
               <p className="doors-hero-sub">
-                SIT BACK &amp; CELEBRATE — EVERY CHAMBER PAYS 100% GUARANTEED FREE COINS AUTOMATICALLY!
+                CHOOSE ANY SACRED CHAMBER OR SIT BACK FOR YOUR AUTOMATIC 4-CHAMBER BONUS TOUR!
               </p>
               {nextChamberId && (
                 <button
@@ -1509,7 +1519,7 @@ export default function BonusGameModal({
                   <span>
                     {autoPlayBonus
                       ? `🚀 AUTO-STARTING FULL BONUS TOUR IN ${doorsCountdown}s... (TAP TO START NOW!)`
-                      : '🚀 START FULL FREE MONEY BONUS TOUR NOW!'}
+                      : '🚀 START FULL ROYAL BONUS TOUR NOW!'}
                   </span>
                   <ArrowRight size={18} />
                 </button>
@@ -1971,7 +1981,7 @@ export default function BonusGameModal({
         {/* SCREEN 5: ASCENSION OF RA (CRASH-STYLE MULTIPLIER RUN) */}
         {activeTab === 'ascension' && (
           <div className="bonus-ascension-stage">
-            <div className="bonus-stats-ribbon">
+            <div className="bonus-stats-ribbon bonus-stats-ribbon-4">
               <div className="bonus-stat-pill">
                 <span>ACTIVE GATE</span>
                 <strong>{raStep >= 0 ? `${ascensionNodes[raStep]}×` : 'GATE #1 READY'}</strong>
@@ -2114,7 +2124,7 @@ export default function BonusGameModal({
             <span className="bonus-total-usd">
               ({isSC
                 ? `$${Number(totalCombinedBonusWin).toFixed(2)} USD PRIZE VALUE`
-                : `$${(totalCombinedBonusWin * coinValue).toFixed(2)}`}
+                : 'SOCIAL GOLD COINS • ENTERTAINMENT PLAY'}
               )
             </span>
           </div>

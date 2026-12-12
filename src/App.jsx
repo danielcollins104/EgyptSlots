@@ -688,6 +688,8 @@ export default function App() {
   const [majorIlluminationActive, setMajorIlluminationActive] = useState(false);
   const [majorIlluminationCells, setMajorIlluminationCells] = useState([]);
   const [guardianBonusCelebrationOpen, setGuardianBonusCelebrationOpen] = useState(false);
+  const [devBonusInspectorOpen, setDevBonusInspectorOpen] = useState(false);
+  const [devBonusBusy, setDevBonusBusy] = useState(false);
   const bonusLaunchTimerRef = useRef(null);
   const bonusLaunchPendingRef = useRef(false);
 
@@ -989,6 +991,92 @@ export default function App() {
   const level = Math.max(1, Math.round(currencyMode === 'SC' ? totalBetSC / 0.25 : totalBetGC / 25));
   const coinValue = currencyMode === 'SC' ? lineBetSC : 1.0;
   const currentTheme = COLOR_PALETTES[neonThemeIdx % COLOR_PALETTES.length];
+
+  const handleDevCloseAllBonuses = useCallback(() => {
+    bonusLaunchPendingRef.current = false;
+    if (bonusLaunchTimerRef.current) {
+      clearTimeout(bonusLaunchTimerRef.current);
+      bonusLaunchTimerRef.current = null;
+    }
+    setFreeSpinsOpen(false);
+    setFreeSpinsSessionId(null);
+    setBlacklightModeActive(false);
+    setCelestialBonusOpen(false);
+    setCelestialSessionId(null);
+    setBonusSession(null);
+    setGuardianBonusCelebrationOpen(false);
+    setCollectorCelebrationOpen(false);
+    setPendingBonusTrigger(null);
+    setBigWinAmount(0);
+    setWinSplashAmount(0);
+  }, []);
+
+  const handleDevPreviewBonus = useCallback(async (bonusType) => {
+    if (!import.meta.env.DEV || devBonusBusy) return;
+    setDevBonusBusy(true);
+    handleDevCloseAllBonuses();
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      const existingToken = sessionStore.get?.();
+      if (existingToken) headers.Authorization = `Bearer ${existingToken}`;
+      const res = await fetch('/api/dev/preview-bonus', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          type: bonusType === 'collector_intro' ? 'doors' : bonusType,
+          currency: 'GC',
+          bet: Math.max(15, currentBet || 15),
+          lines: selectedLines || 15,
+          lineBet: currentLineBet || 1,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setStatusMessage(data?.error || 'Dev bonus preview failed.');
+        return;
+      }
+      if (data.token) sessionStore.set(data.token);
+      if (data.user) setCurrentUser(data.user);
+      if (data.balance) applyServerBalance(data.balance);
+      const b = data.bonusSession;
+      setPendingBonusTrigger(b);
+      setDevBonusInspectorOpen(false);
+
+      if (bonusType === 'free_spins' || bonusType === 'blacklight_turbo') {
+        const isBl = bonusType === 'blacklight_turbo';
+        setFreeSpinsSessionId(b.sessionId);
+        setFreeSpinsMode(isBl ? 'blacklight_turbo' : 'free_spins');
+        setFreeSpinsCount(b.initialSpins || (isBl ? 5 : 8));
+        setBlacklightModeActive(isBl);
+        setFreeSpinsOpen(true);
+      } else if (bonusType === 'celestial_overload') {
+        setCelestialSessionId(b.sessionId);
+        setCelestialBonusBet(b.bet || 15);
+        setCelestialBonusOpen(true);
+      } else if (bonusType === 'guardian_climax') {
+        setGuardianBonusCelebrationOpen(true);
+      } else if (bonusType === 'collector_intro') {
+        setCollectorCelebrationOpen(true);
+      } else {
+        setBonusSession({
+          sessionId: b.sessionId,
+          currency: b.currency || 'GC',
+          bet: b.bet || 15,
+          triggerReason: b.triggerReason || `DEV PREVIEW • ${String(bonusType).toUpperCase()}`,
+          initialPicks: b.initialPicks || 3,
+          wheelSpins: b.wheelSpins || 2,
+          flightsCount: b.flightsCount || 2,
+          startingMultiplier: b.startingMultiplier || 1,
+          scatterWinCoins: 0,
+          defaultGame: bonusType,
+        });
+      }
+    } catch (err) {
+      setStatusMessage(`Dev bonus preview error: ${err?.message || err}`);
+    } finally {
+      setDevBonusBusy(false);
+    }
+  }, [devBonusBusy, handleDevCloseAllBonuses, currentBet, selectedLines, currentLineBet, applyServerBalance]);
 
   const handleLaunchCelestialOverload = useCallback(() => {
     if (!pendingBonusTrigger?.sessionId) return;
@@ -5342,6 +5430,115 @@ export default function App() {
         </nav>
         <span className="dc-legal-amoe">No Purchase Necessary &bull; Free AMOE Entry &bull; 21+</span>
       </footer>
+
+      {import.meta.env.DEV && !showSplash && (
+        <div
+          style={{
+            position: 'fixed',
+            left: '12px',
+            bottom: '12px',
+            zIndex: 100050,
+            fontFamily: 'system-ui, -apple-system, sans-serif',
+          }}
+        >
+          {devBonusInspectorOpen && (
+            <div
+              style={{
+                marginBottom: '8px',
+                width: '270px',
+                background: 'rgba(10, 8, 22, 0.96)',
+                border: '1px solid rgba(255, 215, 0, 0.55)',
+                borderRadius: '14px',
+                padding: '12px',
+                boxShadow: '0 16px 40px rgba(0,0,0,0.85)',
+                color: '#fff',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <strong style={{ fontSize: '12px', letterSpacing: '0.06em', color: '#ffd700' }}>
+                  DEV BONUS INSPECTOR (8 LEVELS)
+                </strong>
+                <button
+                  type="button"
+                  onClick={() => setDevBonusInspectorOpen(false)}
+                  style={{ background: 'transparent', border: 'none', color: '#cbd5e1', cursor: 'pointer', fontSize: '14px' }}
+                >
+                  ✕
+                </button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '6px' }}>
+                {[
+                  ['free_spins', '1. Solar Free Spins'],
+                  ['blacklight_turbo', '2. UV Blacklight Turbo'],
+                  ['celestial_overload', '3. Celestial Overload'],
+                  ['vault', '4. Pharaoh Vault Pick-Me'],
+                  ['wheel', '5. Solar Chakra Wheel'],
+                  ['holdspin', '6. Scarab Hold & Spin'],
+                  ['ascension', '7. Temple of Ascension'],
+                  ['doors', '8. Doors of Eternity'],
+                  ['guardian_climax', '★ Guardian Celebration Hub'],
+                  ['collector_intro', '★ Collector Celebration Intro'],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={devBonusBusy}
+                    onClick={() => handleDevPreviewBonus(key)}
+                    style={{
+                      textAlign: 'left',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid rgba(255, 215, 0, 0.25)',
+                      background: 'rgba(30, 20, 56, 0.9)',
+                      color: '#f8fafc',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      cursor: devBonusBusy ? 'wait' : 'pointer',
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={handleDevCloseAllBonuses}
+                  style={{
+                    marginTop: '4px',
+                    padding: '7px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid rgba(248, 113, 113, 0.45)',
+                    background: 'rgba(127, 29, 29, 0.7)',
+                    color: '#fecaca',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Close Active Bonus Overlay
+                </button>
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setDevBonusInspectorOpen((v) => !v)}
+            style={{
+              padding: '9px 14px',
+              borderRadius: '999px',
+              border: '1px solid rgba(255, 215, 0, 0.75)',
+              background: 'linear-gradient(135deg, #1e1145, #0f172a)',
+              color: '#ffd700',
+              fontSize: '12px',
+              fontWeight: 800,
+              letterSpacing: '0.04em',
+              cursor: 'pointer',
+              boxShadow: '0 6px 20px rgba(0,0,0,0.65)',
+            }}
+          >
+            {devBonusInspectorOpen ? 'Hide Bonus Inspector' : '🎁 Inspect Bonuses (8)'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
