@@ -19,6 +19,10 @@
     "DC_SC_PLAY_ENABLED": "true",
     "DC_REDEMPTION_METHODS": "",
     "DC_PAYMENT_PROVIDERS": "nowpayments",
+    "DC_WALLET_PROVIDER": "turnkey",
+    "DC_DEFAULT_CRYPTO_ASSET": "usdc_base",
+    "DC_EMBEDDED_CRYPTO_ASSETS": "usdc_base,sol,btc,eth_base,usdt_polygon",
+    "TURNKEY_API_BASE": "https://api.turnkey.com",
     "GOOGLE_CLIENT_IDS": "190214777128-09gd83ltvsgr3enc778ftlbfik498dld.apps.googleusercontent.com"
   },
   "durable_objects": {
