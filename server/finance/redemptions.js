@@ -4,6 +4,7 @@ import { isValidEvmAddress } from './keccak.js';
 import { WebhookSignatureError } from './providers.js';
 import { getNowPaymentsAsset, isValidNowPaymentsAddress, normalizeNowPaymentsAddress } from './nowpayments.js';
 import { createPayoutAdapterRegistry } from './payoutAdapters.js';
+import { getEmbeddedAsset, usdCentsToAtomic } from './embeddedWallet.js';
 
 const TERMINAL = ['completed', 'rejected', 'failed', 'cancelled'];
 const ACTIVE = ['pending', 'under_review', 'approved', 'processing'];
@@ -17,9 +18,9 @@ const ZERO = '0x0000000000000000000000000000000000000000';
  * verified on-chain or confirmed FINISHED by NOWPayments. Rejections/failures/cancellations return the hold to AVAILABLE through new ledger rows.
  */
 export class RedemptionService {
-  constructor({ db, ledger, audit, accounts, config, gateway, nowpaymentsPayouts = null }) {
-    Object.assign(this, { db, ledger, audit, accounts, config, gateway, nowpaymentsPayouts });
-    this.adapters = createPayoutAdapterRegistry({ config, nowpaymentsPayouts, gateway });
+  constructor({ db, ledger, audit, accounts, config, gateway, nowpaymentsPayouts = null, embeddedWallet = null }) {
+    Object.assign(this, { db, ledger, audit, accounts, config, gateway, nowpaymentsPayouts, embeddedWallet });
+    this.adapters = createPayoutAdapterRegistry({ config, nowpaymentsPayouts, gateway, embeddedWallet });
   }
 
   methods() {
@@ -30,6 +31,8 @@ export class RedemptionService {
         enabledMethods: [],
         crypto: [],
         nowpayments: [],
+        embeddedWallet: [],
+        embeddedWalletEnabled: false,
         nowpaymentsEnabled: false,
         cashAppBitcoinEnabled: false,
         adapters: [...this.adapters.values()].map((a) => ({ id: a.id, label: a.label, enabled: false, configured: a.configured })),
@@ -42,16 +45,19 @@ export class RedemptionService {
     }
     const npList = this.adapters.get('nowpayments')?.options() || [];
     const cryptoList = this.adapters.get('crypto')?.options() || [];
+    const ewList = this.adapters.get('embedded_wallet')?.options() || [];
     return {
       enabled: r.enabledMethods.length > 0,
       enabledMethods: r.enabledMethods,
       crypto: cryptoList,
       nowpayments: npList,
+      embeddedWallet: ewList,
+      embeddedWalletEnabled: Boolean(this.adapters.get('embedded_wallet')?.enabled),
       nowpaymentsEnabled: Boolean(this.adapters.get('nowpayments')?.enabled),
       cashAppBitcoinEnabled: Boolean(this.adapters.get('nowpayments')?.enabled && npList.some((x) => x.currency === 'btc')),
       adapters: [...this.adapters.values()].map((a) => ({ id: a.id, label: a.label, enabled: a.enabled, configured: a.configured })),
       coolingHours: r.destinationCoolingHours, minSc: r.minScCents / 100, maxSc: r.maxScCentsPerRequest / 100, dailyLimitSc: r.dailyLimitScCents / 100,
-      notes: 'Only Sweeps Coins are redeemable, only after 1x play-through, to a verified payout address.',
+      notes: 'Only Sweeps Coins are redeemable, only after 1x play-through, to a verified payout address or your embedded casino wallet.',
     };
   }
 
@@ -163,6 +169,10 @@ export class RedemptionService {
         amountAtomic = (BigInt(cents) * 10n ** BigInt(tok.decimals - 2)).toString();
       } else if (dest.method === 'nowpayments') {
         if (!this.config.redemptions.enabledMethods.includes('nowpayments')) throw bad('METHOD_DISABLED', 'NOWPayments payouts are not enabled.');
+      } else if (dest.method === 'embedded_wallet') {
+        const ewAsset = getEmbeddedAsset(dest.token);
+        if (!ewAsset || !this.adapters.get('embedded_wallet')?.enabled) throw bad('METHOD_DISABLED', 'Embedded wallet payouts are not enabled.');
+        amountAtomic = usdCentsToAtomic(cents, ewAsset).toString();
       }
       const id = newId('rd');
       const now = nowIso();
@@ -477,6 +487,96 @@ export class RedemptionService {
       'INSERT OR IGNORE INTO payout_events (provider,event_id,redemption_id,withdrawal_id,status,outcome,raw,received_at) VALUES (?,?,?,?,?,?,?,?)',
       'nowpayments', event.eventId, redemptionId, event.withdrawalId, event.status, outcome, String(raw || '').slice(0, 20000), nowIso()
     );
+  }
+
+  /**
+   * 1-Click Redemption to the player's own embedded casino wallet (no address copy-paste).
+   * Automatically registers the player's platform-provisioned wallet address (already bound to their
+   * authenticated account) and runs the full KYC, 1x playthrough, velocity, and risk-review pipeline.
+   */
+  async requestToEmbeddedWallet(user, { amountSc, asset, idempotencyKey }, { geo = null, ip = null } = {}) {
+    if (this.config.store?.entertainmentOnly) {
+      throw forbidden('REDEMPTIONS_DISABLED', 'Redemptions are disabled in entertainment-only Gold Coins mode.');
+    }
+    if (!this.adapters.get('embedded_wallet')?.enabled) {
+      throw bad('METHOD_DISABLED', 'Embedded wallet redemptions are not enabled.');
+    }
+    this.accounts.assertCanRedeem(user, geo);
+    const wallet = await this.embeddedWallet.ensureWallet(user, { ip });
+    if (wallet.status !== 'active') throw forbidden('WALLET_FROZEN', 'Your crypto wallet is currently frozen.');
+    const assetObj = getEmbeddedAsset(asset || wallet.preferred_asset || this.embeddedWallet.defaultAsset);
+    if (!assetObj || !this.embeddedWallet.enabledAssets.includes(assetObj.id)) {
+      throw bad('UNSUPPORTED_ASSET', 'Unsupported payout cryptocurrency.');
+    }
+    const addr = wallet[assetObj.addressField];
+    // Upsert player's own embedded wallet destination with immediate usability (bound to authenticated enclave sub-org)
+    let dest = this.db.get(
+      "SELECT * FROM payout_destinations WHERE user_id = ? AND method = 'embedded_wallet' AND network = ? AND token = ? AND address = ? AND revoked_at IS NULL",
+      user.id, assetObj.network, assetObj.id, addr
+    );
+    if (!dest) {
+      const dstId = newId('dst');
+      const now = nowIso();
+      this.db.run(
+        'INSERT INTO payout_destinations (id,user_id,method,network,token,address,label,created_at,usable_after) VALUES (?,?,?,?,?,?,?,?,?)',
+        dstId, user.id, 'embedded_wallet', assetObj.network, assetObj.id, addr, `My Casino Wallet (${assetObj.symbol})`, now, now
+      );
+      dest = this.db.get('SELECT * FROM payout_destinations WHERE id = ?', dstId);
+    }
+    return this.request(user, { amountSc, destinationId: dest.id, idempotencyKey }, { geo });
+  }
+
+  /**
+   * Staff action: atomically settles an approved `embedded_wallet` SC redemption into the player's
+   * embedded crypto wallet (debits SC HOLD via REDEMPTION_PAID + credits PRIZE_PAYOUT_CREDIT in crypto_ledger).
+   */
+  settleEmbeddedWallet(staff, id) {
+    if (!this.embeddedWallet?.enabled) throw bad('METHOD_DISABLED', 'Embedded wallet payouts are not enabled.');
+    return this.db.tx(() => {
+      const r = this._get(id);
+      if (r.method !== 'embedded_wallet') throw bad('INVALID_METHOD', 'Redemption is not an embedded wallet payout.');
+      if (r.status !== 'approved') throw conflict('BAD_STATE', 'Redemption must be approved before settlement.');
+      const wallet = this.embeddedWallet.getWalletRow(r.user_id);
+      if (!wallet || wallet.status !== 'active') throw forbidden('WALLET_FROZEN', 'Player embedded wallet is unavailable or frozen.');
+      const assetObj = getEmbeddedAsset(r.token);
+      if (!assetObj) throw bad('UNSUPPORTED_ASSET', 'Unsupported payout asset.');
+
+      this.ledger.post({
+        userId: r.user_id,
+        type: 'REDEMPTION_PAID',
+        currency: 'SC',
+        bucket: 'HOLD',
+        amount: -r.amount_sc_cents,
+        idempotencyKey: `redeem:${id}:paid`,
+        refType: 'redemption',
+        refId: id,
+        metadata: { method: 'embedded_wallet', asset: assetObj.id, amountAtomic: r.amount_atomic },
+      });
+
+      const { entry: cryptoEntry } = this.embeddedWallet.postCryptoLedger({
+        userId: r.user_id,
+        asset: assetObj.id,
+        type: 'PRIZE_PAYOUT_CREDIT',
+        deltaAtomic: r.amount_atomic,
+        usdCents: r.amount_sc_cents,
+        exchangeRate: assetObj.defaultUsdRate,
+        refType: 'redemption',
+        refId: id,
+        idempotencyKey: `redeem:${id}:ew_credit`,
+        metadata: { settledBy: staff.id },
+      });
+
+      this._transition(r, 'completed', staff.id, `settled to embedded wallet (${cryptoEntry.id})`);
+      this.audit.record({
+        actorId: staff.id,
+        actorRole: staff.role,
+        action: 'REDEMPTION_EMBEDDED_SETTLED',
+        targetType: 'redemption',
+        targetId: id,
+        details: { asset: assetObj.id, amountScCents: r.amount_sc_cents, amountAtomic: r.amount_atomic, cryptoLedgerId: cryptoEntry.id },
+      });
+      return { cryptoLedgerId: cryptoEntry.id, redemption: this.publicRedemption(this._get(id)) };
+    });
   }
 
   // ---- internals -----------------------------------------------------------

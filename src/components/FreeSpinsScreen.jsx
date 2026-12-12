@@ -314,8 +314,8 @@ export default function FreeSpinsScreen({
       setSessionMultiplier(frame.multiplier);
     }
 
-    const stopDelays = isFast ? [65, 110, 155, 200, 245] : [160, 240, 320, 400, 480];
-    const evalDelay = isFast ? 265 : 520;
+    const stopDelays = isFast ? [160, 270, 380, 490, 600] : [220, 340, 460, 580, 700];
+    const evalDelay = isFast ? 660 : 760;
 
     stopDelays.forEach((delay, colIdx) => {
       const stopTm = setTimeout(() => {
@@ -446,8 +446,9 @@ export default function FreeSpinsScreen({
         }, isFast ? 220 : 340);
         spinTimeoutsRef.current.push(explodeTm);
 
-        setTimeout(() => setTotalCardPulse(false), 850);
-        setTimeout(() => setSpinWinPop((curr) => (curr?.id === popId ? null : curr)), isFast ? 1050 : 1250);
+        const pulseTm = setTimeout(() => setTotalCardPulse(false), 850);
+        const popClearTm = setTimeout(() => setSpinWinPop((curr) => (curr?.id === popId ? null : curr)), isFast ? 1100 : 1350);
+        spinTimeoutsRef.current.push(pulseTm, popClearTm);
       } else {
         winStreakRef.current = 0;
         setWinStreak(0);
@@ -471,14 +472,15 @@ export default function FreeSpinsScreen({
         isCompletedRef.current = true;
         setIsSpinning(false);
         isSpinningRef.current = false;
-        setTimeout(() => {
+        const doneTm = setTimeout(() => {
           setIsCompleted(true);
           soundEngine.playWin(true);
-        }, isFast ? 450 : 750);
+        }, isFast ? 700 : 950);
+        spinTimeoutsRef.current.push(doneTm);
       } else {
         setIsSpinning(false);
         isSpinningRef.current = false;
-        const nextSpinWait = isFast ? (wonAmount > 0 ? 740 : 260) : (wonAmount > 0 ? 1120 : 440);
+        const nextSpinWait = isFast ? (wonAmount > 0 ? 1150 : 520) : (wonAmount > 0 ? 1400 : 650);
         autoLoopTimerRef.current = setTimeout(() => {
           if (!isCompletedRef.current && executeAutoSpinRef.current) {
             executeAutoSpinRef.current();
@@ -583,7 +585,7 @@ export default function FreeSpinsScreen({
           if (cancelled) return;
           setCountdown(0);
           executeAutoSpinRef.current?.();
-        }, isBlacklightSession ? 450 : 650);
+        }, isBlacklightSession ? 850 : 950);
       } catch (e) {
         if (!cancelled) {
           onCompleteRef.current?.({ totalWin: 0, balance: null, error: e?.message || 'Unable to verify bonus round.' });

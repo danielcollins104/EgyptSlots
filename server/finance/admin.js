@@ -6,8 +6,8 @@ import { bad, forbidden, notFound, parseScToCents } from './ledger.js';
  * as new rows - historical records can never be edited or deleted (enforced by DB triggers).
  */
 export class AdminService {
-  constructor({ db, ledger, audit, accounts, payments, redemptions, gateway, config, squareCatalog = null, nowpaymentsPayouts = null }) {
-    Object.assign(this, { db, ledger, audit, accounts, payments, redemptions, gateway, config, squareCatalog, nowpaymentsPayouts });
+  constructor({ db, ledger, audit, accounts, payments, redemptions, gateway, config, nowpaymentsPayouts = null, embeddedWallet = null, onOffRamp = null }) {
+    Object.assign(this, { db, ledger, audit, accounts, payments, redemptions, gateway, config, nowpaymentsPayouts, embeddedWallet, onOffRamp });
   }
 
   purchases({ status, q, provider, limit = 100 } = {}) {
@@ -47,9 +47,8 @@ export class AdminService {
       "SELECT provider, method, COUNT(*) count, COALESCE(SUM(CASE WHEN status = 'succeeded' THEN amount_usd_cents ELSE 0 END),0) succeeded_usd_cents, SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) succeeded_count FROM payment_intents GROUP BY provider, method ORDER BY succeeded_usd_cents DESC, count DESC"
     );
     const cryptoStatuses = this.db.all(
-      "SELECT provider, method, status, COUNT(*) count, COALESCE(SUM(amount_usd_cents),0) usd_cents FROM payment_intents WHERE provider IN ('nowpayments','crypto') GROUP BY provider, method, status ORDER BY count DESC"
+      "SELECT provider, method, status, COUNT(*) count, COALESCE(SUM(amount_usd_cents),0) usd_cents FROM payment_intents WHERE provider IN ('nowpayments','crypto','embedded_wallet') GROUP BY provider, method, status ORDER BY count DESC"
     );
-    const catalogStats = this.db.get('SELECT COUNT(*) count, MAX(synced_at) last_synced_at FROM square_catalog_items');
     const webhookErrCount =
       this.db.get("SELECT COUNT(*) n FROM payment_events WHERE outcome IN ('verification_failed','amount_mismatch','underpaid','unknown_intent')").n +
       this.db.get("SELECT COUNT(*) n FROM payout_events WHERE outcome IN ('unknown_redemption','address_mismatch','released')").n +
@@ -76,10 +75,6 @@ export class AdminService {
       },
       methodBreakdown: byMethod,
       cryptoPayments: cryptoStatuses,
-      catalogSync: {
-        syncedCount: catalogStats?.count || 0,
-        lastSyncedAt: catalogStats?.last_synced_at || null,
-      },
       webhookErrorCount: webhookErrCount,
       generatedAt: new Date().toISOString(),
     };
@@ -87,7 +82,6 @@ export class AdminService {
 
   /** Safe non-secret provider configuration status for the admin dashboard. NEVER exposes tokens/keys/passwords. */
   providerStatus() {
-    const sq = this.config.providers.square || {};
     const np = this.config.providers.nowpayments || {};
     const enabled = this.config.providers.enabled || [];
     const redMethods = this.config.redemptions.enabledMethods || [];
@@ -97,19 +91,6 @@ export class AdminService {
       entertainmentOnly: Boolean(this.config.store?.entertainmentOnly),
       enabledPaymentProviders: enabled,
       enabledRedemptionMethods: redMethods,
-      square: {
-        enabled: enabled.includes('square'),
-        configured: this.payments.providers.has('square'),
-        catalogConfigured: Boolean(this.squareCatalog?.configured),
-        environment: sq.environment || 'sandbox',
-        apiVersion: sq.apiVersion || '2024-10-17',
-        hasApplicationId: Boolean(sq.applicationId),
-        hasLocationId: Boolean(sq.locationId),
-        hasAccessToken: Boolean(sq.accessToken),
-        hasWebhookSignatureKey: Boolean(sq.webhookSignatureKey),
-        webhookUrlConfigured: Boolean(sq.webhookUrl),
-        methods: this.payments.providers.get('square')?.methods || [],
-      },
       nowpayments: {
         enabled: enabled.includes('nowpayments'),
         configured: this.payments.providers.has('nowpayments'),
@@ -130,6 +111,22 @@ export class AdminService {
         hasTreasuryAddress: Boolean(this.config.crypto?.treasuryAddress),
       },
       payoutAdapters: this.redemptions.methods().adapters || [],
+      embeddedWallet: {
+        enabled: Boolean(this.embeddedWallet?.enabled),
+        provider: this.embeddedWallet?.adapter?.id || null,
+        defaultAsset: this.embeddedWallet?.defaultAsset || 'usdc_base',
+        enabledAssets: this.embeddedWallet?.enabledAssets || [],
+        turnkeyConfigured: Boolean(this.embeddedWallet?.adapters?.get('turnkey')?.configured),
+        privyConfigured: Boolean(this.embeddedWallet?.adapters?.get('privy')?.configured),
+      },
+      onOffRamp: {
+        onRampEnabled: Boolean(this.onOffRamp?.buyProviders?.size > 0),
+        offRampEnabled: Boolean(this.onOffRamp?.sellProviders?.size > 0),
+        buyProviders: [...(this.onOffRamp?.buyProviders?.keys() || [])],
+        sellProviders: [...(this.onOffRamp?.sellProviders?.keys() || [])],
+        coinbaseConfigured: Boolean(this.config.onOffRamp?.coinbase?.apiKeyName && this.config.onOffRamp?.coinbase?.apiPrivateKey),
+        moonpayConfigured: Boolean(this.config.onOffRamp?.moonpay?.publishableKey && this.config.onOffRamp?.moonpay?.secretKey),
+      },
       sandbox: {
         enabled: this.payments.providers.has('sandbox'),
         blockedInProduction: true,
@@ -224,14 +221,57 @@ export class AdminService {
     const wallets = this.ledger.reconcile();
     const auditChain = this.audit.verify();
     const payments = this.payments.reconciliationReport();
+    const cryptoLedgerChain = this.embeddedWallet ? this.embeddedWallet.verifyCryptoChain() : { valid: true };
+    const cryptoWallets = this.embeddedWallet ? this.embeddedWallet.reconcileCryptoBalances() : { ok: true, problems: [] };
     const unmatched = this.db.get("SELECT COUNT(*) n FROM crypto_transfers WHERE status = 'unmatched'").n;
     const liabilities = this.db.get('SELECT COALESCE(SUM(sc),0) sc, COALESCE(SUM(sc_hold),0) hold, COALESCE(SUM(gc),0) gc FROM wallets');
     return {
-      ok: ledgerChain.valid && wallets.ok && auditChain.valid && payments.consistent,
-      ledgerChain, wallets, auditChain, payments, trialBalance: this.ledger.trialBalance(), unmatchedCryptoTransfers: unmatched,
+      ok: ledgerChain.valid && wallets.ok && auditChain.valid && payments.consistent && cryptoLedgerChain.valid && cryptoWallets.ok,
+      ledgerChain, wallets, auditChain, payments, cryptoLedgerChain, cryptoWallets,
+      trialBalance: this.ledger.trialBalance(), unmatchedCryptoTransfers: unmatched,
       scLiabilityUsd: (liabilities.sc + liabilities.hold) / 100, gcOutstanding: liabilities.gc,
       generatedAt: new Date().toISOString(),
     };
+  }
+
+  embeddedWallets(limit = 100) {
+    const lim = Math.min(250, Math.max(1, Number(limit) || 100));
+    const rows = this.db.all(
+      `SELECT w.id, w.user_id, u.email, w.provider, w.evm_address, w.sol_address, w.btc_address, w.preferred_asset, w.status, w.freeze_reason, w.created_at
+       FROM embedded_wallets w
+       LEFT JOIN users u ON u.id = w.user_id
+       ORDER BY w.created_at DESC LIMIT ?`,
+      lim
+    );
+    const bals = this.db.all('SELECT user_id, asset, amount_atomic FROM crypto_wallet_balances');
+    const byUser = new Map();
+    for (const b of bals) {
+      if (!byUser.has(b.user_id)) byUser.set(b.user_id, {});
+      byUser.get(b.user_id)[b.asset] = b.amount_atomic;
+    }
+    return rows.map((r) => ({ ...r, balancesAtomic: byUser.get(r.user_id) || {} }));
+  }
+
+  onRampOrders(limit = 100) {
+    const lim = Math.min(250, Math.max(1, Number(limit) || 100));
+    return this.db.all(
+      `SELECT o.id, o.user_id, u.email, o.provider, o.asset, o.network, o.fiat_usd_cents, o.fee_usd_cents, o.payment_method, o.status, o.target_package_id, o.tx_hash, o.failure_reason, o.created_at, o.completed_at
+       FROM onramp_orders o
+       LEFT JOIN users u ON u.id = o.user_id
+       ORDER BY o.created_at DESC LIMIT ?`,
+      lim
+    );
+  }
+
+  offRampOrders(limit = 100) {
+    const lim = Math.min(250, Math.max(1, Number(limit) || 100));
+    return this.db.all(
+      `SELECT o.id, o.user_id, u.email, o.provider, o.asset, o.network, o.fiat_usd_cents, o.fee_usd_cents, o.payout_method, o.status, o.tx_hash, o.failure_reason, o.created_at, o.completed_at
+       FROM offramp_orders o
+       LEFT JOIN users u ON u.id = o.user_id
+       ORDER BY o.created_at DESC LIMIT ?`,
+      lim
+    );
   }
 
   setKyc(staff, userId, status, note) {

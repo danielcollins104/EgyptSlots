@@ -470,25 +470,22 @@ export class SpinService {
       const neonRoyalWin5 = out.wins.some((w) => ['neon_a', 'neon_k', 'neon_q', 'neon_j', 'neon_10'].includes(w.symbolId) && w.matchCount >= 5);
 
       let meterTriggered = false;
-      if (out.scatterCount >= 3 || (out.scatterCount >= 2 && wildCount >= 1)) {
+      if (out.scatterCount >= 3) {
         const awardedSpins = out.scatterCount >= 5 ? 15 : out.scatterCount === 4 ? 12 : 10;
         bonusTrigger = createBonus('free_spins', {
-          triggerReason:
-            out.scatterCount >= 3
-              ? `${out.scatterCount}× Solar Bonus Scatters`
-              : '2× Solar Bonus Scatters + Royal Wild',
+          triggerReason: `${out.scatterCount}× Solar Bonus Scatters`,
           initialSpins: awardedSpins,
           startingMultiplier: 2,
         });
       } else if (guardianClimax) {
         bonusTrigger = createBonus('guardian_climax', {
           triggerReason: 'Guardian Apex Overcharge Climax',
-          initialSpins: 8,
+          initialSpins: 10,
           blacklightSpins: 10,
-          initialPicks: 4,
-          wheelSpins: 2,
-          flightsCount: 2,
-          startingMultiplier: 2,
+          initialPicks: 3,
+          wheelSpins: 1,
+          flightsCount: 1,
+          startingMultiplier: 1,
           defaultGame: 'doors',
         });
       } else if (nextMeter >= BONUS_METER_GOAL) {
@@ -496,28 +493,28 @@ export class SpinService {
         nextMeter = 0;
         bonusTrigger = createBonus('bonus_chamber', {
           triggerReason: '36/36 Chakra Collector Full — 4-Chamber Tour',
-          initialPicks: 4,
-          wheelSpins: 2,
-          flightsCount: 2,
+          initialPicks: 3,
+          wheelSpins: 1,
+          flightsCount: 1,
           startingMultiplier: 1,
           defaultGame: 'doors',
         });
-      } else if (lotusCount >= 2) {
+      } else if (lotusCount >= 3 || (lotusCount >= 2 && out.winUnits > 0)) {
         // Stored under guardian_climax with directMode so existing SQLite CHECK constraints stay 100% compatible
         bonusTrigger = createBonus('guardian_climax', {
           directMode: 'celestial_overload',
           triggerReason: `${lotusCount}× Bastet Lotus Relics — Wrath of the Gods`,
         });
-      } else if (scepterCount >= 2) {
+      } else if (scepterCount >= 3 || (scepterCount >= 2 && out.winUnits > 0)) {
         bonusTrigger = createBonus('bonus_chamber', {
           triggerReason: `${scepterCount}× Anubis Scepter Relics — 3D Royal Vault`,
           initialPicks: 3,
-          wheelSpins: 2,
+          wheelSpins: 1,
           flightsCount: 1,
           startingMultiplier: 1,
           defaultGame: 'vault',
         });
-      } else if (wildCount >= 2) {
+      } else if (wildCount >= 3) {
         bonusTrigger = createBonus('bonus_chamber', {
           triggerReason: `${wildCount}× Royal Wilds — 3D Fortune Wheel`,
           initialPicks: 3,
@@ -532,25 +529,25 @@ export class SpinService {
             ? '4+ Scarab / Collar Payline — Hold & Win Respins'
             : `${Math.max(scarabCount, necklaceCount)}× Sacred Scarab / Collar — Hold & Win Respins`,
           initialPicks: 3,
-          wheelSpins: 2,
+          wheelSpins: 1,
           flightsCount: 1,
           startingMultiplier: 1,
           defaultGame: 'holdspin',
         });
-      } else if (eyeOrAnkh4Line || eyeCount >= 5 || ankhCount >= 5) {
+      } else if (eyeOrAnkh4Line || eyeCount >= 4 || ankhCount >= 4) {
         bonusTrigger = createBonus('bonus_chamber', {
           triggerReason: eyeOrAnkh4Line
             ? '4+ Eye of Horus / Ankh Payline — Ascension of Ra'
-            : '5× Sacred Eye / Ankh — Ascension of Ra',
+            : `${Math.max(eyeCount, ankhCount)}× Sacred Eye / Ankh — Ascension of Ra`,
           initialPicks: 3,
-          wheelSpins: 2,
+          wheelSpins: 1,
           flightsCount: 1,
           startingMultiplier: 1,
           defaultGame: 'ascension',
         });
-      } else if (out.scatterCount === 2 || neonRoyalWin4) {
+      } else if (neonRoyalWin5 || (out.scatterCount === 2 && Boolean(out.cascade))) {
         // Blacklight Turbo Free Spins (5 or 10 hyper-turbo spins stored safely under `free_spins` row)
-        const blacklightSpins = neonRoyalWin5 || (out.scatterCount === 2 && Boolean(out.cascade)) ? 10 : 5;
+        const blacklightSpins = neonRoyalWin5 ? 10 : 5;
         bonusTrigger = createBonus('free_spins', {
           directMode: 'blacklight_turbo',
           variant: 'blacklight_turbo',
@@ -559,7 +556,7 @@ export class SpinService {
           triggerReason:
             out.scatterCount === 2
               ? `2× Solar Scatters — ${blacklightSpins} Blacklight Turbo Free Spins`
-              : `${neonRoyalWin5 ? '5' : '4'}× Neon Royal Alignment — ${blacklightSpins} Blacklight Turbo Free Spins`,
+              : `5× Neon Royal Alignment — ${blacklightSpins} Blacklight Turbo Free Spins`,
           initialSpins: blacklightSpins,
           startingMultiplier: 3,
         });

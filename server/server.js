@@ -20,7 +20,7 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon', '.woff2': 'font/woff2',
 };
 
-// CSP: scripts are same-origin plus Square official SDK CDNs (when configured) plus the
+// CSP: scripts are same-origin plus Google Identity Services (when configured) plus the
 // exact hashes of the inline scripts/handlers found in the built index.html.
 export function buildCsp(cfg = config) {
   const hashes = [];
@@ -31,26 +31,27 @@ export function buildCsp(cfg = config) {
     for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) if (m[1].trim()) hashes.push(h(m[1]));
     for (const m of html.matchAll(/\son(?:load|error|click)="([^"]*)"/gi)) handlerHashes.push(h(m[1]));
   } catch { /* dist not built yet */ }
-  const prod = cfg.providers?.square?.environment === 'production';
-  const hasSquare = Boolean(cfg.providers?.enabled?.includes('square') || cfg.providers?.square?.applicationId);
-  const sqJs = prod ? 'https://web.squarecdn.com' : 'https://sandbox.web.squarecdn.com';
-  const sqApi = prod ? 'https://connect.squareup.com' : 'https://connect.squareupsandbox.com';
-  const sqPci = prod ? 'https://pci-connect.squareup.com' : 'https://pci-connect.squareupsandbox.com';
-  const cashAppConnect = hasSquare ? 'https://api.cash.app https://sandbox.api.cash.app' : '';
-  const cashAppFrames = hasSquare ? 'https://cash.app https://*.cash.app' : '';
   // Google Identity Services (Sign in with Google button + One Tap), only when a client ID is configured.
   const hasGoogle = Boolean(cfg.google?.clientIds?.length);
   const gsi = hasGoogle ? 'https://accounts.google.com/gsi/' : '';
-  const scriptSrc = ["'self'", "'wasm-unsafe-eval'", sqJs, ...(hasGoogle ? ['https://accounts.google.com/gsi/client'] : []), ...hashes, ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : [])].join(' ');
-  const imgSrc = ["'self'", 'data:', 'blob:', ...(hasSquare ? [cashAppFrames] : []), ...(hasGoogle ? ['https://*.googleusercontent.com'] : [])].join(' ');
+  // Crypto On-Ramp / Off-Ramp embedded widgets (Coinbase Onramp/Offramp & MoonPay), only when configured.
+  // Square and Stripe are permanently disabled and never whitelisted in CSP.
+  const rampProviders = [...(cfg.onOffRamp?.enabledProviders || []), ...(cfg.onOffRamp?.enabledOffRampProviders || [])];
+  const hasCoinbaseRamp = rampProviders.includes('coinbase') && Boolean(cfg.onOffRamp?.coinbase?.apiKeyName);
+  const hasMoonPayRamp = rampProviders.includes('moonpay') && Boolean(cfg.onOffRamp?.moonpay?.publishableKey);
+  const mpProd = cfg.onOffRamp?.moonpay?.environment === 'production';
+  const rampFrames = [
+    ...(hasCoinbaseRamp ? ['https://pay.coinbase.com'] : []),
+    ...(hasMoonPayRamp ? (mpProd ? ['https://buy.moonpay.com', 'https://sell.moonpay.com'] : ['https://buy-sandbox.moonpay.com', 'https://sell-sandbox.moonpay.com']) : []),
+  ].join(' ');
+  const scriptSrc = ["'self'", "'wasm-unsafe-eval'", ...(hasGoogle ? ['https://accounts.google.com/gsi/client'] : []), ...hashes, ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : [])].join(' ');
+  const imgSrc = ["'self'", 'data:', 'blob:', ...(hasGoogle ? ['https://*.googleusercontent.com'] : [])].join(' ');
   return [
     "default-src 'self'", `script-src ${scriptSrc}`,
     `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com ${gsi ? 'https://accounts.google.com/gsi/style' : ''}`.trim(), "font-src 'self' data: https://fonts.gstatic.com",
     `img-src ${imgSrc}`, "media-src 'self' data: blob:", "worker-src 'self' blob:",
-    // The browser talks to this origin, optional split API origins, and Square/Cash App Pay tokenisation endpoints.
-    `connect-src 'self' ${cfg.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')} ${sqApi} ${sqPci} ${cashAppConnect} ${gsi}`.replace(/\s+/g, ' ').trim(),
-    // Square, Cash App Pay & Google sign-in run inside provider-hosted iframes.
-    `frame-src 'self' ${sqJs} ${sqPci} ${cashAppFrames} ${gsi}`.replace(/\s+/g, ' ').trim(),
+    `connect-src 'self' ${cfg.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')} ${gsi} ${rampFrames}`.replace(/\s+/g, ' ').trim(),
+    `frame-src 'self' ${gsi} ${rampFrames}`.replace(/\s+/g, ' ').trim(),
     "frame-ancestors 'self'", "base-uri 'self'", "form-action 'self'", "object-src 'none'",
   ].join('; ');
 }
@@ -122,7 +123,10 @@ if (gateway.enabled) {
     }
   }, 30000).unref();
 }
-setInterval(() => { try { payments.expireStale(); } catch (e) { console.error('[expire]', e.message); } }, 60000).unref();
+setInterval(() => {
+  try { payments.expireStale(); } catch (e) { console.error('[expire]', e.message); }
+  try { router.f.onOffRamp?.expireStaleOnRamps(); } catch (e) { console.error('[expire-onramp]', e.message); }
+}, 60000).unref();
 
 // Tests import this module for buildCsp without booting the HTTP listener.
 if (process.env.DC_SERVER_NO_LISTEN !== '1') {

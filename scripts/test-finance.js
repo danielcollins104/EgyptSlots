@@ -278,38 +278,30 @@ test('webhook for unknown payment is recorded, credits nothing', async () => {
   const r = await f.payments.handleWebhook('sandbox', ...sandboxEvent(f, { id: 'x', type: 'payment.succeeded', providerRef: 'sbx_nope', amountUsdCents: 499 }));
   assert.equal(r.status, 'unknown_intent'); assert.equal(f.accounts.balance(u.id).gc, f.config.compliance.welcomeGc);
 });
-test('sandbox provider is unavailable in production; square needs full config', () => {
-  const g = createFinance({ dbFile: ':memory:', env: { NODE_ENV: 'production', DC_LEDGER_SECRET: 'x'.repeat(32), DC_PAYMENT_PROVIDERS: 'sandbox,square' } });
+test('sandbox provider is unavailable in production; square and stripe are permanently disabled', () => {
+  const g = createFinance({ dbFile: ':memory:', env: { NODE_ENV: 'production', DC_LEDGER_SECRET: 'x'.repeat(32), DC_PAYMENT_PROVIDERS: 'sandbox,square,stripe' } });
   assert.equal(g.payments.providers.size, 0);
   assert.throws(() => createFinance({ dbFile: ':memory:', env: { NODE_ENV: 'production' } }), /DC_LEDGER_SECRET/);
 });
-test('Square: webhook signature verification + independent re-fetch + amount check (mocked HTTP)', async () => {
-  const key = 'sq_sig_key'; const url = 'https://example.com/api/payments/webhook/square';
-  const calls = [];
-  const fetchImpl = async (u, o) => {
-    calls.push(u);
-    if (u.endsWith('/v2/payments') && o.method === 'POST') { const b = JSON.parse(o.body); assert.equal(b.amount_money.amount, 499); return { ok: true, json: async () => ({ payment: { id: 'sqpay_1' } }) }; }
-    return { ok: true, json: async () => ({ payment: { id: 'sqpay_1', status: 'COMPLETED', amount_money: { amount: sqAmount, currency: 'USD' }, reference_id: sqIntent } }) };
-  };
-  let sqAmount = 499; let sqIntent = '';
-  const f = createFinance({ dbFile: ':memory:', fetchImpl, config: { providers: { enabled: ['square'], square: { accessToken: 't', applicationId: 'a', locationId: 'l', webhookSignatureKey: key, webhookUrl: url } } } });
-  assert.ok(f.payments.providers.has('square'));
+test('Square & Stripe are permanently disabled across config, registerProvider, intents, and webhooks', async () => {
+  const f = createFinance({
+    dbFile: ':memory:',
+    env: { NODE_ENV: 'development', DC_PAYMENT_PROVIDERS: 'square,stripe,sandbox', SQUARE_ACCESS_TOKEN: 'sq_tok', STRIPE_SECRET_KEY: 'sk_test' },
+    config: { providers: { enabled: ['square', 'stripe', 'sandbox'] } },
+  });
+  assert.equal(f.payments.providers.has('square'), false);
+  assert.equal(f.payments.providers.has('stripe'), false);
+  assert.equal(f.payments.providers.has('sandbox'), true);
+  // Attempting manual registration of Square or Stripe is silently blocked
+  f.payments.registerProvider({ id: 'square', label: 'Square', methods: ['card'] });
+  f.payments.registerProvider({ id: 'stripe', label: 'Stripe', methods: ['card'] });
+  assert.equal(f.payments.providers.has('square'), false);
+  assert.equal(f.payments.providers.has('stripe'), false);
   const u = mkUser(f);
-  const { intent, clientAction } = f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'square', method: 'cashapp', idempotencyKey: 'sq-key-0001' });
-  sqIntent = intent.id;
-  assert.equal(clientAction.referenceId, intent.id);
-  await f.payments.chargeWithSource(user(f, u.id), intent.id, 'cnon:card-nonce-ok');
-  const mk = (id, status) => { const raw = JSON.stringify({ event_id: id, type: 'payment.updated', data: { object: { payment: { id: 'sqpay_1', status, reference_id: intent.id, amount_money: { amount: 499, currency: 'USD' } } } } }); return [raw, { 'x-square-signature': crypto.createHmac('sha256', key).update(url + raw).digest('base64') }]; };
-  await rejects(() => f.payments.handleWebhook('square', mk('e0', 'COMPLETED')[0], { 'x-square-signature': 'AAAA' }), 'INVALID_SIGNATURE');
-  sqAmount = 100; // provider says a different amount than we expect -> must not credit
-  assert.equal((await f.payments.handleWebhook('square', ...mk('e1', 'COMPLETED'))).status, 'review');
-  const g = createFinance({ dbFile: ':memory:', fetchImpl, config: { providers: { enabled: ['square'], square: { accessToken: 't', applicationId: 'a', locationId: 'l', webhookSignatureKey: key, webhookUrl: url } } } });
-  const v = mkUser(g); const i2 = g.payments.createIntent(user(g, v.id), { packageId: 'pkg_starter', provider: 'square', method: 'cashapp', idempotencyKey: 'sq-key-0002' }).intent;
-  sqIntent = i2.id; sqAmount = 499;
-  await g.payments.chargeWithSource(user(g, v.id), i2.id, 'cnon:card-nonce-ok');
-  const raw2 = mk('e2', 'COMPLETED');
-  assert.equal((await g.payments.handleWebhook('square', ...raw2)).status, 'credited');
-  assert.equal(g.accounts.balance(v.id).sc, 5);
+  assert.throws(() => f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'square', method: 'card', idempotencyKey: 'sq-blocked-1' }), (e) => e.code === 'PROVIDER_DISABLED');
+  assert.throws(() => f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'stripe', method: 'card', idempotencyKey: 'st-blocked-1' }), (e) => e.code === 'PROVIDER_DISABLED');
+  await rejects(() => f.payments.handleWebhook('square', '{}', {}), 'NOT_FOUND');
+  await rejects(() => f.payments.handleWebhook('stripe', '{}', {}), 'NOT_FOUND');
 });
 
 console.log('\n--- 4. Crypto gateway (mock chain) ---');
@@ -777,210 +769,60 @@ test('double-entry: journal is immutable and a missing/forged counter-entry is d
   assert.equal(f.ledger.reconcile().ok, false);
 });
 
-console.log('\n--- 12. Square configuration ---');
-test('SQUARE_API_VERSION env is honoured and defaults pinned', () => {
-  const f1 = fresh({ providers: { square: { apiVersion: '2024-10-17' } } });
-  assert.equal(f1.config.providers.square.apiVersion, '2024-10-17');
-  const f2 = createFinance({ dbFile: ':memory:', env: { ...process.env, SQUARE_API_VERSION: '2025-01-23' } });
-  assert.equal(f2.config.providers.square.apiVersion, '2025-01-23');
-});
-test('square provider exposes all four Web Payments SDK methods and is unconfigured without secrets', () => {
-  const f = fresh({ providers: { enabled: ['square'], square: { environment: 'sandbox', accessToken: 't', applicationId: 'a', locationId: 'l', webhookSignatureKey: 'k', webhookUrl: 'https://x.test/api/payments/webhook/square' } } });
-  const sq = f.payments.providers.get('square');
-  assert.deepEqual(sq.methods, ['card', 'applepay', 'googlepay', 'cashapp']);
-  assert.equal(sq.configured, true);
-});
-
-test('square_catalog_items table persists package->catalog mapping with upsert', () => {
-  const f = fresh();
-  f.db.run("INSERT INTO square_catalog_items (package_id, catalog_item_id, variation_id, version, variation_version, price_cents, synced_at) VALUES ('pkg_starter','ITM1','VAR1',1,1,499,'2026-11-20T00:00:00.000Z')");
-  f.db.run("INSERT INTO square_catalog_items (package_id, catalog_item_id, variation_id, version, variation_version, price_cents, synced_at) VALUES ('pkg_starter','ITM1','VAR1',2,2,499,'2026-11-20T01:00:00.000Z') ON CONFLICT(package_id) DO UPDATE SET version=excluded.version, synced_at=excluded.synced_at");
-  const row = f.db.get("SELECT * FROM square_catalog_items WHERE package_id = 'pkg_starter'");
-  assert.equal(row.catalog_item_id, 'ITM1');
-  assert.equal(row.version, 2);
-});
-
-console.log('\n--- 13. Square catalog sync ---');
-const squareCfg = { environment: 'sandbox', accessToken: 't', applicationId: 'a', locationId: 'l', webhookSignatureKey: 'k', webhookUrl: 'https://x.test/w', apiVersion: '2024-10-17' };
-test('catalog sync batch-upserts every store package with server prices and records mapping', async () => {
-  const calls = [];
-  const fetchImpl = async (url, opts) => {
-    calls.push({ url, body: JSON.parse(opts.body) });
-    if (url.endsWith('/v2/catalog/batch-upsert')) {
-      const mappings = [];
-      for (const o of opts.body ? JSON.parse(opts.body).batches[0].objects : []) {
-        mappings.push({ client_object_id: o.id, object_id: `SQ_${o.id.slice(1)}` });
-        for (const v of o.item_data.variations) mappings.push({ client_object_id: v.id, object_id: `SQ_${v.id.slice(1)}` });
-      }
-      return { ok: true, json: async () => ({ id_mappings: mappings }) };
-    }
-    return { ok: true, json: async () => ({ objects: [] }) };
-  };
-  const f = fresh({ providers: { square: squareCfg } }, { fetchImpl });
-  const res = await f.squareCatalog.sync(f.db);
-  assert.ok(res.count >= 12, `expected >=12 packages, got ${res.count}`);
-  const row = f.db.get("SELECT * FROM square_catalog_items WHERE package_id = 'pkg_starter'");
-  assert.equal(row.catalog_item_id, 'SQ_pkg_starter');
-  assert.equal(row.price_cents, 499);
-  const upsert = calls.find((c) => c.url.endsWith('batch-upsert'));
-  const starter = upsert.body.batches[0].objects.find((o) => o.id === '#pkg_starter');
-  assert.equal(starter.item_data.variations[0].item_variation_data.price_money.amount, 499);
-  assert.equal(starter.item_data.variations[0].item_variation_data.price_money.currency, 'USD');
-  const auditRow = f.db.get("SELECT * FROM audit_log WHERE action = 'SQUARE_CATALOG_SYNC'");
-  assert.ok(auditRow, 'sync is audit-logged');
-});
-test('second sync updates existing catalog objects instead of duplicating', async () => {
-  const upserts = [];
-  const fetchImpl = async (url, opts) => {
-    const body = opts?.body ? JSON.parse(opts.body) : {};
-    if (url.endsWith('/v2/catalog/batch-retrieve')) {
-      return { ok: true, json: async () => ({ objects: (body.object_ids || []).map((id) => ({ id, version: 7, type: 'ITEM', item_data: { variations: [{ id: `${id}_var`, version: 3 }] } })) }) };
-    }
-    if (url.endsWith('/v2/catalog/batch-upsert')) { upserts.push(body); return { ok: true, json: async () => ({ id_mappings: [] }) }; }
-    return { ok: true, json: async () => ({}) };
-  };
-  const f = fresh({ providers: { square: squareCfg } }, { fetchImpl });
-  f.db.run("INSERT INTO square_catalog_items (package_id, catalog_item_id, variation_id, version, variation_version, price_cents, synced_at) VALUES ('pkg_starter','SQ_pkg_starter','SQ_pkg_starter_var',1,1,499,'2026-11-20T00:00:00.000Z')");
-  const { createSquareCatalog } = await import('../server/finance/squareCatalog.js');
-  const cat = createSquareCatalog({ config: f.config, fetchImpl, audit: f.audit, packages: [{ id: 'pkg_starter', tierTitle: 'Root Chakra Royal Scepter Pack', priceUsd: 4.99, goldCoins: 10000, freeSweepsCoins: 5 }] });
-  await cat.sync(f.db);
-  const obj = upserts[0].batches[0].objects[0];
-  assert.equal(obj.id, 'SQ_pkg_starter', 'uses stored catalog id (update, not duplicate)');
-  assert.equal(obj.version, 7, 'sends current version from batch-retrieve');
-  assert.equal(obj.item_data.variations[0].id, 'SQ_pkg_starter_var');
-});
-test('catalog sync fails closed without credentials', async () => {
-  const f = fresh();
-  await assert.rejects(() => f.squareCatalog.sync(f.db), /credentials|SQUARE_ACCESS_TOKEN/i);
-});
-
-console.log('\n--- 14. Square charge enrichment (orders + customers) ---');
-test('square charge includes order_id + customer_id when catalog synced; amount always from DB', async () => {
-  let paymentBody = null;
-  const fetchImpl = async (url, opts) => {
-    if (url.endsWith('/v2/customers/search')) return { ok: true, json: async () => ({ customers: [{ id: 'CUST1' }] }) };
-    if (url.endsWith('/v2/orders')) return { ok: true, json: async () => ({ order: { id: 'ORD1' } }) };
-    if (url.endsWith('/v2/payments')) { paymentBody = JSON.parse(opts.body); return { ok: true, json: async () => ({ payment: { id: 'PAY1' } }) }; }
-    return { ok: true, json: async () => ({}) };
-  };
-  const f = fresh({ providers: { enabled: ['square'], square: squareCfg } }, { fetchImpl });
-  f.db.run("INSERT INTO square_catalog_items (package_id, catalog_item_id, variation_id, version, variation_version, price_cents, synced_at) VALUES ('pkg_starter','SQ_pkg_starter','SQ_pkg_starter_var',1,1,499,'2026-11-20T00:00:00.000Z')");
-  const u = mkUser(f);
-  const { intent } = f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'square', method: 'card', idempotencyKey: crypto.randomUUID() });
-  const r = await f.payments.chargeWithSource(user(f, u.id), intent.id, 'cnon:card-nonce-ok');
-  assert.equal(r.status, 'processing');
-  assert.equal(paymentBody.amount_money.amount, 499, 'server-side package price, never client input');
-  assert.equal(paymentBody.order_id, 'ORD1');
-  assert.equal(paymentBody.customer_id, 'CUST1');
-  assert.equal(paymentBody.idempotency_key, intent.id);
-  const row = f.db.get('SELECT metadata FROM payment_intents WHERE id = ?', intent.id);
-  assert.equal(JSON.parse(row.metadata).square.orderId, 'ORD1');
-});
-test('charge still succeeds when order/customer enrichment fails (best-effort)', async () => {
-  let paymentBody = null;
-  const fetchImpl = async (url, opts) => {
-    if (url.endsWith('/v2/payments')) { paymentBody = JSON.parse(opts.body); return { ok: true, json: async () => ({ payment: { id: 'PAY2' } }) }; }
-    return { ok: false, status: 500, json: async () => ({ errors: [{ code: 'BOOM' }] }) };
-  };
-  const f = fresh({ providers: { enabled: ['square'], square: squareCfg } }, { fetchImpl });
-  const u = mkUser(f);
-  const { intent } = f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'square', method: 'card', idempotencyKey: crypto.randomUUID() });
-  const r = await f.payments.chargeWithSource(user(f, u.id), intent.id, 'cnon:card-nonce-ok');
-  assert.equal(r.status, 'processing');
-  assert.equal(paymentBody.order_id, undefined);
-  assert.ok(f.db.get("SELECT 1 x FROM audit_log WHERE action = 'SQUARE_ORDER_ENRICHMENT_FAILED' AND target_id = ?", intent.id));
-});
-
-console.log('\n--- 15. Square refunds ---');
-test('admin refund goes through Square Refunds API once; clawback happens on webhook', async () => {
-  const extra = {};
-  const f = fresh({ providers: { enabled: ['square'], square: squareCfg } }, { fetchImpl: async (url, opts) => {
-    if (url.endsWith('/v2/refunds')) { extra.refundBody = JSON.parse(opts.body); return { ok: true, json: async () => ({ refund: { id: 'RFD1', status: 'PENDING' } }) }; }
-    return { ok: true, json: async () => ({}) };
-  } });
-  const u = mkUser(f);
-  const { intent } = f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'square', method: 'card', idempotencyKey: crypto.randomUUID() });
-  f.db.run("UPDATE payment_intents SET provider_ref = 'PAYR', status = 'succeeded', credited_at = ? WHERE id = ?", new Date().toISOString(), intent.id);
-  f.db.tx(() => f.payments.creditIntent(intent.id, 'test-setup'));
-  const before = f.accounts.balance(u.id);
-  assert.ok(before.gc >= 10000);
-
-  const r = await f.payments.refundIntent(intent.id, { reason: 'Customer request', actor: 'admin1' });
-  assert.equal(r.refundId, 'RFD1');
-  assert.equal(extra.refundBody.payment_id, 'PAYR');
-  assert.equal(extra.refundBody.amount_money.amount, 499);
-  await assert.rejects(() => f.payments.refundIntent(intent.id, { reason: 'again', actor: 'admin1' }), (e) => e.code === 'ALREADY_REFUNDED');
-  assert.ok(f.db.get("SELECT 1 x FROM audit_log WHERE action = 'REFUND_INITIATED' AND target_id = ?", intent.id));
-  // Coins are NOT clawed back until the verified refund.updated webhook arrives:
-  const still = f.accounts.balance(u.id);
-  assert.equal(still.gc, before.gc);
-});
-test('refundIntent rejects non-succeeded and non-refundable intents', async () => {
-  const f = fresh({ providers: { enabled: ['square'], square: squareCfg } }, { fetchImpl: async () => ({ ok: true, json: async () => ({}) }) });
-  const u = mkUser(f);
-  const { intent } = f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'square', method: 'card', idempotencyKey: crypto.randomUUID() });
-  await assert.rejects(() => f.payments.refundIntent(intent.id, { actor: 'a' }), (e) => e.code === 'BAD_STATE');
-});
-
-console.log('\n--- 16. Square client API surface ---');
-test('charge route accepts a source token and marks the intent via provider', async () => {
-  const f = fresh({ providers: { enabled: ['square'], square: squareCfg } }, { fetchImpl: async (url, opts) => {
-    if (url.endsWith('/v2/payments')) return { ok: true, json: async () => ({ payment: { id: 'PAYC' } }) };
-    return { ok: true, json: async () => ({}) };
-  } });
+console.log('\n--- 12. Permanent Square & Stripe Removal, Charge Auth & CSP Hygiene ---');
+test('legacy Square catalog endpoints are removed (404) and Square is absent from admin provider status', async () => {
+  const f = fresh({ providers: { enabled: ['sandbox'] } });
   const router = new ApiRouter({ finance: f });
+  f.accounts.createStaff({ email: 'adm-sq@casino.test', password: PW, role: 'ADMIN', name: 'Adm' });
+  const sLogin = f.accounts.login({ email: 'adm-sq@casino.test', password: PW }, '10.0.0.9');
+  const auth = { authorization: `Bearer ${sLogin.token}`, 'content-type': 'application/json' };
+  const r1 = await router.handleRequest('GET', '/api/admin/payments/catalog', auth);
+  const r2 = await router.handleRequest('POST', '/api/admin/payments/catalog/sync', auth, '{}');
+  assert.equal(r1.status, 404);
+  assert.equal(r2.status, 404);
+  assert.equal('square' in f.admin.providerStatus(), false);
+  assert.equal('stripe' in f.admin.providerStatus(), false);
+});
+
+test('charge route requires auth and rejects non-chargeable intents', async () => {
+  const f = fresh({ providers: { enabled: ['sandbox'] } });
+  const router = new ApiRouter({ finance: f });
+  const unauth = await router.handleRequest('POST', '/api/payments/intents/pi_x/charge', { 'content-type': 'application/json' }, JSON.stringify({ sourceId: 'cnon:card-nonce-ok' }));
+  assert.equal(unauth.status, 401);
   const u = mkUser(f);
   const login = f.accounts.login({ email: u.email, password: PW }, '9.9.9.9');
-  const created = await router.handleRequest('POST', '/api/payments/intents', { authorization: `Bearer ${login.token}`, 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_starter', provider: 'square', method: 'card' }));
-  const intentId = created.body.intent.id;
-  const bad = await router.handleRequest('POST', `/api/payments/intents/${intentId}/charge`, { authorization: `Bearer ${login.token}`, 'content-type': 'application/json' }, JSON.stringify({ sourceId: 'x' }));
+  const created = await router.handleRequest('POST', '/api/payments/intents', { authorization: `Bearer ${login.token}`, 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_starter', provider: 'sandbox', method: 'sandbox' }));
+  const bad = await router.handleRequest('POST', `/api/payments/intents/${created.body.intent.id}/charge`, { authorization: `Bearer ${login.token}`, 'content-type': 'application/json' }, JSON.stringify({ sourceId: 'cnon:card-nonce-ok' }));
   assert.equal(bad.status, 400);
-  const ok = await router.handleRequest('POST', `/api/payments/intents/${intentId}/charge`, { authorization: `Bearer ${login.token}`, 'content-type': 'application/json' }, JSON.stringify({ sourceId: 'cnon:card-nonce-ok' }));
-  assert.equal(ok.status, 200);
-  assert.equal(ok.body.status, 'processing');
-  const again = await router.handleRequest('POST', `/api/payments/intents/${intentId}/charge`, { authorization: `Bearer ${login.token}`, 'content-type': 'application/json' }, JSON.stringify({ sourceId: 'cnon:card-nonce-ok' }));
-  assert.equal(again.status, 409, 'non-pending intent cannot be re-charged');
-});
-test('charge route requires auth', async () => {
-  const f = fresh({ providers: { enabled: ['square'], square: squareCfg } });
-  const router = new ApiRouter({ finance: f });
-  const res = await router.handleRequest('POST', '/api/payments/intents/pi_x/charge', { 'content-type': 'application/json' }, JSON.stringify({ sourceId: 'cnon:card-nonce-ok' }));
-  assert.equal(res.status, 401);
+  assert.equal(bad.body.error.code, 'NOT_CHARGEABLE');
 });
 
-console.log('\n--- 17. Content-Security-Policy allows Square (env-aware) ---');
-test('CSP allows Square CDN/PCI hosts for the configured environment only', async () => {
+test('CSP never emits Square, Cash App Pay, or Stripe origins and only whitelists configured ramp widgets', async () => {
   process.env.DC_SERVER_NO_LISTEN = '1';
   process.env.DC_DB_PATH = ':memory:';
   const { buildCsp } = await import('../server/server.js');
-  const sandbox = buildCsp({ ...fresh().config, providers: { ...fresh().config.providers, square: { environment: 'sandbox' } }, corsOrigins: [] });
-  assert.ok(sandbox.includes('https://sandbox.web.squarecdn.com'));
-  assert.ok(!sandbox.includes('https://web.squarecdn.com/v1') && !sandbox.match(/script-src[^;]*https:\/\/web\.squarecdn\.com/), 'prod CDN not whitelisted in sandbox');
-  assert.ok(/connect-src[^;]*pci-connect\.squareupsandbox\.com/.test(sandbox));
-  assert.ok(/frame-src[^;]*pci-connect\.squareupsandbox\.com/.test(sandbox));
-  const prod = buildCsp({ ...fresh().config, providers: { ...fresh().config.providers, square: { environment: 'production' } }, corsOrigins: [] });
-  assert.ok(/script-src[^;]*https:\/\/web\.squarecdn\.com/.test(prod));
-  assert.ok(/connect-src[^;]*pci-connect\.squareup\.com/.test(prod));
-  assert.ok(!prod.includes('sandbox.web.squarecdn.com'));
-});
-
-console.log('\n--- 18. Square 3DS verification_token & refund.created ---');
-test('Square charge forwards verification_token separately without overwriting source_id', async () => {
-  let paymentBody = null;
-  const f = fresh({ providers: { enabled: ['square'], square: squareCfg } }, {
-    fetchImpl: async (url, opts) => {
-      if (url.endsWith('/v2/payments')) { paymentBody = JSON.parse(opts.body); return { ok: true, json: async () => ({ payment: { id: 'PAY3DS' } }) }; }
-      return { ok: true, json: async () => ({}) };
+  const baseCfg = fresh().config;
+  const plain = buildCsp({ ...baseCfg, corsOrigins: [] });
+  for (const forbidden of ['squarecdn.com', 'squareup.com', 'squareupsandbox.com', 'cash.app', 'stripe.com']) {
+    assert.ok(!plain.includes(forbidden), `CSP must never emit ${forbidden}`);
+  }
+  const withRamps = buildCsp({
+    ...baseCfg,
+    onOffRamp: {
+      ...baseCfg.onOffRamp,
+      enabledProviders: ['coinbase', 'moonpay'],
+      enabledOffRampProviders: ['coinbase', 'moonpay'],
+      coinbase: { apiKeyName: 'org/key', apiKeySecret: 'sec' },
+      moonpay: { environment: 'production', publishableKey: 'pk_live_mp' },
     },
+    corsOrigins: [],
   });
-  const router = new ApiRouter({ finance: f });
-  const u = mkUser(f);
-  const login = f.accounts.login({ email: u.email, password: PW }, '9.9.9.9');
-  const created = await router.handleRequest('POST', '/api/payments/intents', { authorization: `Bearer ${login.token}`, 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_starter', provider: 'square', method: 'card' }));
-  const res = await router.handleRequest('POST', `/api/payments/intents/${created.body.intent.id}/charge`, { authorization: `Bearer ${login.token}`, 'content-type': 'application/json' }, JSON.stringify({ sourceId: 'cnon:card-nonce-ok', verificationToken: 'verf:buyer-3ds-token' }));
-  assert.equal(res.status, 200);
-  assert.equal(paymentBody.source_id, 'cnon:card-nonce-ok');
-  assert.equal(paymentBody.verification_token, 'verf:buyer-3ds-token');
+  assert.ok(/frame-src[^;]*https:\/\/pay\.coinbase\.com/.test(withRamps));
+  assert.ok(/frame-src[^;]*https:\/\/buy\.moonpay\.com/.test(withRamps));
+  assert.ok(/frame-src[^;]*https:\/\/sell\.moonpay\.com/.test(withRamps));
+  for (const forbidden of ['squarecdn.com', 'squareup.com', 'squareupsandbox.com', 'cash.app', 'stripe.com']) {
+    assert.ok(!withRamps.includes(forbidden), `CSP with ramps must never emit ${forbidden}`);
+  }
 });
 
 console.log('\n--- 19. NOWPayments crypto deposits (API, IPN HMAC-SHA512, re-verify, underpay) ---');
@@ -1289,7 +1131,7 @@ test('NOWPayments FAILED payout IPN releases HOLD reserve back to player exactly
 console.log('\n--- 21. Admin payment dashboard, search & secret hygiene ---');
 test('Admin dashboard reports summary, search, webhook errors, and provider status with zero leaked secrets', async () => {
   const f = fresh({
-    providers: { enabled: ['sandbox', 'square', 'nowpayments'], square: squareCfg, nowpayments: npCfg },
+    providers: { enabled: ['sandbox', 'nowpayments'], nowpayments: npCfg },
     redemptions: { enabledMethods: ['crypto', 'nowpayments'] },
   });
   const router = new ApiRouter({ finance: f });
@@ -1318,7 +1160,8 @@ test('Admin dashboard reports summary, search, webhook errors, and provider stat
   assert.ok(!dumped.includes(npCfg.apiKey), 'NOWPayments API key never exposed');
   assert.ok(!dumped.includes(npCfg.ipnSecret), 'NOWPayments IPN secret never exposed');
   assert.ok(!dumped.includes(npCfg.password), 'NOWPayments password never exposed');
-  assert.ok(!dumped.includes(squareCfg.accessToken) || squareCfg.accessToken.length < 4, 'Square token never exposed');
+  assert.equal('square' in statusRes.body.providers, false, 'Square excluded from admin provider status');
+  assert.equal('stripe' in statusRes.body.providers, false, 'Stripe excluded from admin provider status');
   assert.equal(statusRes.body.providers.nowpayments.configured, true);
   assert.equal(statusRes.body.providers.nowpayments.payoutsEnabled, true);
 
@@ -1492,29 +1335,34 @@ test('DurableObjectDb + FinanceApiRouter run register, login, daily AMOE, NOWPay
   assert.equal(recon.trialBalance.balanced, true);
 });
 
-console.log('\n--- 23. Entertainment-Only Gold Coins Store, Square CSP & Disabled Stripe Enforcement ---');
-test('Stripe provider is permanently disabled and cannot be registered even if requested in config/env', () => {
+console.log('\n--- 23. Entertainment-Only Gold Coins Store, Disabled Square/Stripe Enforcement & DO Checkout ---');
+test('Square and Stripe providers are permanently disabled and cannot be registered even if requested in config/env', () => {
   const f = createFinance({
     dbFile: ':memory:',
     env: {
       NODE_ENV: 'development',
-      DC_PAYMENT_PROVIDERS: 'stripe,square',
+      DC_PAYMENT_PROVIDERS: 'stripe,square,nowpayments',
       STRIPE_SECRET_KEY: 'sk_live_ignored_key_0001',
       STRIPE_PUBLISHABLE_KEY: 'pk_live_ignored_key_0001',
       STRIPE_WEBHOOK_SECRET: 'whsec_ignored_0001',
+      SQUARE_ACCESS_TOKEN: 'sq_ignored_token_0001',
+      NOWPAYMENTS_API_KEY: npCfg.apiKey,
+      NOWPAYMENTS_IPN_SECRET: npCfg.ipnSecret,
     },
-    config: { providers: { enabled: ['stripe', 'square'], square: squareCfg } },
+    config: { providers: { enabled: ['stripe', 'square', 'nowpayments'], nowpayments: npCfg } },
   });
   assert.equal(f.payments.providers.has('stripe'), false, 'Stripe must never be registered');
-  assert.equal(f.payments.providers.has('square'), true, 'Square remains enabled');
+  assert.equal(f.payments.providers.has('square'), false, 'Square must never be registered');
+  assert.equal(f.payments.providers.has('nowpayments'), true, 'NOWPayments remains enabled');
   assert.equal('stripe' in f.admin.providerStatus(), false, 'Admin provider status excludes Stripe');
+  assert.equal('square' in f.admin.providerStatus(), false, 'Admin provider status excludes Square');
 });
 
 test('Entertainment-only GC mode zeroes SC across packages, AMOE, redemptions, and SC spins', async () => {
   const f = createFinance({
     dbFile: ':memory:',
-    env: { NODE_ENV: 'development', DC_STORE_MODE: 'gc_only', DC_PAYMENT_PROVIDERS: 'square' },
-    config: { providers: { enabled: ['square'], square: squareCfg } },
+    env: { NODE_ENV: 'development', DC_STORE_MODE: 'gc_only', DC_PAYMENT_PROVIDERS: 'nowpayments' },
+    config: { providers: { enabled: ['nowpayments'], nowpayments: npCfg } },
   });
   const router = new ApiRouter({ finance: f });
   assert.equal(f.config.store.mode, 'gc_only');
@@ -1535,7 +1383,7 @@ test('Entertainment-only GC mode zeroes SC across packages, AMOE, redemptions, a
 
   const methRes = await router.handleRequest('GET', '/api/payments/methods');
   assert.equal(methRes.body.entertainmentOnly, true);
-  assert.equal(methRes.body.providers[0].provider, 'square');
+  assert.equal(methRes.body.providers[0].provider, 'nowpayments');
 
   const u = agedUser(f);
   const daily = f.accounts.claimDaily(user(f, u.id));
@@ -1550,24 +1398,7 @@ test('Entertainment-only GC mode zeroes SC across packages, AMOE, redemptions, a
   assert.throws(() => f.spins.spin(user(f, u.id), { currency: 'SC', lines: 15, lineBet: 0.25, idempotencyKey: 'spin-gc-only-1' }), (e) => e.code === 'SC_PLAY_DISABLED');
 });
 
-test('CSP whitelists Square & Cash App Pay origins only when Square is configured and never emits Stripe domains', async () => {
-  process.env.DC_SERVER_NO_LISTEN = '1';
-  process.env.DC_DB_PATH = ':memory:';
-  const { buildCsp } = await import('../server/server.js');
-  const baseCfg = fresh().config;
-  const withoutSquare = buildCsp({ ...baseCfg, providers: { ...baseCfg.providers, enabled: [], square: {} }, corsOrigins: [] });
-  assert.ok(!withoutSquare.includes('stripe.com'));
-  assert.ok(!withoutSquare.includes('cash.app'));
-
-  const withSquare = buildCsp({ ...baseCfg, providers: { ...baseCfg.providers, enabled: ['square'], square: { ...squareCfg, environment: 'production' } }, corsOrigins: [] });
-  assert.ok(!withSquare.includes('stripe.com'));
-  assert.ok(/script-src[^;]*https:\/\/web\.squarecdn\.com/.test(withSquare));
-  assert.ok(/connect-src[^;]*https:\/\/connect\.squareup\.com/.test(withSquare));
-  assert.ok(/connect-src[^;]*https:\/\/api\.cash\.app/.test(withSquare));
-  assert.ok(/frame-src[^;]*https:\/\/cash\.app/.test(withSquare));
-});
-
-test('DurableObjectDb + FinanceApiRouter complete end-to-end Square GC-only checkout and pass reconciliation', async () => {
+test('DurableObjectDb + FinanceApiRouter complete end-to-end NOWPayments GC-only checkout and pass reconciliation', async () => {
   const { DatabaseSync } = await import('node:sqlite');
   const { DurableObjectDb } = await import('../server/finance/doDb.js');
   const { createFinanceWithDb } = await import('../server/finance/core.js');
@@ -1605,8 +1436,6 @@ test('DurableObjectDb + FinanceApiRouter complete end-to-end Square GC-only chec
   };
 
   let lastIntentId = null;
-  const sqDoUrl = 'https://oopsiwon.com/api/payments/webhook/square';
-  const sqDoWhKey = 'sq_do_wh_secret_1';
   const f = createFinanceWithDb({
     db: new DurableObjectDb(fakeStorage),
     env: {
@@ -1614,42 +1443,62 @@ test('DurableObjectDb + FinanceApiRouter complete end-to-end Square GC-only chec
       DC_LEDGER_SECRET: '0123456789abcdef0123456789abcdef',
       DC_CORS_ORIGINS: 'https://oopsiwon.com',
       DC_STORE_MODE: 'gc_only',
-      DC_PAYMENT_PROVIDERS: 'square',
-      SQUARE_ENVIRONMENT: 'sandbox',
-      SQUARE_ACCESS_TOKEN: squareCfg.accessToken,
-      SQUARE_APPLICATION_ID: squareCfg.applicationId,
-      SQUARE_LOCATION_ID: squareCfg.locationId,
-      SQUARE_WEBHOOK_SIGNATURE_KEY: sqDoWhKey,
-      SQUARE_WEBHOOK_URL: sqDoUrl,
+      DC_PAYMENT_PROVIDERS: 'nowpayments,square,stripe',
+      NOWPAYMENTS_ENVIRONMENT: 'production',
+      NOWPAYMENTS_API_KEY: npCfg.apiKey,
+      NOWPAYMENTS_IPN_SECRET: npCfg.ipnSecret,
+      NOWPAYMENTS_IPN_URL: 'https://oopsiwon.com/api/payments/webhook/nowpayments',
     },
     fetchImpl: async (url, opts = {}) => {
-      if (url.endsWith('/v2/customers/search')) return { ok: true, json: async () => ({ customers: [{ id: 'SQ_DO_CUST' }] }) };
-      if (url.endsWith('/v2/orders')) return { ok: true, json: async () => ({ order: { id: 'SQ_DO_ORD' } }) };
-      if (url.endsWith('/v2/payments') && opts.method === 'POST') return { ok: true, json: async () => ({ payment: { id: 'SQ_DO_PAY_1' } }) };
-      if (url.endsWith('/v2/payments/SQ_DO_PAY_1')) {
+      if (url === 'https://api.nowpayments.io/v1/payment' && opts.method === 'POST') {
+        const b = JSON.parse(opts.body);
+        lastIntentId = b.order_id;
         return {
           ok: true,
-          json: async () => ({ payment: { id: 'SQ_DO_PAY_1', status: 'COMPLETED', reference_id: lastIntentId, amount_money: { amount: 499, currency: 'USD' } } }),
+          json: async () => ({
+            payment_id: '77001122',
+            payment_status: 'waiting',
+            pay_address: '0x1111111111111111111111111111111111111111',
+            pay_amount: 4.99,
+            pay_currency: 'usdcbase',
+            price_amount: 4.99,
+            price_currency: 'usd',
+            order_id: b.order_id,
+          }),
+        };
+      }
+      if (url === 'https://api.nowpayments.io/v1/payment/77001122') {
+        return {
+          ok: true,
+          json: async () => ({
+            payment_id: '77001122',
+            payment_status: 'finished',
+            order_id: lastIntentId,
+            price_amount: 4.99,
+            price_currency: 'usd',
+            pay_amount: 4.99,
+            actually_paid: 4.99,
+            pay_currency: 'usdcbase',
+          }),
         };
       }
       throw new Error(`Unexpected DO fetch ${url}`);
     },
   });
+  assert.equal(f.payments.providers.has('square'), false);
+  assert.equal(f.payments.providers.has('stripe'), false);
+  assert.equal(f.payments.providers.has('nowpayments'), true);
   const router = new FinanceApiRouter({ finance: f });
-  const reg = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json', origin: 'https://oopsiwon.com' }, JSON.stringify({ email: 'square-do@example.com', password: PW, dob: '1991-04-04', state: 'TX' }), {}, { ip: '1.1.1.2' });
+  const reg = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json', origin: 'https://oopsiwon.com' }, JSON.stringify({ email: 'crypto-do@example.com', password: PW, dob: '1991-04-04', state: 'TX' }), {}, { ip: '1.1.1.2' });
   assert.equal(reg.status, 200);
   const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
-  const intentRes = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_starter', provider: 'square', method: 'cashapp' }));
+  const intentRes = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_starter', provider: 'nowpayments', method: 'usdcbase' }));
   assert.equal(intentRes.status, 200);
-  assert.equal(intentRes.body.clientAction.type, 'square_web_payments');
+  assert.equal(intentRes.body.clientAction.type, 'nowpayments');
   lastIntentId = intentRes.body.intent.id;
 
-  const chRes = await router.handleRequest('POST', `/api/payments/intents/${lastIntentId}/charge`, auth, JSON.stringify({ sourceId: 'cnon:cashapp-do-nonce' }));
-  assert.equal(chRes.status, 200);
-
-  const whBody = JSON.stringify({ event_id: 'evt_do_sq_1', type: 'payment.updated', data: { object: { payment: { id: 'SQ_DO_PAY_1', status: 'COMPLETED', reference_id: lastIntentId, amount_money: { amount: 499, currency: 'USD' } } } } });
-  const whSig = crypto.createHmac('sha256', sqDoWhKey).update(sqDoUrl + whBody).digest('base64');
-  const whRes = await router.handleRequest('POST', '/api/payments/webhook/square', { 'x-square-signature': whSig }, whBody);
+  const npPayload = { payment_id: 77001122, payment_status: 'finished', order_id: lastIntentId, price_amount: 4.99, price_currency: 'usd', pay_amount: 4.99, actually_paid: 4.99, pay_currency: 'usdcbase' };
+  const whRes = await router.handleRequest('POST', '/api/payments/webhook/nowpayments', { 'x-nowpayments-sig': signNowPaymentsIpn(npCfg.ipnSecret, npPayload) }, JSON.stringify(npPayload));
   assert.equal(whRes.status, 200);
   assert.equal(whRes.body.status, 'credited');
   assert.equal(f.accounts.balance(reg.body.user.id).gc, f.config.compliance.welcomeGc + 10000);
@@ -1866,31 +1715,30 @@ test('all distinct bonus games unlock via server reel combinations and resolve c
 });
 
 test('nearest-whole-dollar SC crediting across all packages, custom USD amounts & active providers in sweepstakes mode', async () => {
-  const sqKey = 'sq_swp_sig_key';
-  const sqUrl = 'https://casino.test/api/payments/webhook/square';
-
+  let npSeq = 0;
   const f = fresh(
     {
       store: { mode: 'sweepstakes' },
       game: { scPlayEnabled: true, minSpinIntervalMs: 0 },
       providers: {
-        enabled: ['sandbox', 'nowpayments', 'square'],
+        enabled: ['sandbox', 'nowpayments'],
         nowpayments: npCfg,
-        square: { ...squareCfg, webhookSignatureKey: sqKey, webhookUrl: sqUrl },
       },
     },
     {
       fetchImpl: async (url, opts = {}) => {
         if (url === 'https://api.nowpayments.io/v1/payment' && opts.method === 'POST') {
           const b = JSON.parse(opts.body);
+          npSeq += 1;
+          const pid = npSeq === 1 ? '88221100' : '88221101';
           return {
             ok: true,
             json: async () => ({
-              payment_id: '88221100',
+              payment_id: pid,
               payment_status: 'waiting',
-              pay_address: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh',
-              pay_amount: 0.00025,
-              pay_currency: 'btc',
+              pay_address: npSeq === 1 ? 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh' : '0x1111111111111111111111111111111111111111',
+              pay_amount: npSeq === 1 ? 0.00025 : 49.99,
+              pay_currency: b.pay_currency,
               price_amount: b.price_amount,
               price_currency: 'usd',
               order_id: b.order_id,
@@ -1911,15 +1759,18 @@ test('nearest-whole-dollar SC crediting across all packages, custom USD amounts 
             }),
           };
         }
-        if (url.endsWith('/v2/customers/search')) return { ok: true, json: async () => ({ customers: [{ id: 'SQCUST_SWP' }] }) };
-        if (url.endsWith('/v2/orders')) return { ok: true, json: async () => ({ order: { id: 'SQORD_SWP' } }) };
-        if (url.endsWith('/v2/payments') && opts.method === 'POST') {
-          return { ok: true, json: async () => ({ payment: { id: 'SQPAY_SWP_1' } }) };
-        }
-        if (url.endsWith('/v2/payments/SQPAY_SWP_1')) {
+        if (url === 'https://api.nowpayments.io/v1/payment/88221101') {
           return {
             ok: true,
-            json: async () => ({ payment: { id: 'SQPAY_SWP_1', status: 'COMPLETED', amount_money: { amount: 4999, currency: 'USD' } } }),
+            json: async () => ({
+              payment_id: '88221101',
+              payment_status: 'finished',
+              price_amount: 49.99,
+              price_currency: 'usd',
+              pay_amount: 49.99,
+              actually_paid: 49.99,
+              pay_currency: 'usdcbase',
+            }),
           };
         }
         throw new Error(`Unexpected fetch ${opts.method || 'GET'} ${url}`);
@@ -1962,7 +1813,7 @@ test('nearest-whole-dollar SC crediting across all packages, custom USD amounts 
     assert.equal(wh.body.status, 'credited');
   }
 
-  // 2. NOWPayments $19.99 -> 20 SC
+  // 2. NOWPayments BTC $19.99 -> 20 SC
   const npCr = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_silver', provider: 'nowpayments', method: 'btc' }), {}, { ip: '3.3.3.1' });
   assert.equal(npCr.status, 200);
   assert.equal(npCr.body.intent.sc, 20);
@@ -1970,14 +1821,13 @@ test('nearest-whole-dollar SC crediting across all packages, custom USD amounts 
   const npWh = await router.handleRequest('POST', '/api/payments/webhook/nowpayments', { 'x-nowpayments-sig': signNowPaymentsIpn(npCfg.ipnSecret, npPayload) }, JSON.stringify(npPayload), {}, { ip: '3.3.3.1' });
   assert.equal(npWh.body.status, 'credited');
 
-  // 3. Square $49.99 -> 50 SC
-  const sqCr = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_gold', provider: 'square', method: 'card' }), {}, { ip: '3.3.3.1' });
-  assert.equal(sqCr.status, 200);
-  assert.equal(sqCr.body.intent.sc, 50);
-  await router.handleRequest('POST', `/api/payments/intents/${sqCr.body.intent.id}/charge`, auth, JSON.stringify({ sourceId: 'cnon:card-nonce-ok' }), {}, { ip: '3.3.3.1' });
-  const sqRaw = JSON.stringify({ event_id: 'evt_sq_4999', type: 'payment.updated', data: { object: { payment: { id: 'SQPAY_SWP_1', status: 'COMPLETED', reference_id: sqCr.body.intent.id, amount_money: { amount: 4999, currency: 'USD' } } } } });
-  const sqWh = await router.handleRequest('POST', '/api/payments/webhook/square', { 'x-square-signature': crypto.createHmac('sha256', sqKey).update(sqUrl + sqRaw).digest('base64') }, sqRaw, {}, { ip: '3.3.3.1' });
-  assert.equal(sqWh.body.status, 'credited');
+  // 3. NOWPayments USDC (Base) $49.99 -> 50 SC
+  const npCr2 = await router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': crypto.randomUUID() }, JSON.stringify({ packageId: 'pkg_gold', provider: 'nowpayments', method: 'usdcbase' }), {}, { ip: '3.3.3.1' });
+  assert.equal(npCr2.status, 200);
+  assert.equal(npCr2.body.intent.sc, 50);
+  const npPayload2 = { payment_id: 88221101, payment_status: 'finished', order_id: npCr2.body.intent.id, price_amount: 49.99, price_currency: 'usd', pay_amount: 49.99, actually_paid: 49.99, pay_currency: 'usdcbase' };
+  const npWh2 = await router.handleRequest('POST', '/api/payments/webhook/nowpayments', { 'x-nowpayments-sig': signNowPaymentsIpn(npCfg.ipnSecret, npPayload2) }, JSON.stringify(npPayload2), {}, { ip: '3.3.3.1' });
+  assert.equal(npWh2.body.status, 'credited');
 
   // Exact ledger, wallet, and trial balance verification (20 + 19 + 20 + 20 + 50 = 129 SC)
   const bal = f.accounts.balance(uid);
@@ -2566,30 +2416,16 @@ test('blacklight_turbo unlocks organically with 5 or 10 spins, rejects tampering
   assert.equal(recon.trialBalance.balanced, true);
 });
 
-console.log('\n--- 22. Cash App Pay (Square & BTC), Cancel Flow, Simultaneous Purchases, Payout Adapters & Admin CSV Export ---');
-test('Cash App Pay (Square), player cancel, simultaneous limit enforcement, payout adapters & CSV export', async () => {
-  const sqWhSecret = 'sq_cashapp_wh_secret';
-  const sqWhUrl = 'https://casino.test/api/payments/webhook/square';
+console.log('\n--- 22. Cancel Flow, Simultaneous Purchases, Payout Adapters & Admin CSV Export ---');
+test('Player cancel, simultaneous limit enforcement, payout adapters & CSV export (with Square permanently blocked)', async () => {
   const f = fresh(
     {
       store: { mode: 'sweepstakes' },
       purchases: { dailyLimitUsdCents: 1000 }, // allows $4.99 twice, blocks 3rd
       redemptions: { enabledMethods: ['nowpayments'], destinationCoolingHours: 0, minAccountAgeHours: 0 },
       providers: {
-        enabled: ['square', 'nowpayments'],
-        square: { ...squareCfg, webhookSignatureKey: sqWhSecret, webhookUrl: sqWhUrl },
+        enabled: ['sandbox', 'nowpayments', 'square'],
         nowpayments: { ...npCfg, payoutsEnabled: true, payoutCurrencies: ['btc', 'usdcbase'] },
-      },
-    },
-    {
-      fetchImpl: async (url) => {
-        if (url.endsWith('/v2/customers/search')) return { ok: true, json: async () => ({ customers: [{ id: 'SQC1' }] }) };
-        if (url.endsWith('/v2/orders')) return { ok: true, json: async () => ({ order: { id: 'SQO1' } }) };
-        if (url.endsWith('/v2/payments')) return { ok: true, json: async () => ({ payment: { id: 'SQPAY_CASHAPP_1' } }) };
-        if (url.endsWith('/v2/payments/SQPAY_CASHAPP_1')) {
-          return { ok: true, json: async () => ({ payment: { id: 'SQPAY_CASHAPP_1', status: 'COMPLETED', reference_id: f._lastSqIntent, amount_money: { amount: 499, currency: 'USD' } } }) };
-        }
-        return { ok: true, json: async () => ({}) };
       },
     }
   );
@@ -2616,21 +2452,32 @@ test('Cash App Pay (Square), player cancel, simultaneous limit enforcement, payo
   const auth = { authorization: `Bearer ${reg2.body.token}`, 'content-type': 'application/json' };
   f.db.run("UPDATE users SET kyc_status = 'verified', created_at = ? WHERE id = ?", iso(Date.now() - 30 * 86400e3), uid);
 
-  // 1. Player cancel flow on pending Square Cash App Pay intent
-  const sqCancelIntent = await router.handleRequest(
+  // 0. Square is permanently blocked even if requested
+  const sqBlocked = await router.handleRequest(
     'POST',
     '/api/payments/intents',
-    { ...auth, 'idempotency-key': 'sq-cashapp-cancel-1' },
+    { ...auth, 'idempotency-key': 'sq-blocked-intent-1' },
     JSON.stringify({ packageId: 'pkg_starter', provider: 'square', method: 'cashapp' }),
     {},
     { ip: '7.7.7.2' }
   );
-  assert.equal(sqCancelIntent.status, 200);
-  assert.equal(sqCancelIntent.body.clientAction.type, 'square_web_payments');
+  assert.equal(sqBlocked.status, 400);
+  assert.equal(sqBlocked.body.error.code, 'PROVIDER_DISABLED');
+
+  // 1. Player cancel flow on pending intent
+  const cancelIntent = await router.handleRequest(
+    'POST',
+    '/api/payments/intents',
+    { ...auth, 'idempotency-key': 'sbx-cancel-1' },
+    JSON.stringify({ packageId: 'pkg_starter', provider: 'sandbox', method: 'sandbox' }),
+    {},
+    { ip: '7.7.7.2' }
+  );
+  assert.equal(cancelIntent.status, 200);
 
   const canceled = await router.handleRequest(
     'POST',
-    `/api/payments/intents/${sqCancelIntent.body.intent.id}/cancel`,
+    `/api/payments/intents/${cancelIntent.body.intent.id}/cancel`,
     auth,
     '{}',
     {},
@@ -2641,49 +2488,32 @@ test('Cash App Pay (Square), player cancel, simultaneous limit enforcement, payo
   assert.equal(canceled.body.intent.failureReason, 'player_canceled');
   assert.equal(f.accounts.balance(uid).gc, f.config.compliance.welcomeGc, 'canceled intent credits 0 GC');
 
-  // 2. Square Cash App Pay: intent -> charge -> signed webhook -> independent re-fetch -> atomic credit
-  const sqCa = await router.handleRequest(
+  // 2. Sandbox intent -> signed webhook -> atomic credit
+  const buyRes = await router.handleRequest(
     'POST',
     '/api/payments/intents',
-    { ...auth, 'idempotency-key': 'sq-cashapp-pay-1' },
-    JSON.stringify({ packageId: 'pkg_starter', provider: 'square', method: 'cashapp' }),
+    { ...auth, 'idempotency-key': 'sbx-pay-1' },
+    JSON.stringify({ packageId: 'pkg_starter', provider: 'sandbox', method: 'sandbox' }),
     {},
     { ip: '7.7.7.2' }
   );
-  assert.equal(sqCa.status, 200);
-  assert.equal(sqCa.body.clientAction.type, 'square_web_payments');
-  f._lastSqIntent = sqCa.body.intent.id;
-
-  const ch = await router.handleRequest(
-    'POST',
-    `/api/payments/intents/${sqCa.body.intent.id}/charge`,
-    auth,
-    JSON.stringify({ sourceId: 'cnon:cashapp-nonce-123456' }),
-    {},
-    { ip: '7.7.7.2' }
-  );
-  assert.equal(ch.status, 200);
-
-  const sqEvt = JSON.stringify({
-    event_id: 'sq_evt_cashapp_1',
-    type: 'payment.updated',
-    data: { object: { payment: { id: 'SQPAY_CASHAPP_1', status: 'COMPLETED', reference_id: sqCa.body.intent.id, amount_money: { amount: 499, currency: 'USD' } } } },
-  });
-  const sqSig = crypto.createHmac('sha256', sqWhSecret).update(sqWhUrl + sqEvt).digest('base64');
-  const sqWh = await router.handleRequest('POST', '/api/payments/webhook/square', { 'content-type': 'application/json', 'x-square-signature': sqSig }, sqEvt, {}, { ip: '7.7.7.3' });
-  assert.equal(sqWh.status, 200);
-  assert.equal(sqWh.body.status, 'credited');
+  assert.equal(buyRes.status, 200);
+  const sbxRef = f.db.get('SELECT provider_ref r FROM payment_intents WHERE id = ?', buyRes.body.intent.id).r;
+  const [sbxRaw, sbxHdrs] = sandboxEvent(f, { id: 'sbx_evt_csv_1', type: 'payment.succeeded', providerRef: sbxRef, amountUsdCents: 499 });
+  const sbxWh = await router.handleRequest('POST', '/api/payments/webhook/sandbox', sbxHdrs, sbxRaw, {}, { ip: '7.7.7.3' });
+  assert.equal(sbxWh.status, 200);
+  assert.equal(sbxWh.body.status, 'credited');
   assert.equal(f.accounts.balance(uid).gc, f.config.compliance.welcomeGc + 10000);
   assert.equal(f.accounts.balance(uid).sc, 5);
 
   // Completed payment cannot be canceled by player
-  const cancelDone = await router.handleRequest('POST', `/api/payments/intents/${sqCa.body.intent.id}/cancel`, auth, '{}', {}, { ip: '7.7.7.2' });
+  const cancelDone = await router.handleRequest('POST', `/api/payments/intents/${buyRes.body.intent.id}/cancel`, auth, '{}', {}, { ip: '7.7.7.2' });
   assert.equal(cancelDone.status, 409);
 
   // 3. Simultaneous purchase requests: daily limit ($10 cap -> 1 succeeded $4.99 left = only ONE more $4.99 succeeds!)
   const [sim1, sim2] = await Promise.all([
-    router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': 'sim-buy-key-1111' }, JSON.stringify({ packageId: 'pkg_starter', provider: 'square', method: 'cashapp' }), {}, { ip: '7.7.7.2' }),
-    router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': 'sim-buy-key-2222' }, JSON.stringify({ packageId: 'pkg_starter', provider: 'square', method: 'cashapp' }), {}, { ip: '7.7.7.2' }),
+    router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': 'sim-buy-key-1111' }, JSON.stringify({ packageId: 'pkg_starter', provider: 'sandbox', method: 'sandbox' }), {}, { ip: '7.7.7.2' }),
+    router.handleRequest('POST', '/api/payments/intents', { ...auth, 'idempotency-key': 'sim-buy-key-2222' }, JSON.stringify({ packageId: 'pkg_starter', provider: 'sandbox', method: 'sandbox' }), {}, { ip: '7.7.7.2' }),
   ]);
   const statuses = [sim1.status, sim2.status].sort();
   assert.deepEqual(statuses, [200, 403], 'concurrent requests cannot exceed daily limit');
@@ -2711,7 +2541,7 @@ test('Cash App Pay (Square), player cancel, simultaneous limit enforcement, payo
   const csvRes = await router.handleRequest('GET', '/api/admin/export/transactions?type=purchases', finAuth, '', {}, { ip: '7.7.7.9' });
   assert.equal(csvRes.status, 200);
   assert.ok(csvRes.body.count >= 3);
-  assert.ok(csvRes.body.csv.includes('SQPAY_CASHAPP_1'));
+  assert.ok(csvRes.body.csv.includes(sbxRef));
   assert.ok(csvRes.body.csv.includes('player_canceled'));
 
   const recon = f.admin.reconciliation();

@@ -169,7 +169,8 @@ export function resolveFreeSpins({
       if (firstSym && matchCount >= 3) {
         const basePayout = firstSym.payouts?.[matchCount] || 0;
         if (basePayout > 0) {
-          const lineWinUnits = Math.round(basePayout * multiplier * unitBet);
+          const fsBoost = isBlacklight ? 1.45 : 2.3;
+          const lineWinUnits = Math.round(basePayout * multiplier * fsBoost * unitBet);
           spinWinUnits += lineWinUnits;
           wins.push({
             lineId: line.id,
@@ -284,7 +285,7 @@ export function resolveBonusChamber({
   let vaultWinUnits = 0;
   const vaultPicks = [];
   const pickedSet = new Set();
-  const vaultPayoutScale = 0.42;
+  const vaultPayoutScale = game === 'doors' ? 0.12 : 0.25;
   while (picksLeft > 0 && pickedSet.size < Math.min(vaultPool.length, maxPicksCap)) {
     let idx = Math.floor(rng() * vaultPool.length);
     while (pickedSet.has(idx)) idx = (idx + 1) % vaultPool.length;
@@ -293,7 +294,7 @@ export function resolveBonusChamber({
     const prize = vaultPool[idx];
     if (prize.multAdd) vaultMult = Math.min(3, vaultMult + prize.multAdd);
     if (prize.extraPicks) picksLeft = Math.min(maxPicksCap - pickedSet.size, picksLeft + 1);
-    const multVal = prize.kind === 'jackpot' ? (prize.betMult || 10) * 0.55 : (prize.betMult || 1) * vaultPayoutScale;
+    const multVal = prize.kind === 'jackpot' ? (prize.betMult || 10) * (game === 'doors' ? 0.22 : 0.36) : (prize.betMult || 1) * vaultPayoutScale;
     const awardedUnits = Math.max(1, Math.round(betUnits * multVal * vaultMult));
     vaultWinUnits += awardedUnits;
     vaultPicks.push({ tileIndex: idx, label: prize.label, kind: prize.kind, jackpotId: prize.jackpotId || null, multiplier: vaultMult, awardedUnits });
@@ -326,7 +327,8 @@ export function resolveBonusChamber({
       wheelMult = Math.min(4, wheelMult * (w.mult || 2));
       wSpinsLeft += 1;
     } else {
-      awardedUnits = Math.round(betUnits * (w.mult || 2) * wheelMult);
+      const wheelScale = game === 'doors' ? 0.24 : 0.50;
+      awardedUnits = Math.max(1, Math.round(betUnits * (w.mult || 2) * wheelMult * wheelScale));
       wheelWinUnits += awardedUnits;
     }
     wheelResults.push({ wedgeIndex, label: w.label, type: w.type, multiplier: wheelMult, awardedUnits });
@@ -339,7 +341,7 @@ export function resolveBonusChamber({
   let lockedCount = 0;
   let hsWinUnits = 0;
   const initCount = Math.min(hs.initialCoins || 3, 6);
-  const hsScale = 0.55;
+  const hsScale = game === 'doors' ? 0.11 : 0.17;
   while (lockedCount < initCount) {
     const idx = Math.floor(rng() * 15);
     if (locked[idx]) continue;
@@ -401,7 +403,8 @@ export function resolveBonusChamber({
       if (step >= 1 && rng() < 0.55) break;
     }
     const flightMult = crashed ? (asc.consolationMult || 1) : (highestStep >= 0 ? nodes[highestStep] : 1);
-    const flightUnits = Math.round(betUnits * flightMult);
+    const raScale = game === 'doors' ? 0.38 : 0.80;
+    const flightUnits = Math.max(1, Math.round(betUnits * flightMult * raScale));
     raWinUnits += flightUnits;
     flights.push({ flight: f + 1, highestStep, crashed, shieldedAt, mult: flightMult, units: flightUnits });
   }
@@ -466,10 +469,11 @@ export function resolveCelestialOverload({
     const j = Math.floor(rng() * (i + 1));
     [altars[i], altars[j]] = [altars[j], altars[i]];
   }
+  const altarScale = 0.58;
   const board = altars.map((a, idx) => ({
     ...a,
     id: idx,
-    winUnits: Math.round(a.mult * betUnits),
+    winUnits: Math.max(1, Math.round(a.mult * altarScale * betUnits)),
   }));
 
   let activeMult = 1;

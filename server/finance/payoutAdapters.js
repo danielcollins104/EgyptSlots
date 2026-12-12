@@ -2,17 +2,55 @@ import { CRYPTO_NETWORKS } from './config.js';
 import { isValidEvmAddress } from './keccak.js';
 import { bad, conflict } from './ledger.js';
 import { getNowPaymentsAsset, isValidNowPaymentsAddress, normalizeNowPaymentsAddress } from './nowpayments.js';
+import { EMBEDDED_CRYPTO_ASSETS, getEmbeddedAsset } from './embeddedWallet.js';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 
 /**
  * Provider-independent payout adapter registry.
- * Any disbursement provider (NOWPayments, direct on-chain EVM, or a future approved fiat/ACH/Cash App
- * disbursement partner) plugs into this contract without touching wallet, ledger, or risk-review logic.
- * Unconfigured adapters MUST report `configured: false` and reject dispatch (fail-closed; never simulated).
+ * Any disbursement provider (NOWPayments, direct on-chain EVM, embedded wallet + licensed off-ramp,
+ * or a future approved fiat disbursement partner) plugs into this contract without touching wallet,
+ * ledger, or risk-review logic. Unconfigured adapters report `configured: false` and fail closed.
  */
-export function createPayoutAdapterRegistry({ config, nowpaymentsPayouts = null, gateway = null }) {
+export function createPayoutAdapterRegistry({ config, nowpaymentsPayouts = null, gateway = null, embeddedWallet = null }) {
   const adapters = new Map();
+
+  adapters.set('embedded_wallet', {
+    id: 'embedded_wallet',
+    label: 'My Casino Wallet (1-Click + Bank/Card Off-Ramp)',
+    get enabled() {
+      return Boolean(
+        embeddedWallet?.enabled &&
+        (config.redemptions.enabledMethods.includes('embedded_wallet') || config.redemptions.enabledMethods.includes('crypto'))
+      );
+    },
+    get configured() {
+      return Boolean(embeddedWallet?.enabled);
+    },
+    validateDestination({ asset, token, address }) {
+      const a = getEmbeddedAsset(asset || token || embeddedWallet?.defaultAsset || 'usdc_base');
+      if (!a || !embeddedWallet?.enabledAssets?.includes(a.id)) {
+        throw bad('UNSUPPORTED_ASSET', 'Unsupported embedded wallet payout asset.');
+      }
+      if (!address || String(address).trim().length < 16) {
+        throw bad('INVALID_DESTINATION', 'Invalid embedded wallet address.');
+      }
+      return {
+        network: a.network,
+        token: a.id,
+        address: String(address).trim(),
+        tokenContract: '',
+      };
+    },
+    options() {
+      return this.enabled && embeddedWallet
+        ? embeddedWallet.enabledAssets.map((id) => {
+            const a = EMBEDDED_CRYPTO_ASSETS[id];
+            return { asset: a.id, symbol: a.symbol, label: a.label, network: a.network, networkLabel: a.networkLabel, icon: a.icon };
+          })
+        : [];
+    },
+  });
 
   adapters.set('nowpayments', {
     id: 'nowpayments',
@@ -85,7 +123,7 @@ export function createPayoutAdapterRegistry({ config, nowpaymentsPayouts = null,
   });
 
   // Fail-closed placeholder interface for future licensed fiat/ACH/Cash App disbursement partners
-  // (e.g., PayNearMe Push-to-Debit, Trustly, or an authorized Square/Block gaming disbursement partner).
+  // (e.g., PayNearMe Push-to-Debit, Trustly, or an authorized licensed gaming disbursement partner).
   // Cash App Pay does NOT support outgoing merchant prize disbursements directly.
   adapters.set('direct_disbursement', {
     id: 'direct_disbursement',

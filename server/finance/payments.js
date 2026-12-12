@@ -1,6 +1,6 @@
 import { SWEEPSTAKES_CONFIG, calculateCustomPackage } from '../../src/config/sweepstakesConfig.js';
 import { AppError, bad, conflict, forbidden, notFound, newId, nowIso } from './ledger.js';
-import { WebhookSignatureError, sandboxProvider, squareProvider } from './providers.js';
+import { WebhookSignatureError, sandboxProvider } from './providers.js';
 import { nowPaymentsProvider } from './nowpayments.js';
 
 const STOREFRONT_PACKAGES = () => [
@@ -58,12 +58,8 @@ export class PaymentService {
   constructor({ db, ledger, audit, accounts, config, fetchImpl }) {
     Object.assign(this, { db, ledger, audit, accounts, config });
     this.providers = new Map();
-    const enabled = config.providers.enabled;
+    const enabled = (config.providers.enabled || []).filter((p) => p !== 'square' && p !== 'stripe');
     if (enabled.includes('sandbox') && !config.isProd) this.providers.set('sandbox', sandboxProvider(config));
-    if (enabled.includes('square')) {
-      const sq = squareProvider(config, fetchImpl);
-      if (sq.configured) this.providers.set('square', sq);
-    }
     if (enabled.includes('nowpayments')) {
       const np = nowPaymentsProvider(config, fetchImpl);
       if (np.configured) this.providers.set('nowpayments', np);
@@ -71,7 +67,10 @@ export class PaymentService {
     this.crypto = null; // set by CryptoGateway when enabled
   }
 
-  registerProvider(p) { this.providers.set(p.id, p); }
+  registerProvider(p) {
+    if (!p || p.id === 'square' || p.id === 'stripe') return;
+    this.providers.set(p.id, p);
+  }
 
   listPackages() {
     const gcOnly = Boolean(this.config.store?.entertainmentOnly);
@@ -238,7 +237,7 @@ export class PaymentService {
     return { status: this.db.get('SELECT status FROM payment_intents WHERE id = ?', intent.id).status, providerStatus: live.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
   }
 
-  /** Square: exchange a single-use source token (and optional 3DS verificationToken) for a server-side charge of OUR stored amount. */
+  /** Exchange a single-use source token (and optional 3DS verificationToken) for a server-side charge of OUR stored amount. */
   async chargeWithSource(user, intentId, sourceId, verificationToken = null) {
     const intent = this.getIntentForUser(user.id, intentId);
     const prov = this.providers.get(intent.provider);
@@ -252,27 +251,9 @@ export class PaymentService {
       }
     }
 
-    // Best-effort enrichment (Square customer + catalog-backed order). Never blocks the charge;
-    // never changes the amount, which always comes from our DB intent.
-    let orderId = null, customerId = null;
-    if (intent.provider === 'square') {
-      try {
-        if (prov.findOrCreateCustomer && user.email) customerId = await prov.findOrCreateCustomer({ email: user.email });
-        const cat = this.db.get('SELECT variation_id FROM square_catalog_items WHERE package_id = ?', intent.package_id);
-        if (prov.createOrder) orderId = await prov.createOrder({ intent, itemVariationId: cat?.variation_id || null, customerId });
-      } catch (e) {
-        this.audit.record({ action: 'SQUARE_ORDER_ENRICHMENT_FAILED', targetType: 'payment_intent', targetId: intent.id, details: { message: e.message } });
-      }
-    }
-
     try {
-      const { providerRef } = await prov.charge({ intent, sourceId, verificationToken: verificationToken || null, orderId, customerId });
+      const { providerRef } = await prov.charge({ intent, sourceId, verificationToken: verificationToken || null });
       this.db.run('UPDATE payment_intents SET provider_ref = ?, updated_at = ? WHERE id = ? AND provider_ref IS NULL', providerRef, nowIso(), intent.id);
-      if (orderId || customerId) {
-        const meta = JSON.parse(intent.metadata || '{}');
-        meta.square = { orderId, customerId };
-        this.db.run('UPDATE payment_intents SET metadata = ? WHERE id = ?', JSON.stringify(meta), intent.id);
-      }
     } catch {
       this.db.run("UPDATE payment_intents SET status = 'failed', failure_reason = 'charge_declined', updated_at = ? WHERE id = ? AND status = 'pending'", nowIso(), intent.id);
       throw new AppError(402, 'PAYMENT_FAILED', 'Payment could not be completed.');

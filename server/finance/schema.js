@@ -267,16 +267,6 @@ CREATE TABLE IF NOT EXISTS promo_claims (
   PRIMARY KEY (user_id, promo_id, period_key)
 );
 
-CREATE TABLE IF NOT EXISTS square_catalog_items (
-  package_id TEXT PRIMARY KEY,
-  catalog_item_id TEXT NOT NULL,
-  variation_id TEXT NOT NULL,
-  version INTEGER NOT NULL DEFAULT 0,
-  variation_version INTEGER NOT NULL DEFAULT 0,
-  price_cents INTEGER NOT NULL,
-  synced_at TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS nowpayments_payouts (
   redemption_id TEXT PRIMARY KEY REFERENCES redemptions(id),
   withdrawal_id TEXT UNIQUE,
@@ -418,4 +408,140 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 );
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_family ON refresh_tokens(family_id);
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user ON refresh_tokens(user_id);
+
+-- ============================================================================
+-- Embedded Non-Custodial Crypto Wallet, On-Ramp, Checkout & Off-Ramp Tables
+-- Private keys NEVER enter this database; only enclave/provider public IDs and
+-- public addresses are stored here.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS embedded_wallets (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id),
+  provider TEXT NOT NULL CHECK (provider IN ('turnkey','privy','sandbox')),
+  provider_sub_org_id TEXT,
+  provider_wallet_id TEXT NOT NULL,
+  evm_address TEXT NOT NULL,
+  sol_address TEXT NOT NULL,
+  btc_address TEXT NOT NULL,
+  preferred_asset TEXT NOT NULL DEFAULT 'usdc_base',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','frozen')),
+  recovery_configured INTEGER NOT NULL DEFAULT 1 CHECK (recovery_configured IN (0,1)),
+  freeze_reason TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_embedded_wallets_evm ON embedded_wallets(evm_address);
+
+-- Per-user, per-asset embedded crypto balances in exact BigInt atomic units (stored as decimal text to exceed 53-bit JS floats).
+CREATE TABLE IF NOT EXISTS crypto_wallet_balances (
+  user_id TEXT NOT NULL REFERENCES users(id),
+  asset TEXT NOT NULL,
+  amount_atomic TEXT NOT NULL DEFAULT '0',
+  version INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, asset)
+);
+
+-- Append-only, HMAC hash-chained ledger for every embedded crypto balance movement.
+CREATE TABLE IF NOT EXISTS crypto_ledger (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  asset TEXT NOT NULL,
+  type TEXT NOT NULL,
+  delta_atomic TEXT NOT NULL,
+  before_atomic TEXT NOT NULL,
+  after_atomic TEXT NOT NULL,
+  usd_cents INTEGER NOT NULL DEFAULT 0,
+  fee_usd_cents INTEGER NOT NULL DEFAULT 0,
+  exchange_rate TEXT NOT NULL DEFAULT '1',
+  ref_type TEXT,
+  ref_id TEXT,
+  tx_hash TEXT,
+  provider_ref TEXT,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  metadata TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  prev_hash TEXT NOT NULL,
+  entry_hash TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_crypto_ledger_user ON crypto_ledger(user_id, seq);
+CREATE INDEX IF NOT EXISTS idx_crypto_ledger_asset ON crypto_ledger(user_id, asset, seq);
+CREATE TRIGGER IF NOT EXISTS crypto_ledger_no_update BEFORE UPDATE ON crypto_ledger
+BEGIN SELECT RAISE(ABORT, 'crypto ledger is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS crypto_ledger_no_delete BEFORE DELETE ON crypto_ledger
+BEGIN SELECT RAISE(ABORT, 'crypto ledger is append-only'); END;
+
+CREATE TABLE IF NOT EXISTS onramp_orders (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  wallet_id TEXT NOT NULL REFERENCES embedded_wallets(id),
+  provider TEXT NOT NULL,
+  asset TEXT NOT NULL,
+  network TEXT NOT NULL,
+  fiat_usd_cents INTEGER NOT NULL CHECK (fiat_usd_cents > 0),
+  fee_usd_cents INTEGER NOT NULL DEFAULT 0 CHECK (fee_usd_cents >= 0),
+  expected_crypto_atomic TEXT NOT NULL,
+  settled_crypto_atomic TEXT,
+  exchange_rate TEXT NOT NULL,
+  payment_method TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('created','pending','completed','failed','expired','review')),
+  provider_order_id TEXT,
+  target_package_id TEXT,
+  idempotency_key TEXT NOT NULL,
+  session_url TEXT,
+  tx_hash TEXT,
+  failure_reason TEXT,
+  metadata TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  completed_at TEXT,
+  UNIQUE (user_id, idempotency_key)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_onramp_provider_order ON onramp_orders(provider, provider_order_id) WHERE provider_order_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_onramp_user ON onramp_orders(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS offramp_orders (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  wallet_id TEXT NOT NULL REFERENCES embedded_wallets(id),
+  redemption_id TEXT REFERENCES redemptions(id),
+  provider TEXT NOT NULL,
+  asset TEXT NOT NULL,
+  network TEXT NOT NULL,
+  crypto_atomic TEXT NOT NULL,
+  fiat_usd_cents INTEGER NOT NULL CHECK (fiat_usd_cents > 0),
+  fee_usd_cents INTEGER NOT NULL DEFAULT 0 CHECK (fee_usd_cents >= 0),
+  exchange_rate TEXT NOT NULL,
+  payout_method TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('created','pending','processing','completed','failed','cancelled')),
+  provider_order_id TEXT,
+  session_url TEXT,
+  tx_hash TEXT,
+  failure_reason TEXT,
+  idempotency_key TEXT NOT NULL,
+  metadata TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  completed_at TEXT,
+  UNIQUE (user_id, idempotency_key)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_offramp_provider_order ON offramp_orders(provider, provider_order_id) WHERE provider_order_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_offramp_user ON offramp_orders(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS crypto_webhook_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  direction TEXT NOT NULL CHECK (direction IN ('onramp','offramp','wallet')),
+  order_id TEXT,
+  status TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  raw TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  UNIQUE (provider, event_id)
+);
+CREATE TRIGGER IF NOT EXISTS cwebhooks_no_delete BEFORE DELETE ON crypto_webhook_events
+BEGIN SELECT RAISE(ABORT, 'crypto webhook events are append-only'); END;
 `;

@@ -22,7 +22,7 @@ function extractEnvStrings(env) {
 /**
  * Durable Object backed by Cloudflare SQLite storage (`new_sqlite_classes`).
  * Provides single-writer, strongly consistent, atomic SQLite transactions for
- * accounts, double-entry ledger, wallets, NOWPayments / Square payments,
+ * accounts, double-entry ledger, wallets, embedded crypto & NOWPayments payments,
  * redemptions, provably fair spins, and the staff finance console.
  */
 export class FinanceLedgerDO extends DurableObject {
@@ -81,6 +81,11 @@ export class FinanceLedgerDO extends DurableObject {
       this.finance?.payments?.expireStale();
     } catch (e) {
       console.error('[DO alarm expireStale]', e?.message || e);
+    }
+    try {
+      this.finance?.onOffRamp?.expireStaleOnRamps();
+    } catch (e) {
+      console.error('[DO alarm expireOnRamps]', e?.message || e);
     }
     try {
       this.finance?.accounts?.purgeExpiredAuthArtifacts();

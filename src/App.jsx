@@ -688,6 +688,8 @@ export default function App() {
   const [majorIlluminationActive, setMajorIlluminationActive] = useState(false);
   const [majorIlluminationCells, setMajorIlluminationCells] = useState([]);
   const [guardianBonusCelebrationOpen, setGuardianBonusCelebrationOpen] = useState(false);
+  const bonusLaunchTimerRef = useRef(null);
+  const bonusLaunchPendingRef = useRef(false);
 
   const triggerAnubisPowerUp = useCallback((targetLevel) => {
     const next = Math.max(0, Math.min(4, targetLevel));
@@ -1456,7 +1458,66 @@ export default function App() {
     }
     if (bonusTrigger) {
       setPendingBonusTrigger(bonusTrigger);
+      bonusLaunchPendingRef.current = true;
+      setAutoPlayCount(0);
+      isHoldingSpinRef.current = false;
+      if (bonusLaunchTimerRef.current) {
+        clearTimeout(bonusLaunchTimerRef.current);
+        bonusLaunchTimerRef.current = null;
+      }
     }
+
+    const launchBonusModal = () => {
+      if (!bonusTrigger) return;
+      bonusLaunchPendingRef.current = false;
+      bonusLaunchTimerRef.current = null;
+      setAutoPlayCount(0);
+      isHoldingSpinRef.current = false;
+      setWinSplashAmount(0);
+      setBigWinAmount(0);
+      soundEngine.playBonusTrigger();
+
+      if (bonusTrigger.type === 'free_spins' || bonusTrigger.type === 'blacklight_turbo') {
+        const isBl = bonusTrigger.type === 'blacklight_turbo';
+        setStatusMessage(
+          isBl
+            ? `UV BLACKLIGHT TURBO UNLOCKED: ${bonusTrigger.triggerReason || `${bonusTrigger.initialSpins || 5} TURBO SPINS`}!`
+            : `🌟 BONUS UNLOCKED: ${bonusTrigger.triggerReason || 'SOLAR FREE SPINS'}!`
+        );
+        setFreeSpinsSessionId(bonusTrigger.sessionId);
+        setFreeSpinsMode(isBl ? 'blacklight_turbo' : 'free_spins');
+        setFreeSpinsCount(bonusTrigger.initialSpins || (isBl ? 5 : 10));
+        setBlacklightModeActive(isBl);
+        setFreeSpinsOpen(true);
+      } else if (bonusTrigger.type === 'celestial_overload') {
+        setStatusMessage(`⚡ BONUS UNLOCKED: ${bonusTrigger.triggerReason || 'WRATH OF THE GODS — CELESTIAL OVERLOAD'}!`);
+        setCelestialSessionId(bonusTrigger.sessionId);
+        setCelestialBonusBet(bonusTrigger.bet || spinBet || currentBet || 15);
+        setCelestialBonusOpen(true);
+      } else if (bonusTrigger.type === 'guardian_climax') {
+        setStatusMessage('⚡ GUARDIAN APEX OVERCHARGE CLIMAX! CHOOSE YOUR BONUS LEVEL!');
+        setGuardianBonusCelebrationOpen(true);
+      } else if (bonusTrigger.type === 'bonus_chamber') {
+        if (meterTriggeredBonus || bonusTrigger.defaultGame === 'doors') {
+          setCollectorCelebrationOpen(true);
+          setStatusMessage('⚡ 36/36 ROYAL CHAKRA COLLECTOR FULL! SERVER-VERIFIED 4-CHAMBER BONUS PORTAL UNLOCKED!');
+        } else {
+          setStatusMessage(`👑 BONUS UNLOCKED: ${bonusTrigger.triggerReason || '3D ROYAL BONUS CHAMBER'}!`);
+          setBonusSession({
+            sessionId: bonusTrigger.sessionId,
+            currency: bonusTrigger.currency || s.currency || currencyMode,
+            bet: bonusTrigger.bet || spinBet || currentBet,
+            triggerReason: bonusTrigger.triggerReason || BONUS_CONFIG.meterTriggerName,
+            initialPicks: bonusTrigger.initialPicks || 3,
+            wheelSpins: bonusTrigger.wheelSpins || 1,
+            flightsCount: bonusTrigger.flightsCount || 1,
+            startingMultiplier: bonusTrigger.startingMultiplier || 1,
+            scatterWinCoins: 0,
+            defaultGame: bonusTrigger.defaultGame || 'vault',
+          });
+        }
+      }
+    };
 
     spinIlluminatedCellsRef.current = [];
     const allWinCells = Array.from(winCoordSet).map((k) => k.split(',').map(Number));
@@ -1658,9 +1719,9 @@ export default function App() {
             revealSpinWinTotal(totalToDisplay, isTotalBig, customText);
           }
 
-          if (wasClimaxStrike && bonusTrigger?.type === 'guardian_climax') {
-            setGuardianBonusCelebrationOpen(true);
-          } else if (isHoldingSpinRef.current && !bonusTrigger && !freeSpinsOpen && !bonusSession) {
+          if (bonusTrigger) {
+            bonusLaunchTimerRef.current = setTimeout(launchBonusModal, 350);
+          } else if (isHoldingSpinRef.current && !freeSpinsOpen && !bonusSession) {
             setTimeout(() => {
               if (isHoldingSpinRef.current && !isSpinningRef.current && !isGuardianSequenceActiveRef.current) {
                 triggerSpinRef.current?.();
@@ -1785,57 +1846,12 @@ export default function App() {
       }
     }
 
-    // Server-Issued Bonus Round Launchers (only triggered by server bonus_sessions rows)
-    if (bonusTrigger?.type === 'free_spins' || bonusTrigger?.type === 'blacklight_turbo') {
-      const isBl = bonusTrigger.type === 'blacklight_turbo';
-      setAutoPlayCount(0);
-      setTimeout(() => {
-        soundEngine.playBonusTrigger();
-        setStatusMessage(
-          isBl
-            ? `UV BLACKLIGHT TURBO UNLOCKED: ${bonusTrigger.triggerReason || `${bonusTrigger.initialSpins || 5} TURBO SPINS`}!`
-            : `🌟 BONUS UNLOCKED: ${bonusTrigger.triggerReason || 'SOLAR FREE SPINS'}!`
-        );
-        setFreeSpinsSessionId(bonusTrigger.sessionId);
-        setFreeSpinsMode(isBl ? 'blacklight_turbo' : 'free_spins');
-        setFreeSpinsCount(bonusTrigger.initialSpins || (isBl ? 5 : 10));
-        setBlacklightModeActive(isBl);
-        setFreeSpinsOpen(true);
-      }, 900);
-    } else if (bonusTrigger?.type === 'celestial_overload') {
-      setAutoPlayCount(0);
-      setTimeout(() => {
-        soundEngine.playBonusTrigger();
-        setStatusMessage(`⚡ BONUS UNLOCKED: ${bonusTrigger.triggerReason || 'WRATH OF THE GODS — CELESTIAL OVERLOAD'}!`);
-        setCelestialSessionId(bonusTrigger.sessionId);
-        setCelestialBonusBet(bonusTrigger.bet || currentBet || 15);
-        setCelestialBonusOpen(true);
-      }, 850);
-    } else if (bonusTrigger?.type === 'bonus_chamber') {
-      setAutoPlayCount(0);
-      if (meterTriggeredBonus || bonusTrigger.defaultGame === 'doors') {
-        setTimeout(() => {
-          soundEngine.playBonusTrigger();
-          setCollectorCelebrationOpen(true);
-          setStatusMessage('⚡ 36/36 ROYAL CHAKRA COLLECTOR FULL! SERVER-VERIFIED 4-CHAMBER BONUS PORTAL UNLOCKED!');
-        }, 700);
-      } else {
-        setTimeout(() => {
-          soundEngine.playBonusTrigger();
-          setStatusMessage(`👑 BONUS UNLOCKED: ${bonusTrigger.triggerReason || '3D ROYAL BONUS CHAMBER'}!`);
-          setBonusSession({
-            sessionId: bonusTrigger.sessionId,
-            currency: bonusTrigger.currency || s.currency || currencyMode,
-            bet: bonusTrigger.bet || spinBet || currentBet,
-            triggerReason: bonusTrigger.triggerReason || BONUS_CONFIG.meterTriggerName,
-            initialPicks: bonusTrigger.initialPicks || 3,
-            wheelSpins: bonusTrigger.wheelSpins || 1,
-            flightsCount: bonusTrigger.flightsCount || 1,
-            startingMultiplier: bonusTrigger.startingMultiplier || 1,
-            scatterWinCoins: 0,
-            defaultGame: bonusTrigger.defaultGame || 'vault',
-          });
-        }, 850);
+    // Server-Issued Bonus Round Launchers (only triggered by server bonus_sessions rows).
+    // When a Guardian cascade sequence is running, launchBonusModal runs cleanly after the cascade concludes
+    // so main-game animations and bonus modals never overlap or flash against each other.
+    if (bonusTrigger) {
+      if (!shouldTriggerGuardianPowerUpSequence) {
+        bonusLaunchTimerRef.current = setTimeout(launchBonusModal, 750);
       }
     } else {
       const nowTimestamp = Date.now();
@@ -1966,6 +1982,7 @@ export default function App() {
 
     setBonusSession(null);
     setPendingBonusTrigger(null);
+    bonusLaunchPendingRef.current = false;
 
     if (payload?.error) {
       setStatusMessage(payload.error);
@@ -1999,6 +2016,7 @@ export default function App() {
     setFreeSpinsMode('free_spins');
     setBlacklightModeActive(false);
     setPendingBonusTrigger(null);
+    bonusLaunchPendingRef.current = false;
 
     const totalBonusWon = typeof payload === 'object' && payload !== null ? Number(payload.totalWin || 0) : 0;
     const srvBalance = typeof payload === 'object' && payload !== null ? payload.balance : null;
@@ -2068,23 +2086,23 @@ export default function App() {
     );
   };
 
-  // Clean legacy payment-return query params and handle Square / Cash App Pay return_url redirects.
-  // SECURITY: purchases are NEVER auto-credited from URL params — orders credit strictly
-  // via signed webhook / server payment verification while CashierModal polls intent_id.
+  // Clean payment-return query params and handle crypto on-ramp / off-ramp redirects.
+  // SECURITY: balances are NEVER credited from URL params — orders settle strictly
+  // via signed webhook / server verification while CashierModal polls order status.
   useEffect(() => {
     try {
       if (typeof window === 'undefined') return;
       const params = new URLSearchParams(window.location.search);
-      const isSquareReturn = params.get('square_return') === '1';
-      const returnedIntentId = params.get('intent_id');
-      if (isSquareReturn && returnedIntentId) {
-        setPaymentReturnIntentId(returnedIntentId);
-        setPaymentModalTab('store');
+      const onRampOrder = params.get('onramp_order');
+      const offRampOrder = params.get('offramp_order');
+      if (onRampOrder || offRampOrder) {
+        setPaymentModalTab(offRampOrder ? 'wallet' : 'store');
         setPaymentModalOpen(true);
       }
       if (
-        isSquareReturn ||
-        returnedIntentId ||
+        onRampOrder ||
+        offRampOrder ||
+        params.get('intent_id') ||
         params.get('payment_success') ||
         params.get('payment_cancelled') ||
         params.get('session_id') ||
@@ -2124,7 +2142,16 @@ export default function App() {
         phaserEngineRef.current?.instantStop();
         return;
       }
-      if (bonusSession || freeSpinsOpen || celestialBonusOpen) return;
+      if (
+        bonusSession ||
+        freeSpinsOpen ||
+        celestialBonusOpen ||
+        guardianBonusCelebrationOpen ||
+        collectorCelebrationOpen ||
+        bonusLaunchPendingRef.current
+      ) {
+        return;
+      }
       if (isSpinRequestInFlightRef.current) return;
 
       // SERVER-AUTHORITATIVE AUTH GATE: Spins always execute on the backend against an authenticated account
@@ -4739,6 +4766,7 @@ export default function App() {
               setCelestialBonusOpen(false);
               setCelestialSessionId(null);
               setPendingBonusTrigger(null);
+              bonusLaunchPendingRef.current = false;
               const totalWinCoins = typeof payload === 'object' && payload !== null ? Number(payload.totalWin || 0) : 0;
               const srvBalance = typeof payload === 'object' && payload !== null ? payload.balance : null;
               if (srvBalance) applyServerBalance(srvBalance);

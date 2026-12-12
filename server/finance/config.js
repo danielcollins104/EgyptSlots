@@ -133,18 +133,12 @@ export function loadConfig(env = process.env, overrides = {}) {
     },
 
     providers: {
-      // 'sandbox' is hard-disabled in production by the registry regardless of this flag.
-      enabled: list(env.DC_PAYMENT_PROVIDERS, isProd ? [] : ['sandbox']),
+      // 'sandbox' is hard-disabled in production; 'square' and 'stripe' are permanently disabled
+      // because their seller agreements prohibit dual-currency sweepstakes casinos.
+      enabled: list(env.DC_PAYMENT_PROVIDERS, isProd ? [] : ['sandbox'])
+        .map((p) => p.toLowerCase())
+        .filter((p) => p !== 'square' && p !== 'stripe'),
       sandboxWebhookSecret: env.DC_SANDBOX_WEBHOOK_SECRET || (isProd ? null : 'dev-only-sandbox-webhook-secret'),
-      square: {
-        environment: env.SQUARE_ENVIRONMENT || 'sandbox',
-        accessToken: env.SQUARE_ACCESS_TOKEN || null,
-        applicationId: env.SQUARE_APPLICATION_ID || null,
-        locationId: env.SQUARE_LOCATION_ID || null,
-        webhookSignatureKey: env.SQUARE_WEBHOOK_SIGNATURE_KEY || null,
-        webhookUrl: env.SQUARE_WEBHOOK_URL || null,
-        apiVersion: env.SQUARE_API_VERSION || '2024-10-17',
-      },
       nowpayments: {
         environment: env.NOWPAYMENTS_ENVIRONMENT || (isProd ? 'production' : 'sandbox'),
         baseUrl: env.NOWPAYMENTS_BASE_URL || env.CRYPTO_GATEWAY_BASE_URL || null,
@@ -168,6 +162,59 @@ export function loadConfig(env = process.env, overrides = {}) {
         base: env.DC_RPC_BASE || null,
         polygon: env.DC_RPC_POLYGON || null,
         ethereum: env.DC_RPC_ETHEREUM || null,
+      },
+    },
+
+    // Non-custodial embedded wallet infrastructure (Turnkey primary, Privy REST secondary, dev-only sandbox).
+    embeddedWallet: {
+      provider: String(env.DC_WALLET_PROVIDER || (isProd ? '' : 'sandbox')).trim().toLowerCase(),
+      defaultAsset: String(env.DC_DEFAULT_CRYPTO_ASSET || 'usdc_base').trim().toLowerCase(),
+      enabledAssets: list(env.DC_EMBEDDED_CRYPTO_ASSETS, ['usdc_base', 'sol', 'btc', 'eth_base', 'usdt_polygon']).map((a) => a.toLowerCase()),
+      singleSpendLimitUsdCents: num(env.DC_WALLET_SINGLE_SPEND_LIMIT_USD_CENTS, 100000),
+      dailySpendLimitUsdCents: num(env.DC_WALLET_DAILY_SPEND_LIMIT_USD_CENTS, 250000),
+      turnkey: {
+        apiBase: env.TURNKEY_API_BASE || 'https://api.turnkey.com',
+        organizationId: env.TURNKEY_ORGANIZATION_ID || null,
+        apiPublicKey: env.TURNKEY_API_PUBLIC_KEY || null,
+        apiPrivateKey: env.TURNKEY_API_PRIVATE_KEY || null,
+      },
+      privy: {
+        apiBase: env.PRIVY_API_BASE || 'https://api.privy.io',
+        appId: env.PRIVY_APP_ID || null,
+        appSecret: env.PRIVY_APP_SECRET || null,
+        authorizationKey: env.PRIVY_AUTHORIZATION_KEY || null,
+      },
+    },
+
+    // Fiat-to-crypto on-ramp & crypto-to-fiat off-ramp partners (all opt-in & fail-closed in production).
+    onOffRamp: {
+      enabledProviders: list(env.DC_ONRAMP_PROVIDERS, isProd ? [] : ['sandbox']).map((p) => p.toLowerCase()),
+      enabledOffRampProviders: list(env.DC_OFFRAMP_PROVIDERS, isProd ? [] : ['sandbox']).map((p) => p.toLowerCase()),
+      minUsdCents: num(env.DC_ONRAMP_MIN_USD_CENTS, 500),
+      maxUsdCents: num(env.DC_ONRAMP_MAX_USD_CENTS, 250000),
+      dailyLimitUsdCents: num(env.DC_ONRAMP_DAILY_LIMIT_USD_CENTS, 250000),
+      orderTtlMinutes: num(env.DC_ONRAMP_TTL_MINUTES, 30),
+      sandboxWebhookSecret: env.DC_ONRAMP_SANDBOX_SECRET || (isProd ? null : 'dev-only-onramp-webhook-secret'),
+      coinbase: {
+        apiBase: env.COINBASE_ONRAMP_API_BASE || 'https://api.developer.coinbase.com',
+        appId: env.COINBASE_CDP_APP_ID || null,
+        apiKeyName: env.COINBASE_CDP_API_KEY_NAME || null,
+        apiPrivateKey: env.COINBASE_CDP_API_PRIVATE_KEY || null,
+        webhookSecret: env.COINBASE_ONRAMP_WEBHOOK_SECRET || null,
+        redirectUrl: env.COINBASE_ONRAMP_REDIRECT_URL || null,
+      },
+      moonpay: {
+        environment: env.MOONPAY_ENVIRONMENT || (isProd ? 'production' : 'sandbox'),
+        publishableKey: env.MOONPAY_PUBLISHABLE_KEY || null,
+        secretKey: env.MOONPAY_SECRET_KEY || null,
+        webhookSecret: env.MOONPAY_WEBHOOK_SECRET || null,
+        redirectUrl: env.MOONPAY_REDIRECT_URL || null,
+      },
+      transak: {
+        environment: env.TRANSAK_ENVIRONMENT || (isProd ? 'production' : 'sandbox'),
+        apiKey: env.TRANSAK_API_KEY || null,
+        apiSecret: env.TRANSAK_API_SECRET || null,
+        redirectUrl: env.TRANSAK_REDIRECT_URL || null,
       },
     },
   };

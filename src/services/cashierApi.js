@@ -89,10 +89,11 @@ const newKey = () =>
   (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `k${Date.now()}${Math.random().toString(36).slice(2)}`);
 
 export class ApiError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, details = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -125,7 +126,7 @@ async function request(method, path, body, { idempotent = false, idempotencyKey 
       }
       sessionStore.set(null);
     }
-    throw new ApiError(res.status, data.error?.code || 'ERROR', data.error?.message || 'Request failed.');
+    throw new ApiError(res.status, data.error?.code || 'ERROR', data.error?.message || 'Request failed.', data.error?.details || null);
   }
   return data;
 }
@@ -245,8 +246,24 @@ export const api = {
   addDestination: (p) => request('POST', '/api/redemptions/destinations', p),
   removeDestination: (id) => request('DELETE', `/api/redemptions/destinations/${encodeURIComponent(id)}`),
   redeem: (p) => request('POST', '/api/redemptions', p, { idempotent: true }),
+  redeemToEmbeddedWallet: (p) => request('POST', '/api/redemptions/embedded', p, { idempotent: true }),
   redemptions: () => request('GET', '/api/redemptions'),
   cancelRedemption: (id) => request('POST', `/api/redemptions/${encodeURIComponent(id)}/cancel`, {}),
+
+  // Embedded Crypto Wallet, Auto-Top-Up On-Ramp, 2-Tap Checkout & Off-Ramp
+  cryptoWallet: () => request('GET', '/api/crypto-wallet'),
+  provisionCryptoWallet: () => request('POST', '/api/crypto-wallet/provision', {}),
+  setPreferredCoin: (asset) => request('POST', '/api/crypto-wallet/preference', { asset }),
+  walletRecovery: () => request('GET', '/api/crypto-wallet/recovery'),
+  quoteWalletCheckout: (p) => request('POST', '/api/crypto-wallet/quote', p),
+  checkoutWithWallet: (p) => request('POST', '/api/crypto-wallet/checkout', p, { idempotent: true }),
+  onRampOptions: () => request('GET', '/api/onramp/options'),
+  quoteOnRamp: (p) => request('POST', '/api/onramp/quote', p),
+  createOnRampOrder: (p) => request('POST', '/api/onramp/orders', p, { idempotent: true }),
+  onRampOrders: () => request('GET', '/api/onramp/orders'),
+  onRampOrder: (id) => request('GET', `/api/onramp/orders/${encodeURIComponent(id)}`),
+  createOffRampOrder: (p) => request('POST', '/api/offramp/orders', p, { idempotent: true }),
+  offRampOrders: () => request('GET', '/api/offramp/orders'),
 
   spin: (p, idempotencyKey = null) =>
     request('POST', '/api/game/spin', p, { idempotent: !idempotencyKey, idempotencyKey }),

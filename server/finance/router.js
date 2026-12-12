@@ -184,7 +184,11 @@ export class FinanceApiRouter {
       // A dead/stolen refresh token must not linger in the browser.
       if (route?.opts?.refresh && e instanceof AppError && e.status === 401) cookieOut = this._refreshCookie(null);
       if (e instanceof AppError) {
-        return { status: e.status, headers: withCookie(outHeaders), body: { success: false, error: { code: e.code, message: e.message } } };
+        return {
+          status: e.status,
+          headers: withCookie(outHeaders),
+          body: { success: false, error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } },
+        };
       }
       console.error(`[API ERROR] ${method} ${path}:`, e?.stack || e);
       return { status: 500, headers: outHeaders, body: { success: false, error: { code: 'INTERNAL', message: 'Internal error.' } } };
@@ -315,6 +319,40 @@ export class FinanceApiRouter {
     this._r('POST', '/api/payments/intents/:id/charge', P, async ({ f, user, params, body }) => f.payments.chargeWithSource(user, params.id, body.sourceId, body.verificationToken ?? null));
     this._r('POST', '/api/payments/webhook/:provider', { raw: true, limit: 'webhook' }, async ({ f, params, rawBody, headers }) => f.payments.handleWebhook(params.provider, rawBody, headers));
 
+    // Embedded Crypto Wallet + Frictionless 2-Tap Checkout + On-Ramp / Off-Ramp
+    this._r('GET', '/api/crypto-wallet', P, async ({ f, user, ip }) => ({ wallet: await f.embeddedWallet.getSummary(user, { autoProvision: true, ip }) }));
+    this._r('POST', '/api/crypto-wallet/provision', P, async ({ f, user, ip }) => {
+      await f.embeddedWallet.ensureWallet(user, { ip });
+      return { wallet: await f.embeddedWallet.getSummary(user, { autoProvision: false }) };
+    });
+    this._r('POST', '/api/crypto-wallet/preference', P, ({ f, user, body }) => f.embeddedWallet.setPreferredAsset(user, body.asset));
+    this._r('GET', '/api/crypto-wallet/recovery', { ...P, stepUp: true }, ({ f, user }) => ({ recovery: f.embeddedWallet.getRecoveryInfo(user) }));
+    this._r('POST', '/api/crypto-wallet/quote', P, async ({ f, user, body, geo, ip }) => ({
+      quote: await f.cryptoCheckout.quotePackage(user, body || {}, { geo, ip }),
+    }));
+    this._r('POST', '/api/crypto-wallet/checkout', P, async ({ f, user, body, idem, geo, ip }) =>
+      f.cryptoCheckout.purchaseWithWallet(user, { ...body, idempotencyKey: idem }, { geo, ip })
+    );
+
+    // Fiat-to-Crypto On-Ramp (Buy Crypto inside the casino) & Crypto-to-Fiat Off-Ramp (Cash Out to Bank/Card)
+    this._r('GET', '/api/onramp/options', {}, ({ f }) => ({ options: f.onOffRamp.getOptions() }));
+    this._r('POST', '/api/onramp/quote', P, ({ f, body }) => ({ quote: f.onOffRamp.quoteBuy(body || {}) }));
+    this._r('POST', '/api/onramp/orders', P, async ({ f, user, body, idem, geo, ip }) =>
+      f.onOffRamp.createOnRampOrder(user, { ...body, idempotencyKey: idem }, { geo, ip })
+    );
+    this._r('GET', '/api/onramp/orders', P, ({ f, user }) => ({ orders: f.onOffRamp.listOnRampOrders(user.id) }));
+    this._r('GET', '/api/onramp/orders/:id', P, ({ f, user, params }) => ({ order: f.onOffRamp.getOnRampOrderForUser(user.id, params.id) }));
+    this._r('POST', '/api/onramp/webhook/:provider', { raw: true, limit: 'webhook' }, async ({ f, params, rawBody, headers }) =>
+      f.onOffRamp.handleOnRampWebhook(params.provider, rawBody, headers)
+    );
+    this._r('POST', '/api/offramp/orders', { ...P, stepUp: true }, async ({ f, user, body, idem, ip }) =>
+      f.onOffRamp.createOffRampOrder(user, { ...body, idempotencyKey: idem }, { ip })
+    );
+    this._r('GET', '/api/offramp/orders', P, ({ f, user }) => ({ orders: f.onOffRamp.listOffRampOrders(user.id) }));
+    this._r('POST', '/api/offramp/webhook/:provider', { raw: true, limit: 'webhook' }, async ({ f, params, rawBody, headers }) =>
+      f.onOffRamp.handleOffRampWebhook(params.provider, rawBody, headers)
+    );
+
     // Game (100% server-authoritative spins, progression, provably fair seeds & bonus sessions)
     this._r('GET', '/api/game/state', P, ({ f, user, geo }) => ({ state: f.spins.getGameState(user.id, { geo }) }));
     this._r('POST', '/api/game/spin', { ...P, limit: 'spin' }, ({ f, user, body, idem, geo }) => ({ spin: f.spins.spin(user, { ...body, idempotencyKey: idem }, { geo }) }));
@@ -334,6 +372,9 @@ export class FinanceApiRouter {
     this._r('POST', '/api/redemptions/destinations', { ...P, stepUp: true }, ({ f, user, body, geo }) => f.redemptions.addDestination(user, body, { geo }));
     this._r('DELETE', '/api/redemptions/destinations/:id', P, ({ f, user, params }) => f.redemptions.removeDestination(user.id, params.id));
     this._r('POST', '/api/redemptions', P, ({ f, user, body, idem, geo }) => f.redemptions.request(user, { ...body, idempotencyKey: idem }, { geo }));
+    this._r('POST', '/api/redemptions/embedded', P, async ({ f, user, body, idem, geo, ip }) =>
+      f.redemptions.requestToEmbeddedWallet(user, { ...body, idempotencyKey: idem }, { geo, ip })
+    );
     this._r('GET', '/api/redemptions', P, ({ f, user }) => ({ redemptions: f.redemptions.listForUser(user.id) }));
     this._r('POST', '/api/redemptions/:id/cancel', P, ({ f, user, params }) => ({ redemption: f.redemptions.cancel(user, params.id) }));
     this._r('POST', '/api/redemptions/webhook/nowpayments', { raw: true, limit: 'webhook' }, async ({ f, rawBody, headers }) => f.redemptions.handleNowPaymentsPayoutWebhook(rawBody, headers));
@@ -350,8 +391,6 @@ export class FinanceApiRouter {
     this._r('GET', '/api/admin/players/:id', S, ({ f, params }) => f.admin.playerOverview(params.id));
     this._r('GET', '/api/admin/players/:id/ledger', S, ({ f, params }) => ({ ledger: f.admin.playerLedger(params.id) }));
     this._r('GET', '/api/admin/reconciliation', F, ({ f }) => ({ report: f.admin.reconciliation() }));
-    this._r('POST', '/api/admin/payments/catalog/sync', FS, async ({ f }) => ({ result: await f.squareCatalog.sync(f.db) }));
-    this._r('GET', '/api/admin/payments/catalog', S, ({ f }) => ({ items: f.db.all('SELECT * FROM square_catalog_items ORDER BY price_cents') }));
     this._r('POST', '/api/admin/payments/:id/refund', FS, async ({ f, user, params, body }) => ({ refund: await f.payments.refundIntent(params.id, { reason: body.reason, actor: user.id }) }));
     this._r('POST', '/api/admin/payments/:id/nowpayments/sync', FS, async ({ f, user, params }) => f.payments.syncNowPaymentsIntent(params.id, { actor: user.id }));
     this._r('GET', '/api/admin/nowpayments/balance', F, async ({ f }) => ({ balances: await f.nowpaymentsPayouts.getBalance() }));
@@ -364,6 +403,13 @@ export class FinanceApiRouter {
     this._r('POST', '/api/admin/redemptions/:id/nowpayments/dispatch', FS, async ({ f, user, params }) => f.redemptions.dispatchNowPayments(user, params.id));
     this._r('POST', '/api/admin/redemptions/:id/nowpayments/verify-2fa', FS, async ({ f, user, params, body }) => f.redemptions.verifyNowPayments2fa(user, params.id, body.verificationCode));
     this._r('POST', '/api/admin/redemptions/:id/nowpayments/sync', FS, async ({ f, user, params }) => f.redemptions.syncNowPaymentsStatus(user, params.id));
+    this._r('POST', '/api/admin/redemptions/:id/embedded/settle', FS, ({ f, user, params }) => f.redemptions.settleEmbeddedWallet(user, params.id));
+    this._r('GET', '/api/admin/crypto-wallets', S, ({ f, query }) => ({ wallets: f.admin.embeddedWallets(query.limit) }));
+    this._r('GET', '/api/admin/onramp-orders', S, ({ f, query }) => ({ orders: f.admin.onRampOrders(query.limit) }));
+    this._r('GET', '/api/admin/offramp-orders', S, ({ f, query }) => ({ orders: f.admin.offRampOrders(query.limit) }));
+    this._r('POST', '/api/admin/crypto-wallets/:userId/status', FS, ({ f, user, params, body }) =>
+      f.embeddedWallet.setWalletStatus(user, params.userId, body.status, body.reason)
+    );
     this._r('POST', '/api/admin/players/:id/kyc', FS, ({ f, user, params, body }) => f.admin.setKyc(user, params.id, body.status, body.note));
     this._r('POST', '/api/admin/players/:id/status', AS, ({ f, user, params, body }) => f.admin.setAccountStatus(user, params.id, body.status, body.reason));
     this._r('POST', '/api/admin/players/:id/adjust', AS, ({ f, user, params, body }) => f.admin.adjustBalance(user, { ...body, userId: params.id }));

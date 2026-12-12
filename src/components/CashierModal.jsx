@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X, ShieldCheck, Wallet, Clock, CheckCircle2, AlertTriangle, Copy, LogOut } from 'lucide-react';
 import { api, ApiError } from '../services/cashierApi';
-import SquareCheckout from './SquareCheckout';
 import Readable from './Readable';
 import GoogleSignInButton from './GoogleSignInButton';
+import BuyCryptoDrawer from './BuyCryptoDrawer';
+import MyWalletPanel from './MyWalletPanel';
 
 /**
  * Cashier / Gold Coins Store Modal.
@@ -64,7 +65,13 @@ const CSS = `
 .cx-status.pending,.cx-status.under_review,.cx-status.processing,.cx-status.approved{background:rgba(255,200,60,.22);color:#ffe08a}
 .cx-mono{font-family:ui-monospace,Menlo,monospace;word-break:break-all;background:rgba(0,0,0,.35);padding:6px 8px;border-radius:8px}
 .cx-legal{font-size:.85rem;color:#d3c8aa;margin-top:14px;line-height:1.7}
-@media (max-width:640px){.cx-tab{padding:0 12px;flex:1}.cx-btn{width:100%}.cx-pkg-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.cx-pkg-art-wrap{width:88px;height:88px}.cx-method-grid{grid-template-columns:1fr}}
+.cx-wallet-hero{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;padding:16px 18px;border-radius:16px;background:linear-gradient(145deg,rgba(32,19,60,.95),rgba(14,8,28,.96));border:1px solid rgba(255,217,120,.45)}
+.cx-coin-pills{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
+.cx-coin-pill{display:flex;align-items:center;gap:8px;padding:10px 12px;min-height:52px}
+.cx-quote-card{padding:12px 14px;border-radius:12px;background:rgba(12,7,24,.75);border:1px solid rgba(212,169,74,.35);display:flex;flex-direction:column;gap:6px;margin:10px 0}
+.cx-quote-row{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:.88rem}
+.cx-ramp-box{padding:4px 0}
+@media (max-width:640px){.cx-tab{padding:0 12px;flex:1}.cx-btn{width:100%}.cx-pkg-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.cx-pkg-art-wrap{width:88px;height:88px}.cx-method-grid{grid-template-columns:1fr}.cx-coin-pills{grid-template-columns:repeat(2,minmax(0,1fr))}}
 `;
 
 const CRYPTO_ICON_MAP = {
@@ -90,7 +97,6 @@ const resolveMethodIcon = (provider, method, metaIcon) => {
   if (CRYPTO_ICON_MAP[key]) return CRYPTO_ICON_MAP[key];
   if (key.startsWith('usdc')) return '/assets/crypto/usdc.svg';
   if (key.startsWith('usdt')) return '/assets/crypto/usdt.svg';
-  if (provider === 'square') return '/assets/crypto/card.svg';
   return '/assets/crypto/card.svg';
 };
 
@@ -128,6 +134,7 @@ export default function CashierModal({
   const [tab, setTab] = useState(() => (initialTab === 'history' ? 'history' : 'store'));
   const [user, setUser] = useState(null);
   const [balance, setBalance] = useState(null);
+  const [cryptoWallet, setCryptoWallet] = useState(null);
   const [canClaimDaily, setCanClaimDaily] = useState(false);
   const [dailyReward, setDailyReward] = useState({ gc: 2000, sc: 1 });
   const [booting, setBooting] = useState(true);
@@ -157,6 +164,7 @@ export default function CashierModal({
         if (Array.isArray(d.blockedStates)) setBlockedStates(d.blockedStates.map((s) => String(s).toUpperCase()));
         if (d.geo) setGeoStatus(d.geo);
         onBalanceSyncRef.current?.(d);
+        api.cryptoWallet().then((w) => setCryptoWallet(w.wallet || null)).catch(() => {});
         return d;
       } catch (err) {
         // Only clear the signed-in UI on a real 401/unauthenticated session;
@@ -215,8 +223,8 @@ export default function CashierModal({
   if (!isOpen) return null;
 
   const tabs = canRedeemTab
-    ? [['store', 'Buy Gold Coins'], ['redeem', 'Redeem SC'], ['history', 'History'], ['account', 'Account']]
-    : [['store', 'Buy Gold Coins'], ['history', 'History'], ['account', 'Account']];
+    ? [['store', 'Buy Gold Coins'], ['wallet', 'My Wallet'], ['redeem', 'Redeem SC'], ['history', 'History'], ['account', 'Account']]
+    : [['store', 'Buy Gold Coins'], ['wallet', 'My Wallet'], ['history', 'History'], ['account', 'Account']];
 
   return (
     <div className="cx-overlay" role="dialog" aria-modal="true" aria-label={entertainmentOnly ? 'Gold Coins Store' : 'Cashier'} onClick={(e) => e.target === e.currentTarget && onClose?.()}>
@@ -238,6 +246,9 @@ export default function CashierModal({
           <div className="cx-wallet">
             <span className="cx-chip">Account: <b>{user.email}</b></span>
             <span className="cx-chip">GC: <b>{balance.gc.toLocaleString()}</b></span>
+            {cryptoWallet?.enabled && (
+              <span className="cx-chip">Crypto Wallet: <b>${Number(cryptoWallet.totalUsd || 0).toFixed(2)}</b></span>
+            )}
             {!entertainmentOnly && (
               <>
                 <span className="cx-chip">SC: <b>{fmtSc(balance.sc)}</b></span>
@@ -272,9 +283,12 @@ export default function CashierModal({
               initialPackage={initialPackage}
               initialIntentId={initialIntentId}
               onPurchaseSuccess={onPurchaseSuccess}
+              onWalletUpdated={setCryptoWallet}
             />
+          ) : tab === 'wallet' ? (
+            <MyWalletPanel user={user} flash={flash} onWalletUpdated={setCryptoWallet} />
           ) : tab === 'redeem' && canRedeemTab ? (
-            <RedeemPanel user={user} balance={balance} flash={flash} refresh={refresh} />
+            <RedeemPanel user={user} balance={balance} flash={flash} refresh={refresh} onOpenWallet={() => setTab('wallet')} />
           ) : tab === 'history' ? (
             <HistoryPanel entertainmentOnly={entertainmentOnly} />
           ) : (
@@ -458,9 +472,15 @@ function StorePanel({
   initialPackage,
   initialIntentId,
   onPurchaseSuccess,
+  onWalletUpdated,
 }) {
   const [packages, setPackages] = useState(() => (Array.isArray(initialPackages) ? initialPackages : []));
   const [methods, setMethods] = useState({ providers: [], crypto: [] });
+  const [wallet, setWallet] = useState(null);
+  const [rampOpts, setRampOpts] = useState(null);
+  const [selectedCoin, setSelectedCoin] = useState('usdc_base');
+  const [coinQuote, setCoinQuote] = useState(null);
+  const [autoBuyScreen, setAutoBuyScreen] = useState(null); // { asset, shortfallUsd, recommendedUsd, pkg }
   const [sel, setSel] = useState(null);
   const [method, setMethod] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -525,6 +545,17 @@ function StorePanel({
         if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
       })
       .catch(() => {});
+    Promise.all([
+      api.cryptoWallet().catch(() => ({ wallet: null })),
+      api.onRampOptions().catch(() => ({ options: null })),
+    ]).then(([w, r]) => {
+      if (w?.wallet) {
+        setWallet(w.wallet);
+        onWalletUpdated?.(w.wallet);
+        if (w.wallet.preferredAsset) setSelectedCoin(w.wallet.preferredAsset);
+      }
+      if (r?.options) setRampOpts(r.options);
+    });
     return () => clearInterval(poll.current);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -548,12 +579,12 @@ function StorePanel({
     api.payment(initialIntentId)
       .then((d) => {
         if (!alive || !d?.payment) return;
-        setActive({ intent: d.payment, clientAction: { type: d.payment.provider === 'square' ? 'square_return' : d.payment.provider } });
+        setActive({ intent: d.payment, clientAction: { type: d.payment.provider } });
         setStatus(d.payment);
         if (d.payment.status === 'succeeded') {
           handleSucceeded(d.payment);
         } else if (d.payment.status === 'pending') {
-          startPolling(d.payment.id, d.payment.provider === 'square' ? 3000 : 6000);
+          startPolling(d.payment.id, 6000);
         }
       })
       .catch((e) => { if (alive) flash('err', errText(e)); });
@@ -577,23 +608,17 @@ function StorePanel({
     let hasDirectCashApp = false;
     let hasNowPaymentsBtc = false;
     for (const p of methods.providers || []) {
-      if (p.provider === 'crypto') continue;
-      const SQUARE_LABELS = { card: 'Credit / Debit Card', applepay: 'Apple Pay', googlepay: 'Google Pay', cashapp: 'Cash App Pay' };
+      if (p.provider === 'crypto' || p.provider === 'square' || p.provider === 'stripe') continue;
       for (const m of p.methods) {
         const meta = p.methodMeta?.[m];
-        if (m === 'cashapp') hasDirectCashApp = true;
         if (p.provider === 'nowpayments' && m === 'btc') hasNowPaymentsBtc = true;
         const label =
-          p.provider === 'square'
-            ? (SQUARE_LABELS[m] || 'Card')
-            : p.provider === 'nowpayments'
+          p.provider === 'nowpayments'
             ? (meta?.label || m.toUpperCase())
             : p.label;
         const subtitle =
           p.provider === 'nowpayments'
             ? (m === 'btc' ? 'Bitcoin (Works with Cash App BTC) · Instant' : `${meta?.networkLabel || 'Crypto'} · Instant`)
-            : p.provider === 'square'
-            ? (m === 'cashapp' ? 'Instant Cash App QR / App Approval' : 'Secure Card Checkout')
             : 'Instant Checkout';
         const icon = resolveMethodIcon(p.provider, m, meta?.icon);
         out.push({ key: `${p.provider}:${m}`, provider: p.provider, method: m, label, subtitle, icon });
@@ -643,7 +668,7 @@ function StorePanel({
       setActive(d);
       setStatus(d.intent);
       setNeedsStateChange(false);
-      startPolling(d.intent.id, o.provider === 'square' ? 4000 : 6000);
+      startPolling(d.intent.id, 6000);
       flash('', '');
     } catch (e) {
       if (e instanceof ApiError && e.code === 'RESTRICTED_JURISDICTION') {
@@ -678,6 +703,108 @@ function StorePanel({
     }
   };
 
+  // Refresh coin quote whenever the player picks a package or coin.
+  const refreshWalletQuote = useCallback(async (pkgObj, coinId, { autoOpenIfShort = false } = {}) => {
+    if (!pkgObj || !wallet?.enabled) return null;
+    try {
+      const d = await api.quoteWalletCheckout({ packageId: pkgObj.id, asset: coinId });
+      setCoinQuote(d.quote);
+      if (autoOpenIfShort && d.quote?.needsTopUp && rampOpts?.onRampEnabled) {
+        setAutoBuyScreen({
+          asset: coinId,
+          shortfallUsd: d.quote.shortfallUsd,
+          recommendedUsd: d.quote.recommendedTopUpUsd,
+          pkg: pkgObj,
+        });
+      }
+      return d.quote;
+    } catch {
+      setCoinQuote(null);
+      return null;
+    }
+  }, [wallet?.enabled, rampOpts?.onRampEnabled]);
+
+  useEffect(() => {
+    if (sel && wallet?.enabled) {
+      refreshWalletQuote(sel, selectedCoin, { autoOpenIfShort: false });
+    }
+  }, [sel, selectedCoin, wallet?.enabled, refreshWalletQuote]);
+
+  const handleSelectPackage = (pkgObj) => {
+    setSel(pkgObj);
+    setAutoBuyScreen(null);
+    if (wallet?.enabled) {
+      refreshWalletQuote(pkgObj, selectedCoin, { autoOpenIfShort: false });
+    }
+  };
+
+  const handleSelectCoin = async (coinId) => {
+    setSelectedCoin(coinId);
+    api.setPreferredCoin(coinId).catch(() => {});
+    if (sel && wallet?.enabled) {
+      await refreshWalletQuote(sel, coinId, { autoOpenIfShort: true });
+    }
+  };
+
+  const confirmWalletPurchase = async () => {
+    if (!sel || !wallet?.enabled) return;
+    setBusy(true);
+    try {
+      const res = await api.checkoutWithWallet({ packageId: sel.id, asset: selectedCoin });
+      if (res.wallet) {
+        setWallet(res.wallet);
+        onWalletUpdated?.(res.wallet);
+      }
+      handleSucceeded(res.intent);
+      setSel(null);
+      setCoinQuote(null);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'INSUFFICIENT_CRYPTO_BALANCE' && e.details?.quote) {
+        const q = e.details.quote;
+        setCoinQuote(q);
+        setAutoBuyScreen({
+          asset: selectedCoin,
+          shortfallUsd: q.shortfallUsd,
+          recommendedUsd: q.recommendedTopUpUsd,
+          pkg: sel,
+        });
+      } else {
+        if (e instanceof ApiError && e.code === 'RESTRICTED_JURISDICTION') setNeedsStateChange(true);
+        flash('err', errText(e));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (autoBuyScreen && wallet?.enabled) {
+    return (
+      <BuyCryptoDrawer
+        assets={wallet.balances || []}
+        options={rampOpts}
+        initialAsset={autoBuyScreen.asset}
+        initialAmountUsd={autoBuyScreen.recommendedUsd}
+        shortfallContext={{
+          packageId: autoBuyScreen.pkg.id,
+          packageTitle: singleWordPackageTitle(autoBuyScreen.pkg),
+          packagePriceUsd: autoBuyScreen.pkg.priceUsd,
+          shortfallUsd: autoBuyScreen.shortfallUsd,
+        }}
+        onBack={() => setAutoBuyScreen(null)}
+        onFunded={async () => {
+          const w = await api.cryptoWallet().catch(() => null);
+          if (w?.wallet) {
+            setWallet(w.wallet);
+            onWalletUpdated?.(w.wallet);
+          }
+          setAutoBuyScreen(null);
+          flash('ok', `Funds received! Tap Confirm Purchase below to finish ${singleWordPackageTitle(autoBuyScreen.pkg)}.`);
+          await refreshWalletQuote(autoBuyScreen.pkg, autoBuyScreen.asset, { autoOpenIfShort: false });
+        }}
+      />
+    );
+  }
+
   if (active) {
     const a = active.clientAction || {};
     const showScLine = !entertainmentOnly && Number(active.intent.sc || 0) > 0;
@@ -688,11 +815,6 @@ function StorePanel({
           Order {active.intent.id} · ${active.intent.amountUsd.toFixed(2)} · {active.intent.gc.toLocaleString()} GC
           {showScLine ? ` + ${fmtSc(active.intent.sc)} free promotional SC` : ''}
         </p>
-        {a.type === 'square_return' && status?.status === 'pending' && (
-          <div className="cx-ok" role="status">
-            Confirming your payment and crediting your Gold Coins…
-          </div>
-        )}
         {a.type === 'crypto' && (
           <Readable label="the payment instructions">
             <p className="cx-note"><AlertTriangle size={14} /> {a.warning}</p>
@@ -762,9 +884,6 @@ function StorePanel({
           );
         })()}
         {a.type === 'sandbox' && <p className="cx-note">Sandbox payment — waiting for a signed provider event. (Development only.)</p>}
-        {a.type === 'square_web_payments' && status?.status === 'pending' && (
-          <SquareCheckout intent={active.intent} clientAction={a} method={active.intent.method} />
-        )}
         {status?.status === 'failed' && <div className="cx-err">{status?.failureReason === 'player_canceled' ? 'This payment order was canceled. No coins were credited and you were not charged.' : 'This payment failed. No coins were credited and you were not charged by us. You can try again.'}</div>}
         {status?.status === 'expired' && <div className="cx-err">This payment request expired. If you already paid, contact support with your order number.</div>}
         {status?.status === 'review' && <div className="cx-err">Your payment needs a manual check by our team. Your order number: {active.intent.id}.</div>}
@@ -841,7 +960,7 @@ function StorePanel({
           const title = singleWordPackageTitle(p);
           const artSrc = resolvePackageImage(p);
           return (
-            <button key={p.id} type="button" className={`cx-card cx-pkg-card ${sel?.id === p.id ? 'on' : ''}`} onClick={() => setSel(p)}>
+            <button key={p.id} type="button" className={`cx-card cx-pkg-card ${sel?.id === p.id ? 'on' : ''}`} onClick={() => handleSelectPackage(p)}>
               <h4 className="cx-pkg-title">{title}</h4>
               <div className="cx-pkg-art-wrap">
                 <img src={artSrc} alt={`${title} gold and silver coins`} className="cx-pkg-art" loading="lazy" />
@@ -860,32 +979,132 @@ function StorePanel({
       </div>
       {sel && (
         <div style={{ marginTop: 18 }}>
-          <h4 style={{ color: '#ffd978', margin: '0 0 10px' }}>Payment method</h4>
-          {options.length === 0 && <p className="cx-note">No payment methods are currently enabled. Please check back soon.</p>}
-          <div className="cx-method-grid">
-            {options.map((o) => (
-              <button key={o.key} type="button" className={`cx-card cx-method-card ${method === o.key ? 'on' : ''}`} onClick={() => setMethod(o.key)}>
-                <img src={o.icon} alt={o.label} className="cx-coin-icon" />
-                <div className="cx-method-info">
-                  <div className="cx-method-name">{o.label}</div>
-                  {o.subtitle && <div className="cx-method-sub">{o.subtitle}</div>}
+          {wallet?.enabled && (
+            <div style={{ marginBottom: 18 }}>
+              <div className="cx-row" style={{ justifyContent: 'space-between', marginTop: 0 }}>
+                <h4 style={{ color: '#ffd978', margin: 0 }}>2. Choose which coin to pay with</h4>
+                <span className="cx-note">Default: <b>{(wallet.balances || []).find((b) => b.id === selectedCoin)?.symbol || 'USDC'}</b></span>
+              </div>
+              <div className="cx-coin-pills" style={{ marginTop: 8 }}>
+                {(wallet.balances || []).map((b) => {
+                  const enough = b.usdCents >= Math.round(sel.priceUsd * 100) + Math.round((b.networkFeeUsd || 0) * 100);
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className={`cx-card cx-coin-pill ${selectedCoin === b.id ? 'on' : ''}`}
+                      onClick={() => handleSelectCoin(b.id)}
+                    >
+                      <img src={b.icon} alt={b.symbol} className="cx-coin-icon-sm" />
+                      <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                        <span style={{ fontWeight: 700, color: '#ffd978', fontSize: '.9rem' }}>{b.symbol}</span>
+                        <span style={{ fontSize: '.74rem', color: enough ? '#6ee7b7' : '#d3c8aa' }}>
+                          {enough ? `$${b.usdValue.toFixed(2)} ✓` : `$${b.usdValue.toFixed(2)} · Top up`}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {coinQuote && (
+                <div className="cx-quote-card">
+                  <div className="cx-quote-row">
+                    <span>Package</span>
+                    <b>{singleWordPackageTitle(sel)} · {sel.gc.toLocaleString()} GC{!scBlocked && Number(sel.sc || 0) > 0 ? ` + ${sel.sc} SC` : ''}</b>
+                  </div>
+                  <div className="cx-quote-row">
+                    <span>Required ({coinQuote.asset.symbol})</span>
+                    <b>{coinQuote.requiredDisplay} {coinQuote.asset.symbol} (${coinQuote.totalUsd.toFixed(2)})</b>
+                  </div>
+                  <div className="cx-quote-row">
+                    <span>Network fee</span>
+                    <b style={{ color: coinQuote.networkFeeUsd === 0 ? '#6ee7b7' : '#f4ead2' }}>
+                      {coinQuote.networkFeeUsd === 0 ? '$0.00 (Free)' : `$${coinQuote.networkFeeUsd.toFixed(2)}`}
+                    </b>
+                  </div>
+                  <div className="cx-quote-row">
+                    <span>Your {coinQuote.asset.symbol} balance</span>
+                    <b style={{ color: coinQuote.hasSufficientBalance ? '#6ee7b7' : '#fde047' }}>
+                      {coinQuote.availableDisplay} {coinQuote.asset.symbol} (${coinQuote.availableUsd.toFixed(2)})
+                    </b>
+                  </div>
                 </div>
-              </button>
-            ))}
-          </div>
-          <div className="cx-row" style={{ marginTop: 14 }}><button type="button" className="cx-btn" disabled={!method || busy} onClick={confirm}>{busy ? 'Creating order…' : `Continue to $${sel.priceUsd.toFixed(2)} checkout`}</button></div>
-          <p className="cx-note"><ShieldCheck size={14} /> Prices and coin amounts are set by our server. Gold Coins are credited only after the payment provider confirms your payment.</p>
+              )}
+
+              <div className="cx-row" style={{ marginTop: 12 }}>
+                {coinQuote?.needsTopUp ? (
+                  <button
+                    type="button"
+                    className="cx-btn"
+                    style={{ width: '100%' }}
+                    disabled={busy || !rampOpts?.onRampEnabled}
+                    onClick={() => setAutoBuyScreen({
+                      asset: selectedCoin,
+                      shortfallUsd: coinQuote.shortfallUsd,
+                      recommendedUsd: coinQuote.recommendedTopUpUsd,
+                      pkg: sel,
+                    })}
+                  >
+                    {rampOpts?.onRampEnabled
+                      ? `Buy $${coinQuote.recommendedTopUpUsd.toFixed(2)} in ${coinQuote.asset.symbol} & Complete Purchase`
+                      : `Insufficient ${coinQuote.asset.symbol} — Top up in My Wallet`}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="cx-btn"
+                    style={{ width: '100%' }}
+                    disabled={busy || !coinQuote}
+                    onClick={confirmWalletPurchase}
+                  >
+                    {busy
+                      ? 'Confirming purchase…'
+                      : coinQuote
+                      ? `Confirm Purchase · $${coinQuote.totalUsd.toFixed(2)} (${coinQuote.requiredDisplay} ${coinQuote.asset.symbol})`
+                      : `Confirm Purchase · $${sel.priceUsd.toFixed(2)}`}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {options.length > 0 && (
+            <details open={!wallet?.enabled} style={{ marginTop: 10 }}>
+              <summary style={{ cursor: 'pointer', color: '#d3c8aa', fontWeight: 700, minHeight: 44, display: 'flex', alignItems: 'center' }}>
+                {wallet?.enabled ? 'Or pay from an external crypto wallet' : 'External crypto payment'}
+              </summary>
+              <div className="cx-method-grid" style={{ marginTop: 8 }}>
+                {options.map((o) => (
+                  <button key={o.key} type="button" className={`cx-card cx-method-card ${method === o.key ? 'on' : ''}`} onClick={() => setMethod(o.key)}>
+                    <img src={o.icon} alt={o.label} className="cx-coin-icon" />
+                    <div className="cx-method-info">
+                      <div className="cx-method-name">{o.label}</div>
+                      {o.subtitle && <div className="cx-method-sub">{o.subtitle}</div>}
+                    </div>
+                  </button>
+                ))}
+              </div>
+              <div className="cx-row" style={{ marginTop: 14 }}>
+                <button type="button" className="cx-btn sec" disabled={!method || busy} onClick={confirm}>
+                  {busy ? 'Creating order…' : `Continue to $${sel.priceUsd.toFixed(2)} external checkout`}
+                </button>
+              </div>
+            </details>
+          )}
+          <p className="cx-note"><ShieldCheck size={14} /> Prices and coin amounts are set by our server. Gold Coins are credited only after verified settlement.</p>
         </div>
       )}
     </div>
   );
 }
 
-function RedeemPanel({ user, balance, flash, refresh }) {
+function RedeemPanel({ user, balance, flash, refresh, onOpenWallet }) {
   const [methods, setMethods] = useState(null);
   const [dests, setDests] = useState([]);
   const [reds, setReds] = useState([]);
   const [amount, setAmount] = useState('');
+  const [ewAsset, setEwAsset] = useState('usdc_base');
   const [destId, setDestId] = useState('');
   const [nd, setNd] = useState({ method: 'crypto', network: 'base', token: 'USDC', currency: 'usdcbase', address: '', password: '' });
   const [googleStepKey, setGoogleStepKey] = useState(0);
@@ -937,7 +1156,49 @@ function RedeemPanel({ user, balance, flash, refresh }) {
       )}
       {!verified && <div className="cx-err">Identity verification is required before you can redeem. Status: {user.kycStatus}. Contact support to complete verification.</div>}
 
-      <h4>1. Payout address</h4>
+      {methods.embeddedWalletEnabled && (
+        <div className="cx-quote-card" style={{ marginTop: 12, marginBottom: 16, borderColor: 'rgba(255,217,120,.55)' }}>
+          <div className="cx-row" style={{ justifyContent: 'space-between', margin: 0 }}>
+            <h4 style={{ color: '#ffd978', margin: 0 }}>⚡ 1-Click Redeem to My Casino Wallet (Fastest)</h4>
+            {onOpenWallet && (
+              <button type="button" className="cx-btn sec" style={{ minHeight: 40, padding: '0 12px', fontSize: '.78rem' }} onClick={onOpenWallet}>
+                Cash Out to Bank →
+              </button>
+            )}
+          </div>
+          <p className="cx-note" style={{ margin: '4px 0' }}>
+            No wallet addresses to copy or paste. Approved SC prizes settle straight to your casino wallet in USDC (or your chosen coin), where you can cash out directly to your bank account or debit card in 1 click.
+          </p>
+          <div className="cx-row" style={{ margin: '6px 0' }}>
+            {[methods.minSc || 50, 100, Math.floor(Number(balance.scRedeemable || 0))].filter((v, idx, arr) => v >= (methods.minSc || 50) && arr.indexOf(v) === idx).map((preset) => (
+              <button key={preset} type="button" className="cx-btn sec" style={{ minHeight: 42, padding: '0 14px' }} onClick={() => setAmount(String(preset))}>
+                {preset} SC
+              </button>
+            ))}
+          </div>
+          <div className="cx-row" style={{ margin: '6px 0 0' }}>
+            <select className="cx-sel" aria-label="Payout coin" value={ewAsset} onChange={(e) => setEwAsset(e.target.value)}>
+              {(methods.embeddedWallet || []).map((o) => (
+                <option key={o.asset} value={o.asset}>{o.label} ({o.networkLabel})</option>
+              ))}
+            </select>
+            <input className="cx-in" style={{ fontSize: 16 }} inputMode="decimal" placeholder={`SC amount (min ${methods.minSc})`} value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <button
+              type="button"
+              className="cx-btn"
+              disabled={busy || !verified || !amount}
+              onClick={() => run(async () => {
+                await api.redeemToEmbeddedWallet({ amountSc: amount, asset: ewAsset });
+                setAmount('');
+              }, '1-click redemption submitted! Once approved, prize settles directly into your casino wallet.')}
+            >
+              Redeem to My Wallet
+            </button>
+          </div>
+        </div>
+      )}
+
+      <h4>External Payout Address (Optional)</h4>
       {dests.length === 0 && <p className="cx-note">No saved addresses yet.</p>}
       {dests.map((d) => (
         <div key={d.id} className="cx-row" style={{ margin: '4px 0' }}>

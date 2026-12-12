@@ -84,3 +84,15 @@ export function isValidEvmAddress(addr) {
   }
   return true;
 }
+
+/** Converts a valid 40-hex EVM address to canonical EIP-55 mixed-case checksum format. */
+export function toChecksumAddress(addr) {
+  if (typeof addr !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(addr)) return addr;
+  const lower = addr.slice(2).toLowerCase();
+  const h = keccak256(lower);
+  let out = '0x';
+  for (let i = 0; i < 40; i++) {
+    out += /[a-f]/.test(lower[i]) && parseInt(h[i], 16) >= 8 ? lower[i].toUpperCase() : lower[i];
+  }
+  return out;
+}

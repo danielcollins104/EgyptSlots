@@ -208,7 +208,40 @@ export default function BonusGameModal({
   const hwOverchargeUsedRef = useRef(false);
   const serverBonusRef = useRef(null);
   const serverWheelIdxRef = useRef(0);
+  const serverVaultPickIdxRef = useRef(0);
+  const serverHwRoundIdxRef = useRef(0);
+  const serverRaFlightIdxRef = useRef(0);
+  const activeRaFlightRef = useRef(null);
   const [serverTotalWin, setServerTotalWin] = useState(null);
+  const [serverBonusReady, setServerBonusReady] = useState(false);
+
+  const unitsToCoins = useCallback(
+    (u) => (isSC ? Number(((Number(u) || 0) / 100).toFixed(2)) : Math.round(Number(u) || 0)),
+    [isSC]
+  );
+
+  const decorateHoldCoin = useCallback(
+    (srvCoin) => {
+      const table = BONUS_CONFIG.holdSpin?.coinTable || [];
+      const match =
+        table.find((c) => srvCoin.jackpotId && c.jackpotId === srvCoin.jackpotId) ||
+        table.find((c) => c.label === srvCoin.label) ||
+        table.find((c) => c.mult === srvCoin.mult) ||
+        table[0] || {
+          icon: '/assets/symbols/high/high_scarab_no_frame.png',
+          color: '#10b981',
+        };
+      return {
+        ...match,
+        type: srvCoin.type || match.type || 'coins',
+        mult: srvCoin.mult ?? match.mult ?? 1,
+        label: srvCoin.label || match.label || 'COIN',
+        jackpotId: srvCoin.jackpotId || match.jackpotId || null,
+        coins: unitsToCoins(srvCoin.units),
+      };
+    },
+    [unitsToCoins]
+  );
 
   const triggerBonusShake = useCallback(() => {
     setBonusStageShake(false);
@@ -326,7 +359,12 @@ export default function BonusGameModal({
     let cancelled = false;
     serverBonusRef.current = null;
     serverWheelIdxRef.current = 0;
+    serverVaultPickIdxRef.current = 0;
+    serverHwRoundIdxRef.current = 0;
+    serverRaFlightIdxRef.current = 0;
+    activeRaFlightRef.current = null;
     setServerTotalWin(null);
+    setServerBonusReady(false);
     if (bonusSession.sessionId && api.hasSession()) {
       api
         .resolveBonus(bonusSession.sessionId, {
@@ -339,8 +377,10 @@ export default function BonusGameModal({
           if (!b) return;
           serverBonusRef.current = b;
           setServerTotalWin(b.totalWin ?? 0);
-          // Populate Vault tiles from server-shuffled board
-          const srvBoard = b.result?.vault?.board;
+
+          // 1. Hydrate Vault tiles & exact server pick count
+          const srvVault = b.result?.vault;
+          const srvBoard = srvVault?.board;
           if (Array.isArray(srvBoard) && srvBoard.length > 0) {
             const styles = BONUS_CONFIG.vaultTileStyles;
             setVaultTiles(
@@ -359,10 +399,50 @@ export default function BonusGameModal({
               }))
             );
           }
+          if (Array.isArray(srvVault?.picks) && srvVault.picks.length > 0) {
+            setPicksLeft(srvVault.picks.length);
+          }
+
+          // 2. Hydrate Fortune Wheel spin count
           const srvWheelSpins = b.result?.wheel?.spins;
           if (Array.isArray(srvWheelSpins) && srvWheelSpins.length > 0) {
             setWheelSpinsLeft(srvWheelSpins.length);
           }
+
+          // 3. Hydrate Hold & Win 5x3 initial locked orbs from server
+          const srvHs = b.result?.holdspin;
+          if (srvHs && Array.isArray(srvHs.initialLocked)) {
+            const cells = Array.from({ length: 15 }, (_, id) => ({
+              id,
+              locked: false,
+              coin: null,
+              isNew: false,
+            }));
+            let initWin = 0;
+            for (const orb of srvHs.initialLocked) {
+              const idx = Math.max(0, Math.min(14, Number(orb.cellIndex) || 0));
+              const coin = decorateHoldCoin(orb);
+              cells[idx] = { id: idx, locked: true, coin, isNew: true };
+              initWin = roundCurrencyVal(initWin + coin.coins, isSC);
+            }
+            hwCellsRef.current = cells;
+            hwSpinsLeftRef.current = 3;
+            hwTotalWinRef.current = initWin;
+            hwIsSpinningRef.current = false;
+            hwCompletedRef.current = false;
+            setHwCells(cells);
+            setHwSpinsLeft(3);
+            setHwTotalWin(initWin);
+            setHwCompleted(false);
+          }
+
+          // 4. Hydrate Ascension of Ra flight count from server
+          const srvFlights = b.result?.ascension?.flights;
+          if (Array.isArray(srvFlights) && srvFlights.length > 0) {
+            setRaFlightsLeft(srvFlights.length);
+          }
+
+          setServerBonusReady(true);
         })
         .catch(() => {
           if (!cancelled) {
@@ -375,7 +455,7 @@ export default function BonusGameModal({
     return () => {
       cancelled = true;
     };
-  }, [bonusSession, effectiveBet, isSC]);
+  }, [bonusSession, effectiveBet, isSC, decorateHoldCoin]);
 
   useEffect(() => {
     if (activeTab === 'holdspin') {
@@ -533,7 +613,7 @@ export default function BonusGameModal({
 
   // Automatic Hold & Win Respin Sequence Loop when entering the Hold & Win tab
   useEffect(() => {
-    if (!bonusSession || activeTab !== 'holdspin') {
+    if (!bonusSession || !serverBonusReady || activeTab !== 'holdspin') {
       if (hwAutoTimerRef.current) clearTimeout(hwAutoTimerRef.current);
       return;
     }
@@ -548,7 +628,7 @@ export default function BonusGameModal({
     return () => {
       if (hwAutoTimerRef.current) clearTimeout(hwAutoTimerRef.current);
     };
-  }, [bonusSession, activeTab, hwCompleted]);
+  }, [bonusSession, serverBonusReady, activeTab, hwCompleted]);
 
   // Auto-claim Jackpot Celebration Popup after 1.3s so hands-free celebration never stalls
   useEffect(() => {
@@ -572,7 +652,7 @@ export default function BonusGameModal({
 
   // 1. ROYAL CHAKRA PORTALS: Snappy 1-second Auto-Start Countdown into the selected Bonus Chamber
   useEffect(() => {
-    if (!bonusSession || activeTab !== 'doors' || !autoPlayBonus || !nextChamberId) {
+    if (!bonusSession || !serverBonusReady || activeTab !== 'doors' || !autoPlayBonus || !nextChamberId) {
       setDoorsCountdown(1);
       return;
     }
@@ -583,11 +663,11 @@ export default function BonusGameModal({
       setDoorsCountdown(0);
     }, 650);
     return () => clearTimeout(tm);
-  }, [bonusSession, activeTab, autoPlayBonus, nextChamberId]);
+  }, [bonusSession, serverBonusReady, activeTab, autoPlayBonus, nextChamberId]);
 
   // 2. SACRED RELIC VAULT: Rapid auto-pick unsealed relics every 520ms while picks remain
   useEffect(() => {
-    if (!bonusSession || activeTab !== 'vault' || !autoPlayBonus || jackpotCelebration) {
+    if (!bonusSession || !serverBonusReady || activeTab !== 'vault' || !autoPlayBonus || jackpotCelebration) {
       return;
     }
     if (picksLeft > 0) {
@@ -601,11 +681,11 @@ export default function BonusGameModal({
       }, 520);
       return () => clearTimeout(tm);
     }
-  }, [bonusSession, activeTab, autoPlayBonus, jackpotCelebration, picksLeft, vaultTiles]);
+  }, [bonusSession, serverBonusReady, activeTab, autoPlayBonus, jackpotCelebration, picksLeft, vaultTiles]);
 
   // 3. 3D FORTUNE WHEEL: Rapid auto-spin wheel while wheel spins remain
   useEffect(() => {
-    if (!bonusSession || activeTab !== 'wheel' || !autoPlayBonus || jackpotCelebration || wheelSpinning) {
+    if (!bonusSession || !serverBonusReady || activeTab !== 'wheel' || !autoPlayBonus || jackpotCelebration || wheelSpinning) {
       return;
     }
     if (wheelSpinsLeft > 0) {
@@ -617,11 +697,11 @@ export default function BonusGameModal({
       }, delay);
       return () => clearTimeout(tm);
     }
-  }, [bonusSession, activeTab, autoPlayBonus, jackpotCelebration, wheelSpinning, wheelSpinsLeft, wheelWinPop]);
+  }, [bonusSession, serverBonusReady, activeTab, autoPlayBonus, jackpotCelebration, wheelSpinning, wheelSpinsLeft, wheelWinPop]);
 
   // 4. ASCENSION OF RA: Rapid auto-launch Sun Chariot flights while flights remain
   useEffect(() => {
-    if (!bonusSession || activeTab !== 'ascension' || !autoPlayBonus || jackpotCelebration || raFlying) {
+    if (!bonusSession || !serverBonusReady || activeTab !== 'ascension' || !autoPlayBonus || jackpotCelebration || raFlying) {
       return;
     }
     if (raFlightsLeft > 0) {
@@ -633,7 +713,7 @@ export default function BonusGameModal({
       }, delay);
       return () => clearTimeout(tm);
     }
-  }, [bonusSession, activeTab, autoPlayBonus, jackpotCelebration, raFlying, raFlightsLeft, raCashedOut, raCrashed]);
+  }, [bonusSession, serverBonusReady, activeTab, autoPlayBonus, jackpotCelebration, raFlying, raFlightsLeft, raCashedOut, raCrashed]);
 
   // 5. BONUS CHAMBER PROGRESSION & COMPLETION: Advance 4-Chamber Tour automatically, then bank winnings in 2s
   const isMultiChamberTour = !bonusSession?.defaultGame || bonusSession.defaultGame === 'doors';
@@ -698,54 +778,53 @@ export default function BonusGameModal({
         : Math.min(localDisplayWin, serverTotalWin)
       : 0;
 
-  // --- 1. PICK VAULT HANDLER (WITH OCCASIONAL CHAIN-REACTION DYNAMITE SUB-BONUS!) ---
+  // --- 1. PICK VAULT HANDLER (100% SERVER-AUTHORITATIVE PICK REPLAY) ---
   const handlePickTile = (tileId, e) => {
-    if (picksLeft <= 0) return;
+    if (!serverBonusReady || picksLeft <= 0) return;
     const target = vaultTiles.find((t) => t.id === tileId);
     if (!target || target.picked) return;
 
+    const srvPicks = serverBonusRef.current?.result?.vault?.picks || [];
+    const srvPick =
+      serverVaultPickIdxRef.current < srvPicks.length
+        ? srvPicks[serverVaultPickIdxRef.current]
+        : null;
+    if (srvPick) serverVaultPickIdxRef.current += 1;
+
     triggerBonusShake();
 
-    // Rare & Occasional "Bonus Within a Bonus": Chain-Reaction Dynamite Chest (~18% chance once per Vault)
-    // Detonates 2 additional unpicked chests simultaneously for FREE!
-    const otherUnpicked = vaultTiles.filter((t) => !t.picked && t.id !== tileId);
-    let chainBonusTargets = [];
-    if (
-      !vaultDynamiteUsedRef.current &&
-      otherUnpicked.length >= 2 &&
-      Math.random() < 0.18
-    ) {
-      vaultDynamiteUsedRef.current = true;
-      chainBonusTargets = otherUnpicked.slice(0, 2);
-      soundEngine.playThunderStrike?.();
-    }
-
-    const allBurstIds = [tileId, ...chainBonusTargets.map((c) => c.id)];
-    setBurstTiles((prev) => new Set([...prev, ...allBurstIds]));
+    setBurstTiles((prev) => new Set([...prev, tileId]));
     setTimeout(() => {
       setBurstTiles((prev) => {
         const next = new Set(prev);
-        allBurstIds.forEach((id) => next.delete(id));
+        next.delete(tileId);
         return next;
       });
     }, 900);
 
-    const { prize } = target;
-    let nextMult = vaultMultiplier;
-    let nextPicks = picksLeft - 1;
+    const prize = srvPick
+      ? {
+          ...target.prize,
+          kind: srvPick.kind || 'coins',
+          label: srvPick.label || target.prize?.label || 'TREASURE',
+          jackpotId: srvPick.jackpotId || undefined,
+          baseCoins: unitsToCoins(srvPick.awardedUnits),
+        }
+      : target.prize;
+    const nextMult = srvPick?.multiplier || vaultMultiplier;
+    const nextPicks = srvPick
+      ? Math.max(0, srvPicks.length - serverVaultPickIdxRef.current)
+      : Math.max(0, picksLeft - 1);
 
     const rect = e?.currentTarget?.getBoundingClientRect();
     const spawnX = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
     const spawnY = rect ? rect.top + rect.height / 2 : window.innerHeight / 2;
 
     if (prize.kind === 'multiplier') {
-      nextMult = vaultMultiplier + prize.multAdd;
-      nextPicks += prize.extraPicks;
       soundEngine.playBonusPick(true);
       setMultiplierBlaze(true);
       setTimeout(() => setMultiplierBlaze(false), 1400);
     } else if (prize.kind === 'extra_picks') {
-      nextPicks += prize.extraPicks;
       soundEngine.playBonusPick(true);
     } else if (prize.kind === 'jackpot') {
       soundEngine.playWin(true);
@@ -753,47 +832,29 @@ export default function BonusGameModal({
       setWonJackpots((prev) => [...prev, prize.jackpotId]);
       setJackpotCelebration({
         label: prize.label,
-        amount: prize.baseCoins,
+        amount: unitsToCoins(srvPick?.awardedUnits ?? prize.baseCoins),
       });
     } else {
       soundEngine.playBonusPick(false);
     }
 
-    const primaryCoins =
-      prize.kind === 'jackpot'
-        ? prize.baseCoins
-        : roundWin(prize.baseCoins * nextMult);
-
-    const chainAwardById = new Map();
-    let chainExtraCoins = 0;
-    chainBonusTargets.forEach((ct) => {
-      const cAmt =
-        ct.prize.kind === 'jackpot'
-          ? ct.prize.baseCoins
-          : roundWin(ct.prize.baseCoins * nextMult);
-      chainAwardById.set(ct.id, cAmt);
-      chainExtraCoins = roundWin(chainExtraCoins + cAmt);
-    });
-
-    const wonCoins = roundWin(primaryCoins + chainExtraCoins);
+    const wonCoins = srvPick ? unitsToCoins(srvPick.awardedUnits) : roundWin(prize.baseCoins * nextMult);
 
     const pickSubtitle =
-      chainBonusTargets.length > 0
-        ? `💣 BONUS WITHIN A BONUS: 3× DYNAMITE BLAST!`
-        : prize.kind === 'jackpot'
+      prize.kind === 'jackpot'
         ? `${prize.label} UNLOCKED!`
         : prize.kind === 'multiplier'
         ? `${nextMult}× VAULT MULTIPLIER!`
         : prize.kind === 'extra_picks'
-        ? `+${prize.extraPicks} EXTRA PICKS!`
+        ? `+1 EXTRA PICK UNLOCKED!`
         : `${String(target?.title || 'SACRED RELIC').toUpperCase()} WIN!`;
 
     spawnFloatingWinBurst(`+${formatAmt(wonCoins)}`, pickSubtitle, {
       x: spawnX,
       y: spawnY,
-      isJackpot: prize.kind === 'jackpot' || chainBonusTargets.length > 0,
+      isJackpot: prize.kind === 'jackpot',
       variant:
-        chainBonusTargets.length > 0 || prize.kind === 'jackpot'
+        prize.kind === 'jackpot'
           ? 'royal'
           : prize.kind === 'multiplier'
           ? 'emerald'
@@ -805,41 +866,12 @@ export default function BonusGameModal({
     setPicksLeft(nextPicks);
     setVaultWinCoins((prev) => roundWin(prev + wonCoins));
 
-    const updatedTiles = vaultTiles.map((t) => {
-      if (t.id === tileId) {
-        return { ...t, picked: true, awardedCoins: primaryCoins };
-      }
-      if (chainAwardById.has(t.id)) {
-        return { ...t, picked: true, awardedCoins: chainAwardById.get(t.id) };
-      }
-      return t;
-    });
-    const pickedCountNow = updatedTiles.filter((t) => t.picked).length;
+    const updatedTiles = vaultTiles.map((t) =>
+      t.id === tileId ? { ...t, prize, picked: true, awardedCoins: wonCoins } : t
+    );
+    setVaultTiles(updatedTiles);
 
-    // Sacred Vault Chamber Refill Mechanism: If 8+ tiles picked and picks remain, unseal fresh relics!
-    if (pickedCountNow >= 8 && nextPicks > 0) {
-      vaultRefillingRef.current = true;
-      setVaultTiles(updatedTiles);
-      setTimeout(() => {
-        vaultRefillingRef.current = false;
-        soundEngine.playBonusTrigger();
-        setVaultTiles(buildVaultBoard(effectiveBet, isSC));
-        spawnFloatingWinBurst('CHAMBER REFILLED!', `FRESH RELICS AT ${nextMult}× MULT!`, {
-          variant: 'emerald',
-        });
-        setVaultBanner(
-          `✨ SACRED VAULT CHAMBER REFILLED! 12 FRESH RELICS UNSEALED AT ${nextMult}× MULTIPLIER (${nextPicks} PICKS LEFT)!`
-        );
-      }, 420);
-    } else {
-      setVaultTiles(updatedTiles);
-    }
-
-    if (chainBonusTargets.length > 0) {
-      setVaultBanner(
-        `💣 BONUS WITHIN A BONUS! CHAIN-REACTION DYNAMITE DETONATED 3 CHESTS AT ONCE FOR +${formatAmt(wonCoins)} ${unitLabel}!`
-      );
-    } else if (prize.kind === 'multiplier') {
+    if (prize.kind === 'multiplier') {
       setVaultBanner(
         `⚡ ${prize.label} VAULT MULTIPLIER UPGRADED TO ${nextMult}× + ${formatAmt(wonCoins)} ${unitLabel}!`
       );
@@ -1020,9 +1052,10 @@ export default function BonusGameModal({
     });
   };
 
-  // --- 3. PHARAOH'S HOLD & WIN AUTOMATIC RESPIN HANDLER ---
+  // --- 3. PHARAOH'S HOLD & WIN AUTOMATIC RESPIN HANDLER (100% SERVER-AUTHORITATIVE REPLAY) ---
   const handleHoldSpinRespin = () => {
     if (
+      !serverBonusReady ||
       hwIsSpinningRef.current ||
       hwSpinsLeftRef.current <= 0 ||
       hwCompletedRef.current
@@ -1031,75 +1064,39 @@ export default function BonusGameModal({
     }
     if (hwAutoTimerRef.current) clearTimeout(hwAutoTimerRef.current);
 
+    const srvHs = serverBonusRef.current?.result?.holdspin;
+    const srvRounds = Array.isArray(srvHs?.rounds) ? srvHs.rounds : [];
+
     hwIsSpinningRef.current = true;
     setHwIsSpinning(true);
     setHwRespinResetPop(false);
     setHwRoundNum((prev) => prev + 1);
     soundEngine.playSpinStart();
 
-    const table = BONUS_CONFIG.holdSpin?.coinTable || [];
-    const pickRandomCoin = () => {
-      let r = Math.random();
-      for (const c of table) {
-        r -= c.chance;
-        if (r <= 0) return { ...c, coins: roundWin(c.mult * effectiveBet) };
-      }
-      const last = table[table.length - 1];
-      return { ...last, coins: roundWin(last.mult * effectiveBet) };
-    };
-
-    if (hwAutoTimerRef.current) clearTimeout(hwAutoTimerRef.current);
     hwAutoTimerRef.current = setTimeout(() => {
       if (!bonusSession || hwCompletedRef.current) return;
-      let newLandedCount = 0;
+      const srvRound =
+        serverHwRoundIdxRef.current < srvRounds.length
+          ? srvRounds[serverHwRoundIdxRef.current]
+          : null;
+      serverHwRoundIdxRef.current += 1;
+
+      const landedList = Array.isArray(srvRound?.landed) ? srvRound.landed : [];
+      const landedByIdx = new Map();
       let newWonCoins = 0;
-      let rescuedByGuardian = false;
-      const currentCells = hwCellsRef.current;
-
-      let updatedCells = currentCells.map((cell) => {
-        if (cell.locked) return { ...cell, isNew: false };
-        if (Math.random() < (BONUS_CONFIG.holdSpin?.landChance || 0.24)) {
-          const coin = pickRandomCoin();
-          newLandedCount++;
-          newWonCoins = roundWin(newWonCoins + coin.coins);
-          return {
-            ...cell,
-            locked: true,
-            coin,
-            isNew: true,
-          };
-        }
-        return cell;
-      });
-
-      // Guardian Second-Wind Orb Rescue Mechanism:
-      // If on the final respin (1 left) no orb landed naturally and board has < 11 orbs,
-      // Anubis & Bastet can summon a Second-Wind Jewel Orb (up to 2 times per session) to extend the round!
-      const currentLockedCount = updatedCells.filter((c) => c.locked).length;
-      if (
-        newLandedCount === 0 &&
-        hwSpinsLeftRef.current === 1 &&
-        currentLockedCount < 11 &&
-        hwRescuesUsedRef.current < 2 &&
-        Math.random() < 0.78
-      ) {
-        const emptyIndices = updatedCells
-          .map((c, idx) => (!c.locked ? idx : -1))
-          .filter((idx) => idx >= 0);
-        if (emptyIndices.length > 0) {
-          hwRescuesUsedRef.current += 1;
-          rescuedByGuardian = true;
-          const chosenEmptyIdx = emptyIndices[Math.floor(Math.random() * emptyIndices.length)];
-          const rescueCoin = pickRandomCoin();
-          newLandedCount = 1;
-          newWonCoins = roundWin(newWonCoins + rescueCoin.coins);
-          updatedCells = updatedCells.map((cell, idx) =>
-            idx === chosenEmptyIdx
-              ? { ...cell, locked: true, coin: rescueCoin, isNew: true }
-              : cell
-          );
-        }
+      for (const orb of landedList) {
+        const idx = Math.max(0, Math.min(14, Number(orb.cellIndex) || 0));
+        const coin = decorateHoldCoin(orb);
+        landedByIdx.set(idx, coin);
+        newWonCoins = roundWin(newWonCoins + coin.coins);
       }
+
+      const updatedCells = hwCellsRef.current.map((cell) => {
+        if (landedByIdx.has(cell.id)) {
+          return { ...cell, locked: true, coin: landedByIdx.get(cell.id), isNew: true };
+        }
+        return cell.locked ? { ...cell, isNew: false } : cell;
+      });
 
       const totalLocked = updatedCells.filter((c) => c.locked).length;
       const nextTotalWin = roundWin(hwTotalWinRef.current + newWonCoins);
@@ -1112,113 +1109,100 @@ export default function BonusGameModal({
       setHwIsSpinning(false);
       setHwTotalWin(nextTotalWin);
 
-      // Check full board Grand Jackpot (15/15 cells filled)
-      if (totalLocked >= 15) {
-        const grandBonus = roundWin(effectiveBet * (BONUS_CONFIG.holdSpin?.fullBoardBonusMult || 500));
-        const finalGrandTotal = roundWin(nextTotalWin + grandBonus);
-        hwTotalWinRef.current = finalGrandTotal;
+      const isFinalServerRound = serverHwRoundIdxRef.current >= srvRounds.length;
+      const srvFinalWin = srvHs ? unitsToCoins(srvHs.winUnits) : nextTotalWin;
+
+      if (srvHs?.fullBoardGrand && (totalLocked >= 15 || isFinalServerRound)) {
+        const grandBonus = roundWin(Math.max(0, srvFinalWin - nextTotalWin));
+        hwTotalWinRef.current = srvFinalWin;
         hwCompletedRef.current = true;
-        setHwTotalWin(finalGrandTotal);
+        setHwTotalWin(srvFinalWin);
         setHwCompleted(true);
         soundEngine.playThunderStrike?.();
         soundEngine.playWinCelebration('epic');
         setWonJackpots((prev) => [...prev, 'grand']);
-        spawnFloatingWinBurst(`+${formatAmt(grandBonus)}`, '15/15 GRAND JACKPOT!', {
+        spawnFloatingWinBurst(`+${formatAmt(grandBonus || srvFinalWin)}`, '15/15 GRAND JACKPOT!', {
           isJackpot: true,
           variant: 'royal',
-          deltaCoins: grandBonus,
+          deltaCoins: grandBonus || srvFinalWin,
         });
         setJackpotCelebration({
           label: 'FULL BOARD 15/15 GRAND JACKPOT!',
-          amount: grandBonus,
+          amount: grandBonus || srvFinalWin,
         });
         setHwBanner(
-          `👑 FULL BOARD 15/15 ACHIEVED! GRAND JACKPOT +${formatAmt(grandBonus)} ${unitLabel} AWARDED!`
+          `👑 FULL BOARD 15/15 ACHIEVED! GRAND JACKPOT +${formatAmt(srvFinalWin)} ${unitLabel} AWARDED!`
         );
         return;
       }
 
-      if (newLandedCount > 0) {
+      if (landedList.length > 0 && !isFinalServerRound) {
         triggerBonusShake();
-
-        // Occasional "Bonus Within a Bonus": Lightning Orb Overcharge (~18% chance once per Hold & Win session)
-        let overchargeExtra = 0;
-        if (!hwOverchargeUsedRef.current && totalLocked >= 5 && Math.random() < 0.18) {
-          hwOverchargeUsedRef.current = true;
-          overchargeExtra = roundWin(effectiveBet * 2);
-          hwTotalWinRef.current = roundWin(hwTotalWinRef.current + overchargeExtra);
-          setHwTotalWin(hwTotalWinRef.current);
-          soundEngine.playThunderStrike?.();
-        }
-
-        hwSpinsLeftRef.current = 3; // Reset to 3 respins on new coin!
-        setHwSpinsLeft(3);
+        const resetSpins = srvRound?.respinsAfter ?? 3;
+        hwSpinsLeftRef.current = resetSpins;
+        setHwSpinsLeft(resetSpins);
         setHwRespinResetPop(true);
         setTimeout(() => setHwRespinResetPop(false), 950);
         soundEngine.playRespinReset();
         spawnFloatingWinBurst(
-          `+${formatAmt(roundWin(newWonCoins + overchargeExtra))}`,
-          overchargeExtra > 0
-            ? '⚡ BONUS WITHIN A BONUS: ORB OVERCHARGE!'
-            : rescuedByGuardian
-            ? '⚡ GUARDIAN SECOND-WIND! RESPINS → 3'
-            : `${newLandedCount} NEW ORB${newLandedCount > 1 ? 'S' : ''} LOCKED! RESPINS → 3`,
+          `+${formatAmt(newWonCoins)}`,
+          `${landedList.length} NEW ORB${landedList.length > 1 ? 'S' : ''} LOCKED! RESPINS → ${resetSpins}`,
           {
-            variant: overchargeExtra > 0 || rescuedByGuardian || newLandedCount >= 2 ? 'royal' : 'emerald',
-            deltaCoins: roundWin(newWonCoins + overchargeExtra),
+            variant: landedList.length >= 2 ? 'royal' : 'emerald',
+            deltaCoins: newWonCoins,
           }
         );
         setHwBanner(
-          overchargeExtra > 0
-            ? `⚡ BONUS WITHIN A BONUS! ANUBIS OVERCHARGED LOCKED ORBS (+${formatAmt(overchargeExtra)} ${unitLabel} EXTRA) & RESET RESPINS TO 3!`
-            : rescuedByGuardian
-            ? `⚡ GUARDIAN SECOND-WIND RESCUE! BONUS ORB SUMMONED — RESPINS RESET TO 3!`
-            : `🌈 ${newLandedCount} NEW JEWEL ORB${newLandedCount > 1 ? 'S' : ''} LOCKED! RESPINS AUTOMATICALLY RESET TO 3!`
+          `🌈 ${landedList.length} NEW JEWEL ORB${landedList.length > 1 ? 'S' : ''} LOCKED! RESPINS RESET TO ${resetSpins}!`
         );
-
-        // Rapidly schedule next respin wave
         hwAutoTimerRef.current = setTimeout(() => {
           if (hwStepFnRef.current) hwStepFnRef.current();
         }, 620);
+      } else if (isFinalServerRound || (srvRound?.respinsAfter ?? 0) <= 0) {
+        hwSpinsLeftRef.current = 0;
+        setHwSpinsLeft(0);
+        hwTotalWinRef.current = srvFinalWin;
+        setHwTotalWin(srvFinalWin);
+        hwCompletedRef.current = true;
+        setHwCompleted(true);
+        triggerBonusShake();
+        soundEngine.playWinCelebration('epic');
+        spawnFloatingWinBurst(
+          `+${formatAmt(srvFinalWin)}`,
+          `HOLD & WIN HARVEST COMPLETE! (${totalLocked}/15 ORBS)`,
+          { isJackpot: true, variant: 'royal' }
+        );
+        setHwBanner(
+          `👑 HOLD & WIN COMPLETED! VAULT HARVESTED +${formatAmt(srvFinalWin)} ${unitLabel}!`
+        );
       } else {
-        const nextSpins = hwSpinsLeftRef.current - 1;
+        const nextSpins = srvRound?.respinsAfter ?? Math.max(0, hwSpinsLeftRef.current - 1);
         hwSpinsLeftRef.current = nextSpins;
         setHwSpinsLeft(nextSpins);
         soundEngine.playHoldAndWinLock();
-
-        if (nextSpins <= 0) {
-          hwCompletedRef.current = true;
-          setHwCompleted(true);
-          triggerBonusShake();
-          soundEngine.playWinCelebration('epic');
-          spawnFloatingWinBurst(
-            `+${formatAmt(nextTotalWin)}`,
-            `HOLD & WIN HARVEST COMPLETE! (${totalLocked}/15 ORBS)`,
-            {
-              isJackpot: true,
-              variant: 'royal',
-            }
-          );
-          setHwBanner(
-            `👑 HOLD & WIN COMPLETED! VAULT HARVESTED +${formatAmt(nextTotalWin)} ${unitLabel}!`
-          );
-        } else {
-          setHwBanner(
-            `⚡ AUTO-SPINNING NEXT RESPIN... (${nextSpins} RESPIN${nextSpins === 1 ? '' : 'S'} REMAINING)`
-          );
-          hwAutoTimerRef.current = setTimeout(() => {
-            if (hwStepFnRef.current) hwStepFnRef.current();
-          }, 480);
-        }
+        setHwBanner(
+          `⚡ AUTO-SPINNING NEXT RESPIN... (${nextSpins} RESPIN${nextSpins === 1 ? '' : 'S'} REMAINING)`
+        );
+        hwAutoTimerRef.current = setTimeout(() => {
+          if (hwStepFnRef.current) hwStepFnRef.current();
+        }, 480);
       }
     }, 380);
   };
 
   hwStepFnRef.current = handleHoldSpinRespin;
 
-  // --- 4. ASCENSION OF RA (CRASH MULTIPLIER) HANDLER ---
+  // --- 4. ASCENSION OF RA (100% SERVER-AUTHORITATIVE FLIGHT REPLAY) ---
   const handleStartAscension = () => {
-    if (raFlying || raFlightsLeft <= 0) return;
+    if (!serverBonusReady || raFlying || raFlightsLeft <= 0) return;
+    const srvFlights = serverBonusRef.current?.result?.ascension?.flights || [];
+    const srvFlight =
+      serverRaFlightIdxRef.current < srvFlights.length
+        ? srvFlights[serverRaFlightIdxRef.current]
+        : null;
+    if (srvFlight) serverRaFlightIdxRef.current += 1;
+    activeRaFlightRef.current = srvFlight;
+
     setRaFlying(true);
     setRaStep(-1);
     setRaCrashed(false);
@@ -1227,132 +1211,111 @@ export default function BonusGameModal({
     setRaGateBurstStep(null);
     setRaShieldActive(true);
     raShieldActiveRef.current = true;
-    setRaFlightsLeft((prev) => Math.max(0, prev - 1));
+    setRaFlightsLeft(
+      srvFlight
+        ? Math.max(0, srvFlights.length - serverRaFlightIdxRef.current)
+        : Math.max(0, raFlightsLeft - 1)
+    );
     setRaBanner(
       "☀️ SUN CHARIOT LIFTING OFF WITH RA'S SOLAR AEGIS SHIELD! CLIMBING THE 8 CELESTIAL GATES!"
     );
     soundEngine.playBonusTrigger();
 
+    const targetStep = srvFlight ? Math.max(0, Math.min(ascensionNodes.length - 1, Number(srvFlight.highestStep ?? 0))) : 0;
+    const srvFlightCoins = srvFlight ? unitsToCoins(srvFlight.units) : roundWin(effectiveBet);
+    const srvMultLabel = srvFlight?.mult || ascensionNodes[targetStep] || 1;
+    const shieldedAt = srvFlight?.shieldedAt ?? null;
+    const didCrash = Boolean(srvFlight?.crashed);
+
     let step = 0;
     const runNextStep = () => {
-      if (step >= ascensionNodes.length) {
-        // Perfect Zenith Flight
-        const topMult = ascensionNodes[ascensionNodes.length - 1];
-        const topWin = roundWin(topMult * effectiveBet);
-        setRaStep(ascensionNodes.length - 1);
-        setRaFlying(false);
-        setRaCashedOut(true);
-        setRaWinCoins((prev) => roundWin(prev + topWin));
-        setRaCashoutShower(true);
-        soundEngine.playAscensionCashOut();
-        spawnFloatingWinBurst(`+${formatAmt(topWin)}`, `ZENITH ×${topMult} GLORY!`, {
-          isJackpot: true,
-          variant: 'royal',
-          deltaCoins: topWin,
-        });
-        setRaBanner(`☀️ ZENITH GLORY! PERFECT FLIGHT REACHED ×${topMult}! +${formatAmt(topWin)} ${unitLabel} BANKED!`);
-        return;
-      }
-
-      const isCrashed = Math.random() < ascensionCrashProbs[step];
-      if (isCrashed) {
-        // Ra's Solar Aegis Shield Mechanism: Absorbs the first storm strike of the flight!
-        if (raShieldActiveRef.current) {
-          raShieldActiveRef.current = false;
-          setRaShieldActive(false);
-          setRaStep(step);
-          setRaGateBurstStep(step);
-          soundEngine.playBonusPick(true);
-          spawnFloatingWinBurst(
-            `🛡️ AEGIS SHIELD!`,
-            `STORM DEFLECTED AT GATE #${step + 1} (×${ascensionNodes[step]})!`,
-            { variant: 'emerald' }
-          );
-          setRaBanner(
-            `🛡️ RA'S SOLAR AEGIS ABSORBED THE STORM AT GATE #${step + 1} (×${ascensionNodes[step]})! CHARIOT CONTINUES ASCENDING!`
-          );
-          step++;
-          raTimerRef.current = setTimeout(runNextStep, 480);
-          return;
-        }
-
-        setRaStep(step);
+      if (didCrash && step > targetStep) {
+        setRaStep(Math.min(ascensionNodes.length - 1, step));
         setRaFlying(false);
         setRaCrashed(true);
         triggerBonusShake();
         soundEngine.playAscensionCrash();
-        const safeMult = step > 0 ? ascensionNodes[step - 1] : Math.max(2, BONUS_CONFIG.ascension?.consolationMult || 2);
-        const consolationCoins = roundWin(safeMult * effectiveBet);
-        setRaWinCoins((prev) => roundWin(prev + consolationCoins));
+        setRaWinCoins((prev) => roundWin(prev + srvFlightCoins));
         setRaCashoutShower(true);
-        spawnFloatingWinBurst(
-          `+${formatAmt(consolationCoins)}`,
-          `GUARANTEED FREE MONEY (×${safeMult})!`,
-          {
-            variant: 'gold',
-            deltaCoins: consolationCoins,
-          }
+        spawnFloatingWinBurst(`+${formatAmt(srvFlightCoins)}`, `SOLAR CONSOLATION (×${srvMultLabel})!`, {
+          variant: 'gold',
+          deltaCoins: srvFlightCoins,
+        });
+        setRaBanner(
+          `⚡ SOLAR STORM STRUCK! GUARANTEED CONSOLATION +${formatAmt(srvFlightCoins)} ${unitLabel} (×${srvMultLabel}) BANKED!`
         );
-        setRaBanner(`🎉 GUARANTEED FREE MONEY LOCKED! +${formatAmt(consolationCoins)} ${unitLabel} (×${safeMult} MULTIPLIER) BANKED!`);
-      } else {
+        return;
+      }
+
+      if (shieldedAt !== null && step === shieldedAt) {
+        raShieldActiveRef.current = false;
+        setRaShieldActive(false);
         setRaStep(step);
         setRaGateBurstStep(step);
-        triggerBonusShake();
-        soundEngine.playAscensionStep(step);
-
-        // Smart Celebration Auto-Bank: When Auto-Play is ON and chariot reaches a high gate (8x, 15x, 30x, 50x) after shield is used or at 15x+, bank the jackpot haul automatically!
-        const reachedMult = ascensionNodes[step];
-        const shouldSmartAutoBank =
-          autoPlayBonusRef.current &&
-          ((!raShieldActiveRef.current && step >= 3) || (step >= 4 && Math.random() < 0.68));
-
-        if (shouldSmartAutoBank) {
-          const autoBankCoins = roundWin(reachedMult * effectiveBet);
-          setRaFlying(false);
-          setRaCashedOut(true);
-          setRaWinCoins((prev) => roundWin(prev + autoBankCoins));
-          setRaCashoutShower(true);
-          soundEngine.playAscensionCashOut();
-          spawnFloatingWinBurst(
-            `+${formatAmt(autoBankCoins)}`,
-            `👑 AUTO-BANKED AT ×${reachedMult}!`,
-            {
-              isJackpot: reachedMult >= 15,
-              variant: reachedMult >= 15 ? 'royal' : 'emerald',
-              deltaCoins: autoBankCoins,
-            }
-          );
-          setRaBanner(
-            `👑 GOLDEN AUTO-PILOT BANKED ×${reachedMult} MULTIPLIER! +${formatAmt(autoBankCoins)} FREE ${unitLabel} SECURED!`
-          );
-          return;
-        }
-
-        setRaBanner(`☀️ REACHED GATE #${step + 1}: GUARANTEED FREE MONEY AT ×${reachedMult}! AUTO-CLIMBING HIGHER!`);
-        step++;
-        raTimerRef.current = setTimeout(runNextStep, 480);
+        setRaFlying(false);
+        setRaCashedOut(true);
+        setRaWinCoins((prev) => roundWin(prev + srvFlightCoins));
+        setRaCashoutShower(true);
+        soundEngine.playBonusPick(true);
+        soundEngine.playAscensionCashOut();
+        spawnFloatingWinBurst(
+          `+${formatAmt(srvFlightCoins)}`,
+          `🛡️ AEGIS SHIELD LOCKED ×${srvMultLabel}!`,
+          { isJackpot: srvMultLabel >= 15, variant: 'emerald', deltaCoins: srvFlightCoins }
+        );
+        setRaBanner(
+          `🛡️ RA'S SOLAR AEGIS DEFLECTED THE STORM AT GATE #${step + 1} (×${srvMultLabel}) — +${formatAmt(srvFlightCoins)} ${unitLabel} BANKED!`
+        );
+        return;
       }
+
+      setRaStep(step);
+      setRaGateBurstStep(step);
+      triggerBonusShake();
+      soundEngine.playAscensionStep(step);
+
+      if (!didCrash && step >= targetStep) {
+        setRaFlying(false);
+        setRaCashedOut(true);
+        setRaWinCoins((prev) => roundWin(prev + srvFlightCoins));
+        setRaCashoutShower(true);
+        soundEngine.playAscensionCashOut();
+        spawnFloatingWinBurst(`+${formatAmt(srvFlightCoins)}`, `👑 GATE #${step + 1} (×${srvMultLabel}) BANKED!`, {
+          isJackpot: srvMultLabel >= 15,
+          variant: srvMultLabel >= 15 ? 'royal' : 'emerald',
+          deltaCoins: srvFlightCoins,
+        });
+        setRaBanner(
+          `👑 SUN CHARIOT SECURED GATE #${step + 1} (×${srvMultLabel})! +${formatAmt(srvFlightCoins)} ${unitLabel} CREDITED!`
+        );
+        return;
+      }
+
+      setRaBanner(`☀️ REACHED GATE #${step + 1} (×${ascensionNodes[step]})! ASCENDING HIGHER!`);
+      step++;
+      raTimerRef.current = setTimeout(runNextStep, 440);
     };
 
-    raTimerRef.current = setTimeout(runNextStep, 380);
+    raTimerRef.current = setTimeout(runNextStep, 360);
   };
 
   const handleCashOutAscension = () => {
     if (!raFlying || raCrashed || raCashedOut || raStep < 0) return;
     if (raTimerRef.current) clearTimeout(raTimerRef.current);
-    const lockedMult = ascensionNodes[raStep];
-    const wonAmt = roundWin(lockedMult * effectiveBet);
+    const srvFlight = activeRaFlightRef.current;
+    const lockedMult = srvFlight?.mult || ascensionNodes[raStep];
+    const wonAmt = srvFlight ? unitsToCoins(srvFlight.units) : roundWin(lockedMult * effectiveBet);
     setRaFlying(false);
     setRaCashedOut(true);
     setRaWinCoins((prev) => roundWin(prev + wonAmt));
     setRaCashoutShower(true);
     soundEngine.playAscensionCashOut();
-    spawnFloatingWinBurst(`+${formatAmt(wonAmt)}`, `CASHED OUT AT ×${lockedMult}!`, {
+    spawnFloatingWinBurst(`+${formatAmt(wonAmt)}`, `BANKED AT ×${lockedMult}!`, {
       isJackpot: lockedMult >= 15,
       variant: lockedMult >= 15 ? 'royal' : 'emerald',
       deltaCoins: wonAmt,
     });
-    setRaBanner(`👑 CASHED OUT SAFELY AT ×${lockedMult}! +${formatAmt(wonAmt)} ${unitLabel} BANKED!`);
+    setRaBanner(`👑 BANKED SERVER-VERIFIED FLIGHT AT ×${lockedMult}! +${formatAmt(wonAmt)} ${unitLabel}!`);
   };
 
   const activeRaMultiplier = raStep >= 0 ? ascensionNodes[raStep] : 1;
