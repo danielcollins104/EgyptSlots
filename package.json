@@ -9,7 +9,7 @@
     "postbuild": "cap sync",
     "sync": "cap sync",
     "build:all": "npm run build",
-    "deploy": "npm run build && wrangler deploy",
+    "deploy": "npm run build && npx -y wrangler deploy",
     "preview": "vite preview",
     "server": "node server/server.js",
     "security:audit": "node scripts/test-security-audit.js",
