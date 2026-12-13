@@ -112,6 +112,7 @@ export class PaymentService {
     if (!prov.methods.includes(method)) throw bad('METHOD_UNSUPPORTED', 'Unsupported payment method.');
     const gcOnly = Boolean(this.config.store?.entertainmentOnly);
     const pkg = resolvePackage(packageId, customUsd, this.config.purchases.maxUsdCents, { entertainmentOnly: gcOnly });
+    this.accounts.assertWithinDepositLimits(user.id, pkg.usdCents);
     const p = this.config.purchases;
     if (pkg.amountUsdCents < p.minUsdCents || pkg.amountUsdCents > p.maxUsdCents) throw bad('INVALID_AMOUNT', 'Amount outside allowed range.');
 

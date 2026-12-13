@@ -30,15 +30,24 @@ export default function ResponsibleGamingModal({
       setMaxBetGcInput(freshRg.maxSpinBetGC > 0 ? String(freshRg.maxSpinBetGC) : '');
       setRealityCheckMinutes(Number(freshRg.realityCheckMinutes) || 0);
       setFeedbackMsg('');
+      if (api.hasSession()) {
+        api.getRgLimits().then((res) => {
+          const lim = res?.limits;
+          if (!lim) return;
+          if (lim.dailyDepositLimitUsd != null) setDailyDepositInput(String(lim.dailyDepositLimitUsd));
+          if (lim.sessionReminderMins) setRealityCheckMinutes(Number(lim.sessionReminderMins));
+        }).catch(() => {});
+      }
     }
   }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const handleSaveLimits = (e) => {
+  const handleSaveLimits = async (e) => {
     e.preventDefault();
+    const depVal = Math.max(0, Number(dailyDepositInput) || 0);
     const updated = paymentService.saveResponsibleGamingState({
-      dailyDepositLimitUsd: Math.max(0, Number(dailyDepositInput) || 0),
+      dailyDepositLimitUsd: depVal,
       maxSpinBetSC: Math.max(0, Number(maxBetScInput) || 0),
       maxSpinBetGC: Math.max(0, Math.round(Number(maxBetGcInput) || 0)),
       realityCheckMinutes: Number(realityCheckMinutes) || 0,
@@ -46,8 +55,29 @@ export default function ResponsibleGamingModal({
     paymentService.acknowledgeRealityCheck();
     setRgState(updated);
     setSessionMetrics(paymentService.getSessionMetrics());
+    if (api.hasSession()) {
+      try {
+        const srv = await api.setRgLimits({
+          dailyDepositLimitUsd: depVal > 0 ? depVal : null,
+          sessionReminderMins: Math.max(10, Number(realityCheckMinutes) || 60),
+        });
+        if (srv?.limits?.pendingIncreaseEffectiveAt) {
+          setFeedbackMsg(
+            `Limit increase scheduled with a 24-hour cooling-off period (effective ${new Date(srv.limits.pendingIncreaseEffectiveAt).toLocaleString()}). Lower limits apply immediately.`
+          );
+          return;
+        }
+        setFeedbackMsg(
+          'Server-enforced Responsible Gaming limits saved! Reductions take effect immediately across all spins and cashier checkouts.'
+        );
+        return;
+      } catch (err) {
+        setFeedbackMsg(err?.message || 'Unable to sync limits to server.');
+        return;
+      }
+    }
     setFeedbackMsg(
-      'Player protection limits saved! Limit reductions take effect immediately across all spins and cashier checkouts.'
+      'Player protection limits saved! Sign in to enforce deposit and loss limits directly on the server.'
     );
   };
 
@@ -270,7 +300,7 @@ export default function ResponsibleGamingModal({
             <div className="rg-support-footer">
               <HeartHandshake size={18} />
               <div>
-                <strong>21+ Only • Play Responsibly • No Purchase Necessary</strong>
+                <strong>18+ (19+ AL/NE • 21+ MS) • Play Responsibly • No Purchase Necessary</strong>
                 <div>
                   If you or someone you know needs support with gaming habits, free confidential help is available 24/7 at{' '}
                   <strong>1-800-GAMBLER</strong> or <strong>ncpgambling.org</strong>.

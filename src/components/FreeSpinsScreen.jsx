@@ -314,8 +314,8 @@ export default function FreeSpinsScreen({
       setSessionMultiplier(frame.multiplier);
     }
 
-    const stopDelays = isFast ? [160, 270, 380, 490, 600] : [220, 340, 460, 580, 700];
-    const evalDelay = isFast ? 660 : 760;
+    const stopDelays = isFast ? [320, 420, 520, 620, 720] : [480, 660, 840, 1020, 1200];
+    const evalDelay = isFast ? 780 : 1280;
 
     stopDelays.forEach((delay, colIdx) => {
       const stopTm = setTimeout(() => {

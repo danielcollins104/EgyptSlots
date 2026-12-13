@@ -276,6 +276,15 @@ export const api = {
   missions: () => request('GET', '/api/missions'),
   claimMission: (payload) => request('POST', '/api/missions/claim', payload),
 
+  // Responsible Gambling (server-enforced limits), W-9/OFAC Compliance & CCPA/VCDPA Privacy
+  getRgLimits: () => request('GET', '/api/rg/limits'),
+  setRgLimits: (payload) => request('POST', '/api/rg/limits', payload),
+  getComplianceStatus: () => request('GET', '/api/compliance/status'),
+  submitW9: (payload) => request('POST', '/api/compliance/w9', payload),
+  exportPrivacyData: () => request('GET', '/api/privacy/export'),
+  submitPrivacyRequest: (payload) => request('POST', '/api/privacy/request', payload),
+  listPrivacyRequests: () => request('GET', '/api/privacy/requests'),
+
   admin: {
     get: (path) => request('GET', `/api/admin/${path}`),
     post: (path, body) => request('POST', `/api/admin/${path}`, body || {}),

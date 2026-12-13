@@ -444,6 +444,7 @@ export class OnOffRampService {
 
     const cents = fiatUsdCents !== undefined ? Math.round(Number(fiatUsdCents)) : Math.round(Number(fiatUsd) * 100);
     const q = this.quoteBuy({ asset: asset || this.embeddedWallet.defaultAsset, fiatUsdCents: cents, provider: prov.id, paymentMethod });
+    this.accounts?.assertWithinDepositLimits?.(user.id, q.fiatUsdCents);
     const assetObj = getEmbeddedAsset(q.asset);
 
     // Ensure the player has a provisioned embedded wallet BEFORE db.tx()

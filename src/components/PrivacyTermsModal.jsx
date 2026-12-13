@@ -2,10 +2,59 @@ import React, { useState, useEffect } from 'react';
 import { X, ShieldCheck, Scale, FileText, AlertTriangle, CheckCircle, Lock, Coins, Gem, ChevronRight } from 'lucide-react';
 import { CASINO_BRAND } from '../config/slotConfig';
 import { SWEEPSTAKES_CONFIG } from '../config/sweepstakesConfig';
+import { api } from '../services/cashierApi';
 import Readable from './Readable';
 
 export default function PrivacyTermsModal({ isOpen, onClose, onAccept, initialSection = 'liquidity' }) {
   const [activeSection, setActiveSection] = useState(initialSection); // 'liquidity' | 'privacy' | 'terms' | 'sweeps'
+  const [privacyStatus, setPrivacyStatus] = useState('');
+  const [privacyBusy, setPrivacyBusy] = useState(false);
+
+  const handleExportMyData = async () => {
+    if (!api.hasSession()) {
+      setPrivacyStatus('Please sign in first to download your CCPA/CPRA & Virginia CDPA data export, or email ceo@oopsiwon.com.');
+      return;
+    }
+    setPrivacyBusy(true);
+    setPrivacyStatus('');
+    try {
+      const res = await api.exportPrivacyData();
+      const blob = new Blob([JSON.stringify(res.export, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ai-service-hub-data-export-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setPrivacyStatus(`Data export downloaded (Request ID: ${res.export?.requestId || 'logged'}).`);
+    } catch (e) {
+      setPrivacyStatus(e?.message || 'Unable to generate data export right now.');
+    } finally {
+      setPrivacyBusy(false);
+    }
+  };
+
+  const handlePrivacyRequest = async (requestType) => {
+    if (!api.hasSession()) {
+      setPrivacyStatus('Please sign in first to submit a verifiable privacy request, or email ceo@oopsiwon.com.');
+      return;
+    }
+    setPrivacyBusy(true);
+    setPrivacyStatus('');
+    try {
+      const res = await api.submitPrivacyRequest({
+        requestType,
+        details: `Player-submitted ${requestType} request via CCPA/CPRA & Virginia CDPA portal`,
+      });
+      setPrivacyStatus(
+        `Verifiable ${requestType.toUpperCase()} request recorded (ID: ${res.request?.id || 'logged'}). Our Compliance Officer responds within statutory CCPA/CPRA & VCDPA timelines.`
+      );
+    } catch (e) {
+      setPrivacyStatus(e?.message || 'Unable to record privacy request.');
+    } finally {
+      setPrivacyBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (isOpen) setActiveSection(initialSection);
@@ -117,7 +166,7 @@ export default function PrivacyTermsModal({ isOpen, onClose, onAccept, initialSe
                     <strong>Dual-Control &amp; High-Value Review:</strong> Redemptions of <strong>$500.00 USD or more</strong> undergo mandatory dual-officer compliance approval. Cumulative redemptions exceeding $2,500.00 USD may undergo enhanced compliance review and staged payout tranches under the Official Sweepstakes Rules.
                   </li>
                   <li>
-                    <strong>Tax Reporting (IRS Form 1099-MISC):</strong> Winners redeeming cumulative annual prizes of <strong>$600.00 USD or more</strong> must submit IRS Form W-9 prior to disbursement and receive IRS Form 1099-MISC.
+                    <strong>Tax Reporting (IRS Form W-9 &amp; 1099-MISC):</strong> IRS Form W-9 must be submitted and verified prior to your first Sweeps Coin prize redemption. IRS Form 1099-MISC is issued for cumulative annual reportable prizes of <strong>$600.00 USD or more</strong>, with backup withholding applied where required and state prize-tax rules reviewed prior to payout.
                   </li>
                 </ul>
               </Readable>
@@ -139,16 +188,16 @@ export default function PrivacyTermsModal({ isOpen, onClose, onAccept, initialSe
             <div className="legal-section-content">
               <h3>ai service hub LLC &mdash; Player Privacy Policy</h3>
               <p className="legal-text-block" style={{ marginTop: '-6px' }}>Operator: <strong>ai service hub LLC</strong> (MN File #1552298200027 &bull; DBA DC Enterprises Casino &bull; 5011 Lake Ave, Apt 207, Saint Paul, MN 55110-2669)</p>
-              <p className="effective-date">Effective Date: December 11, 2026 &bull; CCPA &amp; Privacy Compliant</p>
+              <p className="effective-date">Effective Date: December 12, 2026 &bull; CCPA/CPRA &amp; Virginia CDPA Compliant</p>
 
               <Readable className="legal-text-block">
                 <h4>1. Information We Collect</h4>
                 <p>
-                  We collect information necessary to provide a secure social gaming and sweepstakes experience:
+                  We collect only the minimal information necessary to provide a secure social gaming and sweepstakes experience (card payment data is tokenized exclusively by PCI-DSS compliant processors):
                 </p>
                 <ul>
                   <li><strong>Account &amp; Identity Data:</strong> Legal name, email address, date of birth, residential state, and OAuth profile details.</li>
-                  <li><strong>Verification &amp; KYC Records:</strong> Government-issued photo identification, proof of address, OFAC screening results, and IRS Form W-9 (for $600+ annual prizes) submitted solely for prize redemption compliance.</li>
+                  <li><strong>Verification, OFAC &amp; Tax Records:</strong> Government-issued photo identification, proof of address, OFAC sanctions screening results, and IRS Form W-9 (collected and verified before first SC redemption; TIN stored only as masked last-4 digits and salted cryptographic hash).</li>
                   <li><strong>Transaction &amp; Gameplay History:</strong> Spin logs, coin balances, purchases, and redemption records stored in hash-chained, encrypted ledgers.</li>
                   <li><strong>Device &amp; Geolocation Telemetry:</strong> IP address, Cloudflare Edge GeoIP region, device GPS verification coordinates, and session tokens to enforce state exclusions and prevent fraud.</li>
                 </ul>
@@ -162,10 +211,39 @@ export default function PrivacyTermsModal({ isOpen, onClose, onAccept, initialSe
               </Readable>
 
               <Readable className="legal-text-block">
-                <h4>3. Your Privacy Rights &amp; Record Retention</h4>
+                <h4>3. Your Privacy Rights (CCPA/CPRA &amp; Virginia CDPA) &amp; Record Retention</h4>
                 <p>
-                  You retain the right to review, update, export, or request deletion of your account data at any time by contacting <strong>ceo@oopsiwon.com</strong>. Financial, KYC, and anti-money laundering compliance records are retained for a minimum of five (5) years as required by law.
+                  Under the California Consumer Privacy Act / CPRA and the Virginia Consumer Data Protection Act (VCDPA), eligible residents have the right to know/access, export, correct, opt out of targeted sharing, or request deletion of personal data (subject to mandatory 5-year AML, KYC, and IRS tax record retention laws). Use the self-service controls below or email <strong>ceo@oopsiwon.com</strong>:
                 </p>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '10px' }}>
+                  <button
+                    type="button"
+                    className="legal-secondary-btn"
+                    disabled={privacyBusy}
+                    onClick={handleExportMyData}
+                  >
+                    Download My Data (JSON)
+                  </button>
+                  <button
+                    type="button"
+                    className="legal-secondary-btn"
+                    disabled={privacyBusy}
+                    onClick={() => handlePrivacyRequest('correct')}
+                  >
+                    Request Data Correction
+                  </button>
+                  <button
+                    type="button"
+                    className="legal-secondary-btn"
+                    disabled={privacyBusy}
+                    onClick={() => handlePrivacyRequest('delete')}
+                  >
+                    Request Account Deletion
+                  </button>
+                </div>
+                {privacyStatus && (
+                  <p style={{ marginTop: '8px', color: '#fde047', fontSize: '0.85rem' }}>{privacyStatus}</p>
+                )}
               </Readable>
             </div>
           )}
@@ -174,12 +252,12 @@ export default function PrivacyTermsModal({ isOpen, onClose, onAccept, initialSe
           {activeSection === 'terms' && (
             <div className="legal-section-content">
               <h3>Terms of Service &amp; Social Gaming Agreement</h3>
-              <p className="effective-date">Effective Date: December 11, 2026</p>
+              <p className="effective-date">Effective Date: December 12, 2026</p>
 
               <Readable className="legal-text-block">
-                <h4>1. Eligibility, Age Restriction &amp; 14 Excluded States</h4>
+                <h4>1. Eligibility, Age Restriction &amp; 18 Excluded States</h4>
                 <p>
-                  Pharaoh&rsquo;s Chakra Dynasty is open exclusively to legal U.S. residents of eligible jurisdictions who are at least <strong>18 years of age</strong> (or the age of majority in their jurisdiction of residence, whichever is greater: <strong>19+ in Alabama and Nebraska; 21+ in Mississippi</strong>). Residents of, and individuals physically located within, <strong>California (CA), Connecticut (CT), Delaware (DE), Idaho (ID), Louisiana (LA), Maryland (MD), Michigan (MI), Minnesota (MN), Montana (MT), New Jersey (NJ), Nevada (NV), New York (NY), Washington (WA), and West Virginia (WV)</strong>, U.S. territories, and locations outside the United States are strictly excluded from promotional Sweeps Coins play and prize redemptions.
+                  Pharaoh&rsquo;s Chakra Dynasty is open exclusively to legal U.S. residents of eligible jurisdictions who are at least <strong>18 years of age</strong> (or the age of majority in their jurisdiction of residence, whichever is greater: <strong>19+ in Alabama and Nebraska; 21+ in Mississippi</strong>). Residents of, and individuals physically located within, <strong>California (CA), Connecticut (CT), Delaware (DE), Idaho (ID), Indiana (IN), Louisiana (LA), Maryland (MD), Maine (ME), Michigan (MI), Minnesota (MN), Montana (MT), New Jersey (NJ), Nevada (NV), New York (NY), Oklahoma (OK), Tennessee (TN), Washington (WA), and West Virginia (WV)</strong>, U.S. territories, and locations outside the United States are strictly excluded from promotional Sweeps Coins play and prize redemptions.
                 </p>
               </Readable>
 
@@ -206,7 +284,7 @@ export default function PrivacyTermsModal({ isOpen, onClose, onAccept, initialSe
           {activeSection === 'sweeps' && (
             <div className="legal-section-content">
               <h3>Official Promotional Sweepstakes Rules</h3>
-              <p className="effective-date">No Purchase Necessary to Enter or Win &bull; A Purchase Does Not Increase Odds of Winning &bull; Void in CA, CT, DE, ID, LA, MD, MI, MN, MT, NJ, NV, NY, WA, WV</p>
+              <p className="effective-date">Document ID: AISH-RULES-2026-02 &bull; Effective Date: December 12, 2026 &bull; No Purchase Necessary to Enter or Win &bull; Void in CA, CT, DE, ID, IN, LA, MD, ME, MI, MN, MT, NJ, NV, NY, OK, TN, WA, WV</p>
 
               <Readable className="legal-text-block">
                 <h4>1. Free Alternative Method of Entry (AMOE)</h4>

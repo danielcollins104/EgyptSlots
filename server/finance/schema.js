@@ -544,4 +544,53 @@ CREATE TABLE IF NOT EXISTS crypto_webhook_events (
 );
 CREATE TRIGGER IF NOT EXISTS cwebhooks_no_delete BEFORE DELETE ON crypto_webhook_events
 BEGIN SELECT RAISE(ABORT, 'crypto webhook events are append-only'); END;
+
+-- Server-enforced Responsible Gambling limits (deposit/loss limits, session reminders, 24h cooling-off on increases)
+CREATE TABLE IF NOT EXISTS user_rg_limits (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  daily_deposit_limit_cents INTEGER CHECK (daily_deposit_limit_cents IS NULL OR daily_deposit_limit_cents >= 0),
+  weekly_deposit_limit_cents INTEGER CHECK (weekly_deposit_limit_cents IS NULL OR weekly_deposit_limit_cents >= 0),
+  daily_loss_limit_gc INTEGER CHECK (daily_loss_limit_gc IS NULL OR daily_loss_limit_gc >= 0),
+  daily_loss_limit_sc_cents INTEGER CHECK (daily_loss_limit_sc_cents IS NULL OR daily_loss_limit_sc_cents >= 0),
+  session_reminder_mins INTEGER NOT NULL DEFAULT 60 CHECK (session_reminder_mins >= 10 AND session_reminder_mins <= 240),
+  pending_increase_json TEXT,
+  pending_increase_effective_at TEXT,
+  updated_at TEXT NOT NULL
+);
+
+-- Tax (IRS Form W-9 / 1099-MISC $600+ / Backup Withholding) & OFAC Sanctions Screening records
+-- Security invariant: NEVER store plaintext SSN/TIN; only masked last-4 digits and salted SHA-256 hash.
+CREATE TABLE IF NOT EXISTS user_compliance_tax (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  w9_status TEXT NOT NULL DEFAULT 'none' CHECK (w9_status IN ('none','submitted','verified','rejected')),
+  w9_legal_name TEXT,
+  w9_tax_classification TEXT,
+  w9_tin_last4 TEXT,
+  w9_tin_hash TEXT,
+  w9_address TEXT,
+  w9_state TEXT,
+  w9_backup_withholding INTEGER NOT NULL DEFAULT 0 CHECK (w9_backup_withholding IN (0,1)),
+  w9_submitted_at TEXT,
+  w9_verified_at TEXT,
+  w9_verified_by TEXT,
+  ofac_status TEXT NOT NULL DEFAULT 'pending' CHECK (ofac_status IN ('pending','cleared','flagged')),
+  ofac_checked_at TEXT,
+  ofac_checked_by TEXT,
+  ofac_notes TEXT,
+  updated_at TEXT NOT NULL
+);
+
+-- CCPA/CPRA (California) and VCDPA (Virginia) verifiable consumer privacy rights requests
+CREATE TABLE IF NOT EXISTS privacy_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  jurisdiction TEXT NOT NULL DEFAULT 'US',
+  request_type TEXT NOT NULL CHECK (request_type IN ('export','delete','correct','opt_out')),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','completed','denied')),
+  details TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  resolved_at TEXT,
+  resolved_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_privacy_requests_user ON privacy_requests(user_id, created_at);
 `;

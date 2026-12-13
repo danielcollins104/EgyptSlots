@@ -367,6 +367,7 @@ export class SpinService {
 
     const units = currency === 'SC' ? Math.round(lineBet * 100) : lineBet; // cents | coins
     const bet = units * lines;
+    this.accounts.assertWithinLossLimits(user.id, currency, bet);
     const isSC = currency === 'SC';
     const fmt = (u) => (isSC ? Number((u / 100).toFixed(2)) : u);
 

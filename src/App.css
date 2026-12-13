@@ -9039,14 +9039,18 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  animation: fsStripScroll 0.22s linear infinite;
+  animation: fsStripScroll 0.16s linear infinite;
   will-change: transform;
   filter: brightness(1.1);
 }
 
+.fs-blacklight-active .fs-reel-strip-scroller {
+  animation-duration: 0.11s;
+}
+
 @keyframes fsStripScroll {
-  0% { transform: translateY(0); }
-  100% { transform: translateY(-50%); }
+  0% { transform: translateY(-50%); }
+  100% { transform: translateY(0); }
 }
 
 /* Symbols inside Free Spins — Maximum Contrast & Zero Text Obstruction */

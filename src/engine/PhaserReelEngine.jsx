@@ -1190,30 +1190,31 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         // When 2 special tiles have landed, the remaining reel(s)—especially the final reel (c === 4)—
         // spin noticeably longer (+1.65s on final reel, +0.85s on reel 4) with accelerating tempo & volume!
         const suspenseExtraSec = reel.anticipation ? (c === 4 ? 1.65 : 0.85) : 0;
-        // Snappier cadence: ~20% faster reel cycle keeps suspense phases intact
-        const baseSpinSec = isTurbo ? 0.07 + c * 0.04 : 0.14 + c * 0.1;
+        // True Vegas multi-revolution reel spin: every reel cycles multiple full 3-row windows before landing.
+        // Normal: 0.56s..1.44s @ 3400px/s (~12..30 symbols); Turbo: 0.26s..0.58s @ 4800px/s (~8..17 symbols at high RPM).
+        const baseSpinSec = isTurbo ? 0.26 + c * 0.08 : 0.56 + c * 0.22;
         const spinDurationSec = baseSpinSec + suspenseExtraSec;
-        const cruiseVelocity = isTurbo ? 2800 : 2200;
-        const suspensePeakVelocity = c === 4 ? 3500 : 3050;
+        const cruiseVelocity = isTurbo ? 4800 : 3400;
+        const suspensePeakVelocity = c === 4 ? 4500 : 4000;
 
         reel.state = 'WINDUP';
 
-        const tl = gsap.timeline({ delay: isTurbo ? c * 0.012 : c * 0.024 });
+        const tl = gsap.timeline({ delay: isTurbo ? c * 0.015 : c * 0.035 });
         reel.tweens.push(tl);
 
         tl.to(reel, {
-          offsetY: isTurbo ? -8 : -14,
-          duration: isTurbo ? 0.04 : 0.08,
+          offsetY: isTurbo ? -10 : -16,
+          duration: isTurbo ? 0.045 : 0.085,
           ease: 'power2.out',
         })
           .call(() => {
             reel.state = 'SPINNING';
             reel.offsetY = 0;
-            reel.velocity = isTurbo ? 900 : 650;
+            reel.velocity = isTurbo ? 1600 : 1050;
           })
           .to(reel, {
             velocity: cruiseVelocity,
-            duration: isTurbo ? 0.06 : 0.12,
+            duration: isTurbo ? 0.07 : 0.14,
             ease: 'power2.in',
           })
           .to(reel, {
@@ -1739,10 +1740,10 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
                 triggerReelLandingBounce(reel);
                 break;
               } else {
-                // Brisk, crisp progressive landing curve (never drag or crawl below 1350 px/s)
-                const decelMultipliers = [0.65, 0.76, 0.88, 0.96];
+                // Brisk, crisp progressive landing curve matching higher cruise RPM
+                const decelMultipliers = [0.62, 0.75, 0.88, 0.96];
                 const mult = decelMultipliers[Math.min(decelMultipliers.length - 1, remaining - 1)] || 0.75;
-                reel.velocity = Math.max(reel.isTurbo ? 1800 : 1350, (reel.anticipation ? 2600 : (reel.isTurbo ? 2800 : 2200)) * mult);
+                reel.velocity = Math.max(reel.isTurbo ? 2400 : 1650, (reel.anticipation ? 3600 : (reel.isTurbo ? 4400 : 3200)) * mult);
               }
             } else {
               reel.strip.unshift(randomSymbol());
@@ -1775,9 +1776,9 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
             ctx.restore();
           }
         } else {
-          const speedRatio = Math.min(1, reel.velocity / 2400);
-          const stretchY = 1 + speedRatio * 0.16;
-          const squashX = 1 - speedRatio * 0.04;
+          const speedRatio = Math.min(1, reel.velocity / 3400);
+          const stretchY = 1 + speedRatio * 0.24;
+          const squashX = 1 - speedRatio * 0.05;
 
           for (let idx = 0; idx < STRIP_SIZE; idx++) {
             const sym = reel.strip[idx];

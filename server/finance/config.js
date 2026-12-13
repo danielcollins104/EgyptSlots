@@ -7,12 +7,23 @@
  * rest of the application.
  */
 
-// Jurisdictions where the dual-currency (GC/SC) model is restricted or contested.
-// PROVISIONAL starting list - must be confirmed by gaming counsel before launch.
-// Override with DC_BLOCKED_STATES="WA,ID,..." (comma separated USPS codes).
+// Jurisdictions where the dual-currency (GC/SC) model is excluded (18 U.S. states per AISH-LEGAL-2026-04).
+// Override with DC_BLOCKED_STATES="CA,CT,..." (comma separated USPS codes).
 export const DEFAULT_BLOCKED_STATES = [
-  'WA', 'ID', 'MI', 'NV', 'MT', 'CT', 'NY', 'NJ', 'DE', 'LA', 'CA', 'MD', 'WV',
+  'CA', 'CT', 'DE', 'ID', 'IN', 'LA', 'MD', 'ME', 'MI', 'MN', 'MT', 'NJ', 'NV', 'NY', 'OK', 'TN', 'WA', 'WV',
 ];
+
+// State-specific age of majority / sweepstakes minimum age overrides (18+ baseline; 19+ AL/NE; 21+ MS).
+export const STATE_MIN_AGES = {
+  AL: 19,
+  NE: 19,
+  MS: 21,
+};
+
+export function minAgeForState(state, baseMinAge = 18) {
+  const st = String(state || '').trim().toUpperCase();
+  return Math.max(Number(baseMinAge) || 18, STATE_MIN_AGES[st] || 18);
+}
 
 export const US_STATES = [
   'AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD',
@@ -73,6 +84,16 @@ export function loadConfig(env = process.env, overrides = {}) {
       // Free Alternative Method of Entry (no purchase necessary) - one claim per UTC day.
       amoeDailyGc: num(env.DC_AMOE_DAILY_GC, 2000),
       amoeDailySc: num(env.DC_AMOE_DAILY_SC_CENTS, 100), // cents (1.00 SC = 1 full SC coin)
+      // Section 6 & 7 compliance gates: enforced strictly in production (override via env for tests).
+      requireW9ForRedemption:
+        env.DC_REQUIRE_W9_FOR_REDEMPTION !== undefined
+          ? String(env.DC_REQUIRE_W9_FOR_REDEMPTION).toLowerCase() === 'true'
+          : isProd,
+      requireOfacForRedemption:
+        env.DC_REQUIRE_OFAC_FOR_REDEMPTION !== undefined
+          ? String(env.DC_REQUIRE_OFAC_FOR_REDEMPTION).toLowerCase() === 'true'
+          : isProd,
+      taxReportThresholdUsdCents: num(env.DC_TAX_1099_THRESHOLD_CENTS, 60000), // $600.00 IRS Form 1099-MISC
     },
 
     game: {

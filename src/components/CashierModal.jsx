@@ -14,7 +14,7 @@ import MyWalletPanel from './MyWalletPanel';
  */
 
 const US_STATES = 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
-const DEFAULT_BLOCKED_STATES = ['WA', 'ID', 'MI', 'NV', 'MT', 'CT', 'NY', 'NJ', 'DE', 'LA', 'CA', 'MD', 'WV'];
+const DEFAULT_BLOCKED_STATES = ['CA', 'CT', 'DE', 'ID', 'IN', 'LA', 'MD', 'ME', 'MI', 'MN', 'MT', 'NJ', 'NV', 'NY', 'OK', 'TN', 'WA', 'WV'];
 
 const CSS = `
 .cx-overlay{position:fixed;inset:0;z-index:9000;background:rgba(4,2,10,.86);display:flex;align-items:center;justify-content:center;padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom));backdrop-filter:blur(6px)}
@@ -1103,6 +1103,9 @@ function RedeemPanel({ user, balance, flash, refresh, onOpenWallet }) {
   const [methods, setMethods] = useState(null);
   const [dests, setDests] = useState([]);
   const [reds, setReds] = useState([]);
+  const [compliance, setCompliance] = useState(null);
+  const [w9Open, setW9Open] = useState(false);
+  const [w9Form, setW9Form] = useState({ legalName: user?.name || '', taxClassification: 'individual', tin: '', address: '', state: user?.state || '', certify: false });
   const [amount, setAmount] = useState('');
   const [ewAsset, setEwAsset] = useState('usdc_base');
   const [destId, setDestId] = useState('');
@@ -1110,8 +1113,14 @@ function RedeemPanel({ user, balance, flash, refresh, onOpenWallet }) {
   const [googleStepKey, setGoogleStepKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
-    const [m, d, r] = await Promise.all([api.redemptionMethods(), api.destinations(), api.redemptions()]);
+    const [m, d, r, comp] = await Promise.all([
+      api.redemptionMethods(),
+      api.destinations(),
+      api.redemptions(),
+      api.getComplianceStatus().catch(() => ({ compliance: null })),
+    ]);
     setMethods(m.methods); setDests(d.destinations); setReds(r.redemptions);
+    if (comp?.compliance) setCompliance(comp.compliance);
     const hasNp = (m.methods?.nowpayments || []).length > 0;
     const hasCrypto = (m.methods?.crypto || []).length > 0;
     if (hasNp && !hasCrypto) {
@@ -1155,6 +1164,67 @@ function RedeemPanel({ user, balance, flash, refresh, onOpenWallet }) {
         <div className="cx-note">Prize redemptions require an approved payout provider configuration on the server.</div>
       )}
       {!verified && <div className="cx-err">Identity verification is required before you can redeem. Status: {user.kycStatus}. Contact support to complete verification.</div>}
+      {compliance && (
+        <div className="cx-quote-card" style={{ marginTop: 10, marginBottom: 12, borderColor: compliance.w9Status === 'verified' ? 'rgba(52,211,153,.5)' : 'rgba(255,217,120,.45)' }}>
+          <div className="cx-row" style={{ justifyContent: 'space-between', margin: 0 }}>
+            <div style={{ fontSize: '.84rem' }}>
+              <b style={{ color: '#ffd978' }}>IRS Form W-9 &amp; Tax Compliance:</b>{' '}
+              Status <b>{String(compliance.w9Status || 'none').toUpperCase()}</b>
+              {compliance.w9TinLast4 ? ` (TIN ••••${compliance.w9TinLast4})` : ''}
+              {' · '}OFAC: <b>{String(compliance.ofacStatus || 'pending').toUpperCase()}</b>
+              {' · '}YTD Prizes: <b>${Number(compliance.ytdRedeemedUsd || 0).toFixed(2)}</b>
+              {compliance.form1099Required ? ' (Form 1099-MISC reportable)' : ''}
+            </div>
+            {compliance.w9Status !== 'verified' && (
+              <button type="button" className="cx-btn sec" style={{ minHeight: 38, padding: '0 12px', fontSize: '.78rem' }} onClick={() => setW9Open((v) => !v)}>
+                {w9Open ? 'Hide W-9 Form' : 'Submit IRS Form W-9'}
+              </button>
+            )}
+          </div>
+          {w9Open && compliance.w9Status !== 'verified' && (
+            <div style={{ marginTop: 10, display: 'grid', gap: 8 }}>
+              <p className="cx-note" style={{ margin: 0 }}>
+                IRS Form W-9 is collected and verified prior to your first SC prize redemption. Form 1099-MISC is issued for annual reportable prizes of $600+. Your TIN is hashed immediately (only last 4 digits are retained).
+              </p>
+              <div className="cx-row" style={{ margin: 0 }}>
+                <input className="cx-in" placeholder="Full Legal Name" value={w9Form.legalName} onChange={(e) => setW9Form((p) => ({ ...p, legalName: e.target.value }))} />
+                <select className="cx-sel" aria-label="Tax classification" value={w9Form.taxClassification} onChange={(e) => setW9Form((p) => ({ ...p, taxClassification: e.target.value }))}>
+                  <option value="individual">Individual / Sole Proprietor</option>
+                  <option value="llc">LLC</option>
+                  <option value="c_corp">C Corporation</option>
+                  <option value="s_corp">S Corporation</option>
+                  <option value="partnership">Partnership</option>
+                  <option value="trust">Trust / Estate</option>
+                </select>
+              </div>
+              <div className="cx-row" style={{ margin: 0 }}>
+                <input className="cx-in" placeholder="Current U.S. Mailing Address" value={w9Form.address} onChange={(e) => setW9Form((p) => ({ ...p, address: e.target.value }))} />
+                <select className="cx-sel" aria-label="State" value={w9Form.state} onChange={(e) => setW9Form((p) => ({ ...p, state: e.target.value }))}>
+                  <option value="">State</option>
+                  {US_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+                <input className="cx-in" type="password" inputMode="numeric" autoComplete="off" placeholder="9-Digit SSN / EIN" value={w9Form.tin} onChange={(e) => setW9Form((p) => ({ ...p, tin: e.target.value }))} />
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '.8rem', color: '#e5dcbf' }}>
+                <input type="checkbox" checked={w9Form.certify} onChange={(e) => setW9Form((p) => ({ ...p, certify: e.target.checked }))} />
+                Under penalties of perjury, I certify that the TIN and information provided are correct and I am a U.S. person.
+              </label>
+              <button
+                type="button"
+                className="cx-btn"
+                disabled={busy || !w9Form.certify || !w9Form.legalName || !w9Form.tin || !w9Form.address}
+                onClick={() => run(async () => {
+                  await api.submitW9(w9Form);
+                  setW9Form((p) => ({ ...p, tin: '' }));
+                  setW9Open(false);
+                }, 'IRS Form W-9 submitted securely for compliance verification.')}
+              >
+                Submit W-9 for Verification
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {methods.embeddedWalletEnabled && (
         <div className="cx-quote-card" style={{ marginTop: 12, marginBottom: 16, borderColor: 'rgba(255,217,120,.55)' }}>

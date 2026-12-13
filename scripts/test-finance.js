@@ -71,10 +71,14 @@ test('registration enforces age, password; restricted states register for GC pla
   assert.throws(() => f.accounts.register({ email: 'a@b.co', password: 'short', dob: '1990-01-01', state: 'TX' }), (e) => e.code === 'WEAK_PASSWORD');
   assert.throws(() => f.accounts.register({ email: 'a@b.co', password: PW, dob: '1990-02-31', state: 'TX' }), (e) => e.code === 'INVALID_DOB');
 
-  // Minnesota (MN) is an eligible state for both GC & SC play; restricted states (WA) may register and play GC only
-  const mnReg = f.accounts.register({ email: 'mn-eligible@b.co', password: PW, dob: '1990-01-01', state: 'MN' });
+  // Colorado (CO) is eligible for both GC & SC play; voluntarily excluded MN & restricted states (WA) play GC only
+  const coReg = f.accounts.register({ email: 'co-eligible@b.co', password: PW, dob: '1990-01-01', state: 'CO' });
+  assert.equal(coReg.user.state, 'CO');
+  assert.equal(f.accounts.getJurisdictionStatus(coReg.user, {}).scAllowed, true);
+
+  const mnReg = f.accounts.register({ email: 'mn-excluded@b.co', password: PW, dob: '1990-01-01', state: 'MN' });
   assert.equal(mnReg.user.state, 'MN');
-  assert.equal(f.accounts.getJurisdictionStatus(mnReg.user, {}).scAllowed, true);
+  assert.equal(f.accounts.getJurisdictionStatus(mnReg.user, {}).scAllowed, false);
 
   const waReg = f.accounts.register({ email: 'wa-gc@b.co', password: PW, dob: '1990-01-01', state: 'WA' });
   assert.equal(waReg.user.state, 'WA');
@@ -1652,7 +1656,17 @@ test('account state switcher: exposes blockedStates, blocks restricted/invalid s
 
   const pkgRes = await router.handleRequest('GET', '/api/payments/packages');
   assert.equal(pkgRes.status, 200);
-  assert.ok(Array.isArray(pkgRes.body.blockedStates) && !pkgRes.body.blockedStates.includes('MN') && pkgRes.body.blockedStates.includes('WA'));
+  assert.ok(
+    Array.isArray(pkgRes.body.blockedStates) &&
+      pkgRes.body.blockedStates.length === 18 &&
+      pkgRes.body.blockedStates.includes('MN') &&
+      pkgRes.body.blockedStates.includes('IN') &&
+      pkgRes.body.blockedStates.includes('ME') &&
+      pkgRes.body.blockedStates.includes('OK') &&
+      pkgRes.body.blockedStates.includes('TN') &&
+      pkgRes.body.blockedStates.includes('WA') &&
+      !pkgRes.body.blockedStates.includes('TX')
+  );
 
   // Register initially in TX, then simulate an account whose state became restricted
   const reg = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json' }, JSON.stringify({ email: 'state-switch@example.com', password: PW, dob: '1990-01-01', state: 'TX' }), {}, { ip: '2.2.2.9' });
@@ -2044,7 +2058,7 @@ test('all SC games live end-to-end: DO production sweepstakes env, SC spins, all
 });
 
 console.log('\n--- 20. Geo sensors: Edge GeoIP + GPS geofence block SC in restricted states while allowing GC ---');
-test('lookupGeoFromCoords classifies all 13 restricted states, legal US neighbors (including MN), and non-US coordinates', () => {
+test('lookupGeoFromCoords classifies all 18 restricted states (incl. MN, IN, ME, OK, TN), legal US neighbors, and non-US coordinates', () => {
   const restrictedCities = [
     ['WA', 47.6062, -122.3321], // Seattle, WA
     ['ID', 43.6150, -116.2023], // Boise, ID
@@ -2059,6 +2073,11 @@ test('lookupGeoFromCoords classifies all 13 restricted states, legal US neighbor
     ['CA', 34.0522, -118.2437], // Los Angeles, CA
     ['MD', 39.2904, -76.6122], // Baltimore, MD
     ['WV', 38.3498, -81.6326], // Charleston, WV
+    ['MN', 44.9778, -93.2650], // Minneapolis, MN
+    ['IN', 39.7684, -86.1581], // Indianapolis, IN
+    ['ME', 44.3106, -69.7795], // Augusta, ME
+    ['OK', 35.4676, -97.5164], // Oklahoma City, OK
+    ['TN', 36.1627, -86.7816], // Nashville, TN
   ];
   for (const [expectedState, lat, lng] of restrictedCities) {
     const r = lookupGeoFromCoords(lat, lng);
@@ -2068,7 +2087,7 @@ test('lookupGeoFromCoords classifies all 13 restricted states, legal US neighbor
   }
 
   const legalUsCities = [
-    ['Minneapolis, MN', 44.9778, -93.2650],
+    ['Denver, CO', 39.7392, -104.9903],
     ['Austin, TX', 30.2672, -97.7431],
     ['Miami, FL', 25.7617, -80.1918],
     ['Chicago, IL', 41.8781, -87.6298],

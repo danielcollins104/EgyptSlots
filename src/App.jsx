@@ -5428,7 +5428,7 @@ export default function App() {
             Provably Fair
           </button>
         </nav>
-        <span className="dc-legal-amoe">No Purchase Necessary &bull; Free AMOE Entry &bull; 21+</span>
+        <span className="dc-legal-amoe">No Purchase Necessary &bull; Free AMOE Entry &bull; 18+ (19+ AL/NE &bull; 21+ MS)</span>
       </footer>
 
       {import.meta.env.DEV && !showSplash && (

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { AppError, bad, forbidden, newId, nowIso } from './ledger.js';
-import { US_STATES } from './config.js';
+import { US_STATES, minAgeForState } from './config.js';
 import { evaluateGeoEligibility, lookupGeoFromCoords } from './geo.js';
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -43,7 +43,10 @@ export class Accounts {
     const restrictedState = this.config.compliance.blockedStates.includes(st);
     const age = ageFromDob(dob);
     if (age === null) throw bad('INVALID_DOB', 'Date of birth must be YYYY-MM-DD.');
-    if (age < this.config.compliance.minAge) throw forbidden('UNDERAGE', `You must be at least ${this.config.compliance.minAge}.`);
+    const requiredAge = minAgeForState(st, this.config.compliance.minAge);
+    if (age < requiredAge) {
+      throw forbidden('UNDERAGE', `You must be at least ${requiredAge} years old in ${st}.`);
+    }
     return { st, restrictedState };
   }
 
@@ -535,6 +538,16 @@ export class Accounts {
   assertCanRedeem(user, geo = null) {
     this.assertCanPlaySc(user, geo);
     if (user.kyc_status !== 'verified') throw forbidden('KYC_REQUIRED', 'Identity verification is required before redeeming.');
+    const comp = this.getComplianceStatus(user.id);
+    if (comp.ofacStatus === 'flagged') {
+      throw forbidden('OFAC_BLOCKED', 'Account is flagged pending sanctions compliance review.');
+    }
+    if (this.config.compliance?.requireOfacForRedemption && comp.ofacStatus !== 'cleared') {
+      throw forbidden('OFAC_REQUIRED', 'OFAC sanctions screening clearance is required before prize redemption.');
+    }
+    if (this.config.compliance?.requireW9ForRedemption && comp.w9Status !== 'verified') {
+      throw forbidden('W9_REQUIRED', 'IRS Form W-9 must be submitted and verified before your first Sweeps Coin redemption.');
+    }
     const ageH = (Date.now() - Date.parse(user.created_at)) / 3600e3;
     if (ageH < this.config.redemptions.minAccountAgeHours) throw forbidden('ACCOUNT_TOO_NEW', 'Account is too new to redeem.');
   }
@@ -545,6 +558,11 @@ export class Accounts {
     if (!US_STATES.includes(st)) throw bad('INVALID_STATE', 'A valid US state of residence is required.');
     if (this.config.compliance.blockedStates.includes(st)) {
       throw forbidden('RESTRICTED_JURISDICTION', `Sorry, this service is not available in ${st}. Please pick a different eligible US state.`);
+    }
+    const age = ageFromDob(user.dob);
+    const requiredAge = minAgeForState(st, this.config.compliance.minAge);
+    if (age !== null && age < requiredAge) {
+      throw forbidden('UNDERAGE', `You must be at least ${requiredAge} years old in ${st}.`);
     }
     const prev = user.state || null;
     const resetKyc = user.kyc_status === 'verified' && Boolean(prev) && prev !== st;
@@ -629,6 +647,355 @@ export class Accounts {
       scUnplayed: w.sc_unplayed / 100,
       scRedeemable: Math.max(0, w.sc - w.sc_unplayed) / 100,
     };
+  }
+
+  // ---- Responsible Gambling (Server-Enforced Deposit/Loss Limits & Reminders) ----
+  getRgLimits(userId) {
+    let row = this.db.get('SELECT * FROM user_rg_limits WHERE user_id = ?', userId);
+    const now = nowIso();
+    if (row && row.pending_increase_json && row.pending_increase_effective_at && row.pending_increase_effective_at <= now) {
+      const pending = JSON.parse(row.pending_increase_json);
+      this.db.run(
+        `UPDATE user_rg_limits
+         SET daily_deposit_limit_cents = ?, weekly_deposit_limit_cents = ?,
+             daily_loss_limit_gc = ?, daily_loss_limit_sc_cents = ?,
+             pending_increase_json = NULL, pending_increase_effective_at = NULL, updated_at = ?
+         WHERE user_id = ?`,
+        pending.dailyDepositLimitCents ?? row.daily_deposit_limit_cents,
+        pending.weeklyDepositLimitCents ?? row.weekly_deposit_limit_cents,
+        pending.dailyLossLimitGc ?? row.daily_loss_limit_gc,
+        pending.dailyLossLimitScCents ?? row.daily_loss_limit_sc_cents,
+        now,
+        userId
+      );
+      row = this.db.get('SELECT * FROM user_rg_limits WHERE user_id = ?', userId);
+    }
+    const since24h = new Date(Date.now() - 86400e3).toISOString();
+    const since7d = new Date(Date.now() - 7 * 86400e3).toISOString();
+    const dep24 = this.db.get(
+      "SELECT COALESCE(SUM(amount_usd_cents),0) s FROM payment_intents WHERE user_id = ? AND created_at >= ? AND status IN ('created','pending','succeeded','review')",
+      userId, since24h
+    )?.s || 0;
+    const onramp24 = this.db.get(
+      "SELECT COALESCE(SUM(fiat_usd_cents),0) s FROM onramp_orders WHERE user_id = ? AND created_at >= ? AND status IN ('created','pending','completed','review')",
+      userId, since24h
+    )?.s || 0;
+    const dep7d = this.db.get(
+      "SELECT COALESCE(SUM(amount_usd_cents),0) s FROM payment_intents WHERE user_id = ? AND created_at >= ? AND status IN ('created','pending','succeeded','review')",
+      userId, since7d
+    )?.s || 0;
+    const onramp7d = this.db.get(
+      "SELECT COALESCE(SUM(fiat_usd_cents),0) s FROM onramp_orders WHERE user_id = ? AND created_at >= ? AND status IN ('created','pending','completed','review')",
+      userId, since7d
+    )?.s || 0;
+    return {
+      dailyDepositLimitUsd: row?.daily_deposit_limit_cents != null ? row.daily_deposit_limit_cents / 100 : null,
+      weeklyDepositLimitUsd: row?.weekly_deposit_limit_cents != null ? row.weekly_deposit_limit_cents / 100 : null,
+      dailyLossLimitGc: row?.daily_loss_limit_gc ?? null,
+      dailyLossLimitSc: row?.daily_loss_limit_sc_cents != null ? row.daily_loss_limit_sc_cents / 100 : null,
+      sessionReminderMins: row?.session_reminder_mins ?? 60,
+      pendingIncrease: row?.pending_increase_json ? JSON.parse(row.pending_increase_json) : null,
+      pendingIncreaseEffectiveAt: row?.pending_increase_effective_at || null,
+      spent24hUsd: (dep24 + onramp24) / 100,
+      spent7dUsd: (dep7d + onramp7d) / 100,
+      updatedAt: row?.updated_at || null,
+    };
+  }
+
+  setRgLimits(userId, body = {}, ip = null) {
+    const cur = this.db.get('SELECT * FROM user_rg_limits WHERE user_id = ?', userId);
+    const toCentsOrNull = (v) => {
+      if (v === null || v === '' || v === undefined) return null;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0 || n > 1000000) throw bad('INVALID_LIMIT', 'Limit must be a non-negative number.');
+      return Math.round(n * 100);
+    };
+    const toIntOrNull = (v) => {
+      if (v === null || v === '' || v === undefined) return null;
+      const n = Math.floor(Number(v));
+      if (!Number.isFinite(n) || n < 0 || n > 1e11) throw bad('INVALID_LIMIT', 'Limit must be a non-negative integer.');
+      return n;
+    };
+
+    const nextDailyDep = body.dailyDepositLimitUsd !== undefined ? toCentsOrNull(body.dailyDepositLimitUsd) : (cur?.daily_deposit_limit_cents ?? null);
+    const nextWeeklyDep = body.weeklyDepositLimitUsd !== undefined ? toCentsOrNull(body.weeklyDepositLimitUsd) : (cur?.weekly_deposit_limit_cents ?? null);
+    const nextDailyLossGc = body.dailyLossLimitGc !== undefined ? toIntOrNull(body.dailyLossLimitGc) : (cur?.daily_loss_limit_gc ?? null);
+    const nextDailyLossSc = body.dailyLossLimitSc !== undefined ? toCentsOrNull(body.dailyLossLimitSc) : (cur?.daily_loss_limit_sc_cents ?? null);
+    const nextReminder = body.sessionReminderMins !== undefined
+      ? Math.max(10, Math.min(240, Math.floor(Number(body.sessionReminderMins) || 60)))
+      : (cur?.session_reminder_mins ?? 60);
+
+    const isRelaxing = (oldV, newV) => oldV !== null && (newV === null || newV > oldV);
+    const needsCooling =
+      cur &&
+      (isRelaxing(cur.daily_deposit_limit_cents, nextDailyDep) ||
+        isRelaxing(cur.weekly_deposit_limit_cents, nextWeeklyDep) ||
+        isRelaxing(cur.daily_loss_limit_gc, nextDailyLossGc) ||
+        isRelaxing(cur.daily_loss_limit_sc_cents, nextDailyLossSc));
+
+    const now = nowIso();
+    if (needsCooling) {
+      // Decreasing limits applies immediately; relaxing/raising limits requires a 24h cooling-off window.
+      const effectiveAt = new Date(Date.now() + 24 * 3600e3).toISOString();
+      const pending = {
+        dailyDepositLimitCents: nextDailyDep,
+        weeklyDepositLimitCents: nextWeeklyDep,
+        dailyLossLimitGc: nextDailyLossGc,
+        dailyLossLimitScCents: nextDailyLossSc,
+      };
+      this.db.run(
+        `UPDATE user_rg_limits
+         SET session_reminder_mins = ?, pending_increase_json = ?, pending_increase_effective_at = ?, updated_at = ?
+         WHERE user_id = ?`,
+        nextReminder, JSON.stringify(pending), effectiveAt, now, userId
+      );
+      this.audit.record({ actorId: userId, actorRole: 'PLAYER', action: 'RG_LIMIT_INCREASE_PENDING', targetType: 'user', targetId: userId, ip, details: { pending, effectiveAt } });
+    } else {
+      this.db.run(
+        `INSERT INTO user_rg_limits
+           (user_id, daily_deposit_limit_cents, weekly_deposit_limit_cents, daily_loss_limit_gc, daily_loss_limit_sc_cents, session_reminder_mins, pending_increase_json, pending_increase_effective_at, updated_at)
+         VALUES (?,?,?,?,?,?,NULL,NULL,?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           daily_deposit_limit_cents = excluded.daily_deposit_limit_cents,
+           weekly_deposit_limit_cents = excluded.weekly_deposit_limit_cents,
+           daily_loss_limit_gc = excluded.daily_loss_limit_gc,
+           daily_loss_limit_sc_cents = excluded.daily_loss_limit_sc_cents,
+           session_reminder_mins = excluded.session_reminder_mins,
+           pending_increase_json = NULL,
+           pending_increase_effective_at = NULL,
+           updated_at = excluded.updated_at`,
+        userId, nextDailyDep, nextWeeklyDep, nextDailyLossGc, nextDailyLossSc, nextReminder, now
+      );
+      this.audit.record({ actorId: userId, actorRole: 'PLAYER', action: 'RG_LIMITS_UPDATED', targetType: 'user', targetId: userId, ip, details: { nextDailyDep, nextWeeklyDep, nextDailyLossGc, nextDailyLossSc, nextReminder } });
+    }
+    return this.getRgLimits(userId);
+  }
+
+  assertWithinDepositLimits(userId, amountUsdCents) {
+    const limits = this.getRgLimits(userId);
+    const amtUsd = Number(amountUsdCents || 0) / 100;
+    if (limits.dailyDepositLimitUsd !== null && limits.spent24hUsd + amtUsd > limits.dailyDepositLimitUsd + 1e-6) {
+      throw forbidden('RG_DAILY_DEPOSIT_LIMIT', `Purchase exceeds your Responsible Gaming daily deposit limit ($${limits.dailyDepositLimitUsd.toFixed(2)}).`);
+    }
+    if (limits.weeklyDepositLimitUsd !== null && limits.spent7dUsd + amtUsd > limits.weeklyDepositLimitUsd + 1e-6) {
+      throw forbidden('RG_WEEKLY_DEPOSIT_LIMIT', `Purchase exceeds your Responsible Gaming weekly deposit limit ($${limits.weeklyDepositLimitUsd.toFixed(2)}).`);
+    }
+  }
+
+  assertWithinLossLimits(userId, currency, betUnits) {
+    const row = this.db.get('SELECT daily_loss_limit_gc, daily_loss_limit_sc_cents FROM user_rg_limits WHERE user_id = ?', userId);
+    if (!row) return;
+    const limitUnits = currency === 'SC' ? row.daily_loss_limit_sc_cents : row.daily_loss_limit_gc;
+    if (limitUnits === null || limitUnits === undefined) return;
+    const since24h = new Date(Date.now() - 86400e3).toISOString();
+    const net = this.db.get(
+      `SELECT COALESCE(SUM(amount), 0) s FROM ledger
+       WHERE user_id = ? AND currency = ? AND bucket = 'AVAILABLE'
+         AND type IN ('GAME_BET','GAME_WIN','BONUS_WIN') AND created_at >= ?`,
+      userId, currency, since24h
+    )?.s || 0;
+    const currentNetLoss = Math.max(0, -net);
+    if (currentNetLoss + betUnits > limitUnits) {
+      const displayLimit = currency === 'SC' ? `${(limitUnits / 100).toFixed(2)} SC` : `${limitUnits.toLocaleString()} GC`;
+      throw forbidden('RG_DAILY_LOSS_LIMIT', `Spin blocked: your Responsible Gaming 24-hour loss limit (${displayLimit}) has been reached.`);
+    }
+  }
+
+  // ---- Tax Reporting (IRS Form W-9 / 1099-MISC $600+) & OFAC Sanctions Screening ----
+  getComplianceStatus(userId) {
+    const row = this.db.get('SELECT * FROM user_compliance_tax WHERE user_id = ?', userId);
+    const yearStart = `${new Date().getUTCFullYear()}-01-01T00:00:00.000Z`;
+    const ytdRedeemedCents = this.db.get(
+      "SELECT COALESCE(SUM(amount_sc_cents), 0) s FROM redemptions WHERE user_id = ? AND status = 'completed' AND updated_at >= ?",
+      userId, yearStart
+    )?.s || 0;
+    const thresholdCents = this.config.compliance?.taxReportThresholdUsdCents || 60000;
+    return {
+      w9Status: row?.w9_status || 'none',
+      w9LegalName: row?.w9_legal_name || null,
+      w9TaxClassification: row?.w9_tax_classification || null,
+      w9TinLast4: row?.w9_tin_last4 || null,
+      w9State: row?.w9_state || null,
+      w9BackupWithholding: Boolean(row?.w9_backup_withholding),
+      w9SubmittedAt: row?.w9_submitted_at || null,
+      w9VerifiedAt: row?.w9_verified_at || null,
+      ofacStatus: row?.ofac_status || 'pending',
+      ofacCheckedAt: row?.ofac_checked_at || null,
+      ytdRedeemedUsd: ytdRedeemedCents / 100,
+      form1099Required: ytdRedeemedCents >= thresholdCents,
+      form1099ThresholdUsd: thresholdCents / 100,
+      w9RequiredForRedemption: Boolean(this.config.compliance?.requireW9ForRedemption),
+      ofacRequiredForRedemption: Boolean(this.config.compliance?.requireOfacForRedemption),
+    };
+  }
+
+  submitW9(user, { legalName, taxClassification = 'individual', tin, address, state, certify = false }, ip = null) {
+    if (!certify) throw bad('CERTIFICATION_REQUIRED', 'You must certify under penalties of perjury that your W-9 information is accurate.');
+    const cleanName = String(legalName || '').trim();
+    if (cleanName.length < 2 || cleanName.length > 120) throw bad('INVALID_LEGAL_NAME', 'Full legal name is required.');
+    const cleanAddr = String(address || '').trim();
+    if (cleanAddr.length < 8 || cleanAddr.length > 240) throw bad('INVALID_ADDRESS', 'Current U.S. mailing address is required.');
+    const st = String(state || user.state || '').trim().toUpperCase();
+    if (!US_STATES.includes(st)) throw bad('INVALID_STATE', 'A valid U.S. state is required.');
+    const digits = String(tin || '').replace(/\D/g, '');
+    if (digits.length !== 9) throw bad('INVALID_TIN', 'A valid 9-digit SSN or EIN is required for IRS Form W-9.');
+    const allowedClass = ['individual', 'sole_proprietor', 'llc', 'c_corp', 's_corp', 'partnership', 'trust'];
+    const cls = allowedClass.includes(String(taxClassification).toLowerCase()) ? String(taxClassification).toLowerCase() : 'individual';
+
+    // Store ONLY masked last-4 digits and salted HMAC-SHA256 hash — NEVER plaintext TIN.
+    const last4 = digits.slice(-4);
+    const secret = this.config.ledgerSecret || 'w9-hash-salt';
+    const tinHash = crypto.createHmac('sha256', secret).update(`w9:${user.id}:${digits}`).digest('hex');
+    const now = nowIso();
+
+    this.db.run(
+      `INSERT INTO user_compliance_tax
+         (user_id, w9_status, w9_legal_name, w9_tax_classification, w9_tin_last4, w9_tin_hash, w9_address, w9_state, w9_submitted_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         w9_status = 'submitted',
+         w9_legal_name = excluded.w9_legal_name,
+         w9_tax_classification = excluded.w9_tax_classification,
+         w9_tin_last4 = excluded.w9_tin_last4,
+         w9_tin_hash = excluded.w9_tin_hash,
+         w9_address = excluded.w9_address,
+         w9_state = excluded.w9_state,
+         w9_submitted_at = excluded.w9_submitted_at,
+         updated_at = excluded.updated_at`,
+      user.id, 'submitted', cleanName, cls, last4, tinHash, cleanAddr, st, now, now
+    );
+    this.audit.record({
+      actorId: user.id,
+      actorRole: user.role,
+      action: 'W9_SUBMITTED',
+      targetType: 'user',
+      targetId: user.id,
+      ip,
+      details: { legalName: cleanName, taxClassification: cls, tinLast4: last4, state: st },
+    });
+    return this.getComplianceStatus(user.id);
+  }
+
+  setW9Status(actor, targetUserId, { status, backupWithholding = false }, ip = null) {
+    if (!['verified', 'rejected', 'submitted', 'none'].includes(status)) throw bad('INVALID_STATUS', 'Invalid W-9 status.');
+    const target = this.getUser(targetUserId);
+    if (!target) throw bad('USER_NOT_FOUND', 'User not found.');
+    const now = nowIso();
+    const bw = backupWithholding ? 1 : 0;
+    this.db.run(
+      `INSERT INTO user_compliance_tax (user_id, w9_status, w9_backup_withholding, w9_verified_at, w9_verified_by, updated_at)
+       VALUES (?,?,?,?,?,?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         w9_status = excluded.w9_status,
+         w9_backup_withholding = excluded.w9_backup_withholding,
+         w9_verified_at = CASE WHEN excluded.w9_status = 'verified' THEN excluded.w9_verified_at ELSE w9_verified_at END,
+         w9_verified_by = excluded.w9_verified_by,
+         updated_at = excluded.updated_at`,
+      targetUserId, status, bw, status === 'verified' ? now : null, actor.id, now
+    );
+    this.audit.record({ actorId: actor.id, actorRole: actor.role, action: 'ADMIN_W9_STATUS', targetType: 'user', targetId: targetUserId, ip, details: { status, backupWithholding: Boolean(bw) } });
+    return this.getComplianceStatus(targetUserId);
+  }
+
+  setOfacStatus(actor, targetUserId, { status, notes = '' }, ip = null) {
+    if (!['pending', 'cleared', 'flagged'].includes(status)) throw bad('INVALID_STATUS', 'Invalid OFAC status.');
+    const target = this.getUser(targetUserId);
+    if (!target) throw bad('USER_NOT_FOUND', 'User not found.');
+    const now = nowIso();
+    this.db.run(
+      `INSERT INTO user_compliance_tax (user_id, ofac_status, ofac_checked_at, ofac_checked_by, ofac_notes, updated_at)
+       VALUES (?,?,?,?,?,?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         ofac_status = excluded.ofac_status,
+         ofac_checked_at = excluded.ofac_checked_at,
+         ofac_checked_by = excluded.ofac_checked_by,
+         ofac_notes = excluded.ofac_notes,
+         updated_at = excluded.updated_at`,
+      targetUserId, status, now, actor.id, String(notes || '').slice(0, 300), now
+    );
+    this.audit.record({ actorId: actor.id, actorRole: actor.role, action: 'ADMIN_OFAC_STATUS', targetType: 'user', targetId: targetUserId, ip, details: { status, notes: String(notes || '').slice(0, 120) } });
+    return this.getComplianceStatus(targetUserId);
+  }
+
+  generate1099Report(year = new Date().getUTCFullYear()) {
+    const y = Math.max(2024, Math.min(2100, Number(year) || new Date().getUTCFullYear()));
+    const from = `${y}-01-01T00:00:00.000Z`;
+    const to = `${y + 1}-01-01T00:00:00.000Z`;
+    const thresholdCents = this.config.compliance?.taxReportThresholdUsdCents || 60000;
+    const rows = this.db.all(
+      `SELECT u.id AS user_id, u.email, u.name, u.state,
+              COALESCE(SUM(r.amount_sc_cents), 0) AS total_sc_cents,
+              COUNT(r.id) AS redemption_count,
+              t.w9_status, t.w9_legal_name, t.w9_tin_last4, t.w9_tax_classification,
+              t.w9_address, t.w9_state, t.w9_backup_withholding
+       FROM redemptions r
+       JOIN users u ON u.id = r.user_id
+       LEFT JOIN user_compliance_tax t ON t.user_id = u.id
+       WHERE r.status = 'completed' AND r.updated_at >= ? AND r.updated_at < ?
+       GROUP BY u.id
+       HAVING total_sc_cents >= ?
+       ORDER BY total_sc_cents DESC`,
+      from, to, thresholdCents
+    );
+    return {
+      taxYear: y,
+      formType: 'IRS Form 1099-MISC',
+      thresholdUsd: thresholdCents / 100,
+      reportablePayees: rows.map((r) => ({
+        userId: r.user_id,
+        email: r.email,
+        legalName: r.w9_legal_name || r.name,
+        state: r.w9_state || r.state,
+        tinLast4: r.w9_tin_last4 || null,
+        w9Status: r.w9_status || 'none',
+        backupWithholdingRequired: Boolean(r.w9_backup_withholding),
+        backupWithholdingUsd: r.w9_backup_withholding ? Number(((r.total_sc_cents * 0.24) / 100).toFixed(2)) : 0,
+        totalPrizesUsd: Number((r.total_sc_cents / 100).toFixed(2)),
+        redemptionCount: r.redemption_count,
+      })),
+    };
+  }
+
+  // ---- Data Privacy Rights (CCPA/CPRA & Virginia CDPA) ----
+  exportPlayerData(user, ip = null) {
+    const id = newId('prv');
+    const now = nowIso();
+    this.db.run(
+      `INSERT INTO privacy_requests (id, user_id, jurisdiction, request_type, status, details, created_at, resolved_at)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      id, user.id, user.state || 'US', 'export', 'completed', 'Self-service CCPA/CPRA & VCDPA JSON export', now, now
+    );
+    this.audit.record({ actorId: user.id, actorRole: user.role, action: 'PRIVACY_DATA_EXPORT', targetType: 'user', targetId: user.id, ip, details: { requestId: id } });
+    return {
+      requestId: id,
+      exportedAt: now,
+      frameworks: ['CCPA/CPRA', 'Virginia CDPA'],
+      profile: this.publicUser(this.getUser(user.id)),
+      balance: this.balance(user.id),
+      rgLimits: this.getRgLimits(user.id),
+      compliance: this.getComplianceStatus(user.id),
+      ledgerEntries: this.ledger.history(user.id, 250),
+      privacyRequests: this.listPrivacyRequests(user.id),
+    };
+  }
+
+  submitPrivacyRequest(user, { requestType, details = '' }, ip = null) {
+    const allowed = ['delete', 'correct', 'opt_out'];
+    const rt = String(requestType || '').toLowerCase();
+    if (!allowed.includes(rt)) throw bad('INVALID_REQUEST_TYPE', 'Privacy request type must be delete, correct, or opt_out.');
+    const id = newId('prv');
+    const now = nowIso();
+    this.db.run(
+      `INSERT INTO privacy_requests (id, user_id, jurisdiction, request_type, status, details, created_at)
+       VALUES (?,?,?,?,?,?,?)`,
+      id, user.id, user.state || 'US', rt, 'open', String(details || '').slice(0, 500), now
+    );
+    this.audit.record({ actorId: user.id, actorRole: user.role, action: 'PRIVACY_REQUEST_SUBMITTED', targetType: 'user', targetId: user.id, ip, details: { requestId: id, requestType: rt } });
+    return this.db.get('SELECT * FROM privacy_requests WHERE id = ?', id);
+  }
+
+  listPrivacyRequests(userId) {
+    return this.db.all('SELECT id, jurisdiction, request_type, status, details, created_at, resolved_at FROM privacy_requests WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', userId);
   }
 }
 

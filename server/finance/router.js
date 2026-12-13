@@ -379,7 +379,26 @@ export class FinanceApiRouter {
     this._r('POST', '/api/redemptions/:id/cancel', P, ({ f, user, params }) => ({ redemption: f.redemptions.cancel(user, params.id) }));
     this._r('POST', '/api/redemptions/webhook/nowpayments', { raw: true, limit: 'webhook' }, async ({ f, rawBody, headers }) => f.redemptions.handleNowPaymentsPayoutWebhook(rawBody, headers));
 
+    // Responsible Gambling (server-enforced deposit/loss limits & session reminders)
+    this._r('GET', '/api/rg/limits', P, ({ f, user }) => ({ limits: f.accounts.getRgLimits(user.id) }));
+    this._r('POST', '/api/rg/limits', P, ({ f, user, body, ip }) => ({ limits: f.accounts.setRgLimits(user.id, body || {}, ip) }));
+
+    // Tax Reporting (IRS Form W-9) & OFAC Compliance Status
+    this._r('GET', '/api/compliance/status', P, ({ f, user }) => ({ compliance: f.accounts.getComplianceStatus(user.id) }));
+    this._r('POST', '/api/compliance/w9', P, ({ f, user, body, ip }) => ({ compliance: f.accounts.submitW9(user, body || {}, ip) }));
+
+    // Data Privacy Rights (CCPA/CPRA & Virginia CDPA)
+    this._r('GET', '/api/privacy/export', P, ({ f, user, ip }) => ({ export: f.accounts.exportPlayerData(user, ip) }));
+    this._r('POST', '/api/privacy/request', P, ({ f, user, body, ip }) => ({ request: f.accounts.submitPrivacyRequest(user, body || {}, ip) }));
+    this._r('GET', '/api/privacy/requests', P, ({ f, user }) => ({ requests: f.accounts.listPrivacyRequests(user.id) }));
+
     // Staff / admin
+    this._r('POST', '/api/admin/players/:id/w9', FS, ({ f, user, params, body, ip }) => ({ compliance: f.accounts.setW9Status(user, params.id, body || {}, ip) }));
+    this._r('POST', '/api/admin/players/:id/ofac', FS, ({ f, user, params, body, ip }) => ({ compliance: f.accounts.setOfacStatus(user, params.id, body || {}, ip) }));
+    this._r('GET', '/api/admin/tax/1099-report', F, ({ f, query }) => ({ report: f.accounts.generate1099Report(query.year) }));
+    this._r('GET', '/api/admin/privacy-requests', S, ({ f }) => ({
+      requests: f.db.all('SELECT id, user_id, jurisdiction, request_type, status, details, created_at, resolved_at FROM privacy_requests ORDER BY created_at DESC LIMIT 200'),
+    }));
     this._r('GET', '/api/admin/purchases', S, ({ f, query }) => ({ purchases: f.admin.purchases({ status: query.status, q: query.q, provider: query.provider, limit: query.limit }) }));
     this._r('GET', '/api/admin/export/transactions', F, ({ f, user, query }) => f.admin.exportTransactionsCsv({ actor: user, type: query.type, q: query.q, status: query.status, limit: query.limit }));
     this._r('GET', '/api/admin/payments/summary', S, ({ f }) => ({ summary: f.admin.paymentsSummary() }));
