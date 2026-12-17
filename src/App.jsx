@@ -74,6 +74,9 @@ import { useMissions } from './retention/useMissions';
 import PhaserReelEngine from './engine/PhaserReelEngine';
 import { assetPreloader } from './services/assetPreloader';
 import { smoothPerformance } from './plugins/smoothPerformancePlugin';
+import { experienceEventManager, classifySpinOutcome } from './experience/ExperienceEventManager';
+import { playerPreferenceManager } from './experience/PlayerPreferenceManager';
+import { sessionExperienceManager } from './experience/SessionExperienceManager';
 import './App.css';
 
 // Lazy-loaded secondary modals & bonus stages (cuts critical boot JS parse/eval time by >55% on mobile CPUs)
@@ -89,6 +92,7 @@ const AdminPayoutCenter = lazy(() => import('./components/AdminFinanceConsole'))
 const LowBalanceOfferModal = lazy(() => import('./components/LowBalanceOfferModal'));
 const VipPromoAdModal = lazy(() => import('./components/VipPromoAdModal'));
 const ResponsibleGamingModal = lazy(() => import('./components/ResponsibleGamingModal'));
+const ExperienceSettingsModal = lazy(() => import('./components/ExperienceSettingsModal'));
 const PrivacyTermsModal = lazy(() => import('./components/PrivacyTermsModal'));
 const BigWinPopup = lazy(() => import('./components/BigWinPopup'));
 const PaytableModal = lazy(loadPaytableModal);
@@ -541,6 +545,7 @@ export default function App() {
   const [winSplashAmount, setWinSplashAmount] = useState(0);
   const handleCloseWinSplash = useCallback(() => {
     setWinSplashAmount(0);
+    experienceEventManager.emit('exp:celebration_end');
   }, []);
   const [winningLines, setWinningLines] = useState(EMPTY_WIN_LINES);
   const [winningCells, setWinningCells] = useState(EMPTY_WIN_CELLS);
@@ -895,6 +900,13 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [responsibleGamingOpen, setResponsibleGamingOpen] = useState(false);
+  const [experienceModalOpen, setExperienceModalOpen] = useState(false);
+  const [sessionExpSnap, setSessionExpSnap] = useState(() => sessionExperienceManager.getSnapshot());
+  useEffect(() => {
+    experienceEventManager.init();
+    const unsub = sessionExperienceManager.subscribe(setSessionExpSnap);
+    return () => unsub();
+  }, []);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalInitialSection, setLegalInitialSection] = useState('sweeps'); // 'sweeps' | 'privacy' | 'terms' | 'liquidity'
   const openLegalSection = useCallback((section) => {
@@ -913,6 +925,7 @@ export default function App() {
       lowBalanceOfferOpen ||
       vipPromoAdOpen ||
       responsibleGamingOpen ||
+      experienceModalOpen ||
       missionsModalOpen ||
       keyboardShortcutsOpen ||
       bonusSession ||
@@ -1351,6 +1364,7 @@ export default function App() {
     const next = !muted;
     setMuted(next);
     soundEngine.setMuted(next);
+    playerPreferenceManager.update({ sfxMuted: next });
   };
 
   const handleColumnStop = useCallback(
@@ -1616,6 +1630,17 @@ export default function App() {
 
     const revealSpinWinTotal = (amountToDisplay, isBigHit, customFloatingText = null) => {
       if (!amountToDisplay || amountToDisplay <= 0) return;
+      const isPartialReturn = classifySpinOutcome(amountToDisplay, spinBet) === 'partial_return';
+      if (isPartialReturn) {
+        // Dixon et al. (2013) & Barton et al. (2017): Never disguise a partial return (< bet) as a celebratory win
+        setFloatingWinText(
+          isSC ? `RETURN +${formatCoinValue(amountToDisplay)} SC` : `RETURN +${amountToDisplay.toLocaleString()} GC`
+        );
+        setFloatingWinKey((k) => k + 1);
+        setBigWinAmount(0);
+        setWinSplashAmount(0);
+        return;
+      }
       setFloatingWinText(
         customFloatingText ||
           (isSC ? `+${formatCoinValue(amountToDisplay)} SC` : `+${amountToDisplay.toLocaleString()} GC`)
@@ -1634,6 +1659,8 @@ export default function App() {
       if (serverBalance) applyServerBalance(serverBalance);
     };
 
+    const baseOutcomeKind = classifySpinOutcome(finalTotalWin, spinBet);
+
     if (baseWin > 0) {
       if (!shouldTriggerGuardianPowerUpSequence) {
         commitAuthoritativeBalance();
@@ -1644,8 +1671,16 @@ export default function App() {
       setWinSplashAmount(0);
       setBigWinAmount(0);
       setFloatingWinText(null);
-      triggerCabinetImpact(isBigBase ? 'mega' : 'win');
-      soundEngine.playWin(false);
+      if (baseOutcomeKind !== 'partial_return') {
+        triggerCabinetImpact(isBigBase ? 'mega' : 'win');
+      }
+      experienceEventManager.emit('exp:spin_outcome', {
+        currency: s.currency || currencyMode,
+        bet: spinBet,
+        win: finalTotalWin,
+        isBig: isBigTotal,
+        bonusTriggered: bonusCount >= 3 || Boolean(bonusTrigger),
+      });
 
       if (bonusCount >= 3) {
         setGuardianAction(true);
@@ -1671,11 +1706,22 @@ export default function App() {
       } else if (!shouldTriggerGuardianPowerUpSequence) {
         setGuardianAction(false);
         const firstWin = wins[0];
-        setStatusMessage(
-          `VERIFIED WIN! ${wins.length} PAYLINE${wins.length > 1 ? 'S' : ''} (${firstWin?.matchCount || 3}× ${firstWin?.symbol?.name || 'Relic'}) PAID ${
-            isSC ? `${formatCoinValue(finalTotalWin)} SC` : `${finalTotalWin.toLocaleString()} GC`
-          }!`
-        );
+        if (baseOutcomeKind === 'partial_return') {
+          const netDiff = Math.max(0, spinBet - finalTotalWin);
+          setStatusMessage(
+            `PARTIAL RETURN: ${
+              isSC ? `${formatCoinValue(finalTotalWin)} SC` : `${finalTotalWin.toLocaleString()} GC`
+            } OF ${
+              isSC ? `${formatCoinValue(spinBet)} SC` : `${spinBet.toLocaleString()} GC`
+            } BET (NET -${isSC ? `${formatCoinValue(netDiff)} SC` : `${netDiff.toLocaleString()} GC`})`
+          );
+        } else {
+          setStatusMessage(
+            `VERIFIED WIN! ${wins.length} PAYLINE${wins.length > 1 ? 'S' : ''} (${firstWin?.matchCount || 3}× ${firstWin?.symbol?.name || 'Relic'}) PAID ${
+              isSC ? `${formatCoinValue(finalTotalWin)} SC` : `${finalTotalWin.toLocaleString()} GC`
+            }!`
+          );
+        }
 
         isGuardianSequenceActiveRef.current = true;
         setIsGuardianSequenceActive(true);
@@ -1710,12 +1756,19 @@ export default function App() {
     } else if (!shouldTriggerGuardianPowerUpSequence) {
       commitAuthoritativeBalance();
       setWinSplashAmount(0);
-      if (nearMiss?.isNearMiss) {
-        soundEngine.playAnticipationRiser();
-        setStatusMessage(`⚡ NEAR-MISS! ${nearMiss.description} • GUARDIANS PERCHED IN SUSPENSE!`);
-      } else {
-        setStatusMessage(`${CASINO_BRAND.casinoFullTitle} • ${CASINO_BRAND.edition}`);
-      }
+      experienceEventManager.emit('exp:spin_outcome', {
+        currency: s.currency || currencyMode,
+        bet: spinBet,
+        win: finalTotalWin,
+        isBig: false,
+        bonusTriggered: Boolean(bonusTrigger),
+      });
+      // Dixon et al. (2017): No deceptive post-spin near-miss riser hype
+      setStatusMessage(
+        nearMiss?.isNearMiss
+          ? 'NO WIN THIS SPIN • RANDOMLY DETERMINED (INDEPENDENT REELS)'
+          : `${CASINO_BRAND.casinoFullTitle} • ${CASINO_BRAND.edition}`
+      );
     }
 
     // Server-Authoritative Guardian Power-Up + Board Zap + Candy-Crush Cascade Animation
@@ -1723,6 +1776,7 @@ export default function App() {
       isGuardianSequenceActiveRef.current = true;
       setIsGuardianSequenceActive(true);
       setGuardianAction(true);
+      experienceEventManager.emit('exp:guardian_strike');
 
       const cellsToZap = cascade.cellsToZap || [[1, 1], [2, 1], [3, 1]];
       const wasClimaxStrike = Boolean(cascade.wasClimaxStrike);
@@ -1805,6 +1859,15 @@ export default function App() {
 
           if (totalToDisplay > 0) {
             revealSpinWinTotal(totalToDisplay, isTotalBig, customText);
+          }
+          if (baseWin <= 0) {
+            experienceEventManager.emit('exp:spin_outcome', {
+              currency: s.currency || currencyMode,
+              bet: spinBet,
+              win: finalTotalWin,
+              isBig: isTotalBig,
+              bonusTriggered: Boolean(bonusTrigger),
+            });
           }
 
           if (bonusTrigger) {
@@ -2453,6 +2516,7 @@ export default function App() {
       setIsSpinning(true);
       setStatusMessage(THEME_COPY.spinningTicker);
       soundEngine.playSpinStart();
+      experienceEventManager.emit('exp:spin_start', { currency: currencyMode, bet: currentBet });
 
       pendingSpinRef.current = {
         serverSpin: spin,
@@ -2609,6 +2673,7 @@ export default function App() {
         if (lowBalanceOfferOpen) setLowBalanceOfferOpen(false);
         if (vipPromoAdOpen) setVipPromoAdOpen(false);
         if (responsibleGamingOpen) setResponsibleGamingOpen(false);
+        if (experienceModalOpen) setExperienceModalOpen(false);
         if (missionsModalOpen) setMissionsModalOpen(false);
         if (mobileMenuOpen) setMobileMenuOpen(false);
         return;
@@ -3354,6 +3419,20 @@ export default function App() {
           >
             <ShieldCheck size={15} color="#38bdf8" />
             <span>RG Limits</span>
+          </button>
+
+          <button
+            className="dc-action-btn"
+            onClick={() => {
+              soundEngine.playButtonClick(650);
+              experienceEventManager.emit('exp:ui_tap');
+              setExperienceModalOpen(true);
+            }}
+            onMouseEnter={() => soundEngine.playButtonHover()}
+            title="Sensory, Accessibility, Reduced Motion & Session Goal Settings"
+            aria-label="Experience and Accessibility Settings"
+          >
+            <span>🎛️ Experience</span>
           </button>
 
           <button
@@ -4895,7 +4974,10 @@ export default function App() {
             coinValue={coinValue}
             currencyMode={currencyMode}
             betAmount={Math.max(currentBet, currentLineBet * 15)}
-            onClose={() => setBigWinAmount(0)}
+            onClose={() => {
+              setBigWinAmount(0);
+              experienceEventManager.emit('exp:celebration_end');
+            }}
             onClaimVipOffer={(wonAmt) => {
               setBigWinAmount(0);
               setVipPromoLastWin(wonAmt || bigWinAmount);
@@ -4951,6 +5033,46 @@ export default function App() {
             coins={goldCoinsRef.current ?? goldCoins}
             sweepsCoins={sweepsCoinsRef.current ?? sweepsCoins}
           />
+        )}
+
+        {/* Experience, Sensory, Accessibility & Voluntary Session Goal Modal */}
+        {experienceModalOpen && (
+          <ExperienceSettingsModal
+            isOpen={experienceModalOpen}
+            onClose={() => setExperienceModalOpen(false)}
+            currencyMode={currencyMode}
+          />
+        )}
+
+        {/* Voluntary Session Goal Natural Stopping Point Banner */}
+        {sessionExpSnap.goalReached && (
+          <div className="exp-goal-banner" role="status" aria-live="polite">
+            <div className="exp-goal-banner-text">
+              <strong>🎯 Session Goal Reached ({sessionExpSnap.spins} Spins)</strong>
+              <span>
+                You set a voluntary goal of {sessionExpSnap.sessionGoalSpins} spins. Take a breather, review your session summary, or continue when ready.
+              </span>
+            </div>
+            <div className="exp-goal-banner-actions">
+              <button
+                type="button"
+                className="exp-pill"
+                onClick={() => {
+                  sessionExperienceManager.acknowledgeGoalAndContinue();
+                  setExperienceModalOpen(true);
+                }}
+              >
+                Session Summary
+              </button>
+              <button
+                type="button"
+                className="exp-pill active"
+                onClick={() => sessionExperienceManager.acknowledgeGoalAndContinue()}
+              >
+                Continue Playing
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Legal & Compliance: Sweepstakes Rules (AMOE), Privacy, Terms — footer-linked */}
