@@ -113,4 +113,94 @@ export class AdminService {
   }
 
   auditTrail(limit) { return this.audit.list(limit); }
+
+  recordCheckoutEvent({ sessionId, userId = null, event, packageId = null, method = null, source = null, elapsedMs = null }) {
+    const allowed = new Set([
+      'store_opened',
+      'package_selected',
+      'payment_method_selected',
+      'auth_prompted',
+      'auth_completed',
+      'intent_created',
+      'payment_submitted',
+      'payment_succeeded',
+      'payment_failed',
+      'payment_expired',
+      'store_closed',
+    ]);
+    if (!allowed.has(String(event))) throw bad('INVALID_EVENT', 'Unsupported analytics event.');
+    const sid = String(sessionId || '').slice(0, 80);
+    if (!sid) throw bad('INVALID_SESSION', 'sessionId is required.');
+    const clean = (v, max = 64) => (v === null || v === undefined ? null : String(v).slice(0, max));
+    const ms = elapsedMs === null || elapsedMs === undefined ? null : Math.max(0, Math.min(86400000, Math.round(Number(elapsedMs) || 0)));
+    this.db.run(
+      'INSERT INTO checkout_events (session_id, user_id, event, package_id, method, source, elapsed_ms, created_at) VALUES (?,?,?,?,?,?,?,?)',
+      sid, userId, String(event), clean(packageId), clean(method), clean(source, 32), ms, new Date().toISOString()
+    );
+    return { recorded: true };
+  }
+
+  checkoutKpis({ days = 30 } = {}) {
+    const windowDays = Math.max(1, Math.min(365, Math.round(Number(days) || 30)));
+    const since = new Date(Date.now() - windowDays * 86400e3).toISOString();
+
+    const eventRows = this.db.all(
+      'SELECT event, COUNT(*) n FROM checkout_events WHERE created_at >= ? GROUP BY event',
+      since
+    );
+    const funnel = Object.fromEntries(eventRows.map((r) => [r.event, r.n]));
+
+    const intents = this.db.all(
+      'SELECT user_id, status, amount_usd_cents, created_at, credited_at FROM payment_intents WHERE created_at >= ?',
+      since
+    );
+    const totalIntents = intents.length;
+    const succeeded = intents.filter((i) => i.status === 'succeeded');
+    const failedOrReview = intents.filter((i) => ['failed', 'review'].includes(i.status));
+    const abandonedOrExpired = intents.filter((i) => ['expired', 'pending', 'created'].includes(i.status));
+
+    const storeOpens = funnel.store_opened || 0;
+    const purchaseConversionRate = storeOpens > 0 ? Number((succeeded.length / storeOpens).toFixed(4)) : 0;
+    const intentConversionRate = totalIntents > 0 ? Number((succeeded.length / totalIntents).toFixed(4)) : 0;
+    const checkoutAbandonmentRate = totalIntents > 0 ? Number((abandonedOrExpired.length / totalIntents).toFixed(4)) : 0;
+    const paymentFailureRate = totalIntents > 0 ? Number((failedOrReview.length / totalIntents).toFixed(4)) : 0;
+    const averagePurchaseValueUsd = succeeded.length > 0
+      ? Number((succeeded.reduce((s, i) => s + i.amount_usd_cents, 0) / succeeded.length / 100).toFixed(2))
+      : 0;
+
+    const byUser = new Map();
+    for (const i of succeeded) byUser.set(i.user_id, (byUser.get(i.user_id) || 0) + 1);
+    const buyers = byUser.size;
+    const repeatBuyers = [...byUser.values()].filter((c) => c >= 2).length;
+    const repeatPurchaseRate = buyers > 0 ? Number((repeatBuyers / buyers).toFixed(4)) : 0;
+
+    const timings = this.db.all(
+      "SELECT elapsed_ms FROM checkout_events WHERE created_at >= ? AND event = 'payment_succeeded' AND elapsed_ms IS NOT NULL ORDER BY elapsed_ms ASC",
+      since
+    ).map((r) => r.elapsed_ms);
+    let medianCheckoutSeconds = null;
+    if (timings.length > 0) {
+      medianCheckoutSeconds = Number((timings[Math.floor(timings.length / 2)] / 1000).toFixed(1));
+    } else if (succeeded.length > 0) {
+      const diffs = succeeded
+        .filter((i) => i.credited_at && i.created_at)
+        .map((i) => Math.max(0, new Date(i.credited_at).getTime() - new Date(i.created_at).getTime()))
+        .sort((a, b) => a - b);
+      if (diffs.length > 0) medianCheckoutSeconds = Number((diffs[Math.floor(diffs.length / 2)] / 1000).toFixed(1));
+    }
+
+    return {
+      windowDays,
+      totalIntents,
+      succeededCount: succeeded.length,
+      purchaseConversionRate,
+      intentConversionRate,
+      checkoutAbandonmentRate,
+      averagePurchaseValueUsd,
+      repeatPurchaseRate,
+      paymentFailureRate,
+      medianCheckoutSeconds,
+      funnel,
+    };
+  }
 }

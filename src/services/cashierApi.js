@@ -47,8 +47,11 @@ async function request(method, path, body, { idempotent = false } = {}) {
 
 export const api = {
   hasSession: () => Boolean(sessionStore.get()),
+  authProviders: () => request('GET', '/api/auth/providers'),
   async register(payload) { const d = await request('POST', '/api/auth/register', payload); sessionStore.set(d.token); return d; },
   async login(payload) { const d = await request('POST', '/api/auth/login', payload); sessionStore.set(d.token); return d; },
+  async loginGoogle(payload) { const d = await request('POST', '/api/auth/google', payload); if (d.token) sessionStore.set(d.token); return d; },
+  async devQuickLogin() { const d = await request('POST', '/api/auth/dev-quick', {}); sessionStore.set(d.token); return d; },
   async logout() { try { await request('POST', '/api/auth/logout', {}); } finally { sessionStore.set(null); } },
   stepUp: (password) => request('POST', '/api/auth/step-up', { password }),
   me: () => request('GET', '/api/me'),
@@ -60,8 +63,10 @@ export const api = {
   packages: () => request('GET', '/api/payments/packages'),
   methods: () => request('GET', '/api/payments/methods'),
   createPayment: (p) => request('POST', '/api/payments/intents', p, { idempotent: true }),
+  chargePayment: (id, sourceId) => request('POST', `/api/payments/intents/${encodeURIComponent(id)}/charge`, { sourceId }),
   payment: (id) => request('GET', `/api/payments/intents/${encodeURIComponent(id)}`),
   payments: () => request('GET', '/api/payments/intents'),
+  trackCheckout: (p) => request('POST', '/api/analytics/checkout', p).catch(() => {}),
 
   redemptionMethods: () => request('GET', '/api/redemptions/methods'),
   destinations: () => request('GET', '/api/redemptions/destinations'),

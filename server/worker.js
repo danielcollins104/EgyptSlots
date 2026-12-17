@@ -6,6 +6,15 @@
  * ephemeral, so serving money routes from here would silently lose balances; they fail closed instead.
  * Point the client at the Node API origin and add that origin to DC_CORS_ORIGINS if you split hosting.
  */
+export class FinanceLedgerDO {
+  fetch() {
+    return new Response(
+      JSON.stringify({ success: false, error: { code: 'API_UNAVAILABLE', message: 'Financial API is not served from this edge deployment.' } }),
+      { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }
+    );
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);

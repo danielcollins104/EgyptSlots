@@ -117,8 +117,14 @@ export class ApiRouter {
     this._r('GET', '/api/health', {}, () => ({ status: 'healthy', version: '4.0.0-ledger' }));
 
     // Auth
+    this._r('GET', '/api/auth/providers', {}, ({ f }) => ({
+      googleClientId: f.config.auth?.googleClientId || null,
+      devQuickLogin: !f.config.isProd,
+    }));
     this._r('POST', '/api/auth/register', { limit: 'auth' }, ({ f, body, ip }) => f.accounts.register(body, ip));
     this._r('POST', '/api/auth/login', { limit: 'auth' }, ({ f, body, ip }) => f.accounts.login(body, ip));
+    this._r('POST', '/api/auth/google', { limit: 'auth' }, ({ f, body, ip }) => f.accounts.loginWithGoogle(body, ip));
+    this._r('POST', '/api/auth/dev-quick', { limit: 'auth' }, ({ f, ip }) => f.accounts.devQuickLogin(ip));
     this._r('POST', '/api/auth/logout', P, ({ f, token }) => { f.accounts.logout(token); return {}; });
     this._r('POST', '/api/auth/step-up', { ...P, limit: 'auth' }, ({ f, token, body }) => f.accounts.stepUp(token, body.password));
     this._r('GET', '/api/me', P, ({ f, user }) => ({ user: f.accounts.publicUser(user), balance: f.accounts.balance(user.id) }));
@@ -153,7 +159,17 @@ export class ApiRouter {
     this._r('GET', '/api/redemptions', P, ({ f, user }) => ({ redemptions: f.redemptions.listForUser(user.id) }));
     this._r('POST', '/api/redemptions/:id/cancel', P, ({ f, user, params }) => ({ redemption: f.redemptions.cancel(user, params.id) }));
 
+    // Checkout analytics (privacy-safe funnel tracking; KPIs restricted to Finance/Admin)
+    this._r('POST', '/api/analytics/checkout', {}, ({ f, body, token }) => {
+      let userId = null;
+      if (token) {
+        try { userId = f.accounts.authenticate(token).user.id; } catch { /* unauthenticated or expired token */ }
+      }
+      return f.admin.recordCheckoutEvent({ ...body, userId });
+    });
+
     // Staff / admin
+    this._r('GET', '/api/admin/analytics/checkout', F, ({ f }) => ({ kpis: f.admin.checkoutKpis({}) }));
     this._r('GET', '/api/admin/purchases', S, ({ f, headers }) => ({ purchases: f.admin.purchases({}) }));
     this._r('GET', '/api/admin/failed-payments', S, ({ f }) => ({ payments: f.admin.failedPayments() }));
     this._r('GET', '/api/admin/redemptions', F, ({ f }) => ({ redemptions: f.admin.redemptionList({}) }));

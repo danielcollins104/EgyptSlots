@@ -69,7 +69,7 @@ const readEnv = (k) => {
   return undefined;
 };
 const envRatio = Number(readEnv('DC_SC_BONUS_PER_USD'));
-export const SC_BONUS_PER_USD = Number.isFinite(envRatio) && readEnv('DC_SC_BONUS_PER_USD') !== '' && readEnv('DC_SC_BONUS_PER_USD') !== undefined ? Math.max(0, envRatio) : 0.25;
+export const SC_BONUS_PER_USD = Number.isFinite(envRatio) && readEnv('DC_SC_BONUS_PER_USD') !== '' && readEnv('DC_SC_BONUS_PER_USD') !== undefined ? Math.max(0, envRatio) : 1.0;
 
 /** Bonus SC for a package price (2dp, rounded down so the free bonus never rounds up past the ratio). */
 export function bonusScForPrice(priceUsd) {
@@ -430,7 +430,7 @@ for (const pkg of [
   ...SWEEPSTAKES_CONFIG.rescuePackages,
 ]) {
   if (!pkg) continue;
-  pkg.freeSweepsCoins = bonusScForPrice(pkg.priceUsd);
+  pkg.freeSweepsCoins = Number(pkg.freeSweepsCoins) > 0 ? Number(pkg.freeSweepsCoins) : bonusScForPrice(pkg.priceUsd);
   if (SC_MARKETING_RE.test(pkg.badge || '')) pkg.badge = pkg.popular ? 'MOST POPULAR' : null;
   if (SC_MARKETING_RE.test(pkg.tagline || '')) pkg.tagline = 'Gold Coins for entertainment — includes free bonus Sweeps Coins';
   if (SC_MARKETING_RE.test(pkg.vipPerk || '')) pkg.vipPerk = null;

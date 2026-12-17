@@ -111,6 +111,10 @@ export function loadConfig(env = process.env, overrides = {}) {
       adjustMaxGc: num(env.DC_ADMIN_ADJUST_MAX_GC, 1000000),
     },
 
+    auth: {
+      googleClientId: env.GOOGLE_CLIENT_ID || env.VITE_GOOGLE_CLIENT_ID || null,
+    },
+
     providers: {
       // 'sandbox' is hard-disabled in production by the registry regardless of this flag.
       enabled: list(env.DC_PAYMENT_PROVIDERS, isProd ? [] : ['sandbox']),

@@ -335,4 +335,17 @@ CREATE TABLE IF NOT EXISTS promo_claims (
   created_at TEXT NOT NULL,
   PRIMARY KEY (user_id, promo_id, period_key)
 );
+
+CREATE TABLE IF NOT EXISTS checkout_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  user_id TEXT,
+  event TEXT NOT NULL,
+  package_id TEXT,
+  method TEXT,
+  source TEXT,
+  elapsed_ms INTEGER,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_checkout_events_created ON checkout_events(created_at);
 `;

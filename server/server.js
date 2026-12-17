@@ -30,13 +30,14 @@ function buildCsp() {
     for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) if (m[1].trim()) hashes.push(h(m[1]));
     for (const m of html.matchAll(/\son(?:load|error|click)="([^"]*)"/gi)) handlerHashes.push(h(m[1]));
   } catch { /* dist not built yet */ }
-  const scriptSrc = ["'self'", "'wasm-unsafe-eval'", ...hashes, ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : [])].join(' ');
+  const scriptSrc = ["'self'", "'wasm-unsafe-eval'", 'https://accounts.google.com/gsi/client', ...hashes, ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : [])].join(' ');
   return [
     "default-src 'self'", `script-src ${scriptSrc}`,
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' data: https://fonts.gstatic.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style", "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: blob:", "media-src 'self' data: blob:", "worker-src 'self' blob:",
     // The browser talks only to this origin (plus an optional split API origin); no third-party RPC/payment calls.
-    `connect-src 'self' ${config.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')}`.trim(),
+    `connect-src 'self' https://accounts.google.com/gsi/ ${config.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')}`.trim(),
+    "frame-src 'self' https://accounts.google.com/gsi/",
     "frame-ancestors 'self'", "base-uri 'self'", "form-action 'self'", "object-src 'none'",
   ].join('; ');
 }

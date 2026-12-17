@@ -112,6 +112,94 @@ export class Accounts {
     return { user: this.publicUser(user), ...this.createSession(user.id, ip, user.role !== 'PLAYER') };
   }
 
+  /**
+   * Google Identity Services (ID token) sign-in.
+   * Verifies the token server-side against Google's tokeninfo endpoint and checks `aud` + `email_verified`.
+   */
+  async loginWithGoogle({ idToken, dob, state }, ip = null, fetchImpl = globalThis.fetch) {
+    const clientId = this.config.auth?.googleClientId;
+    if (!clientId) {
+      throw new AppError(503, 'PROVIDER_DISABLED', 'Google Sign-In is not configured on this server (set GOOGLE_CLIENT_ID).');
+    }
+    const tokenStr = String(idToken || '').trim();
+    if (tokenStr.length < 20) throw bad('INVALID_TOKEN', 'Valid Google ID token is required.');
+
+    const res = await fetchImpl(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(tokenStr)}`);
+    if (!res.ok) throw new AppError(401, 'BAD_CREDENTIALS', 'Google token verification failed.');
+    const info = await res.json();
+    const emailVerified = info.email_verified === true || info.email_verified === 'true';
+    const expMs = Number(info.exp || 0) * 1000;
+    if (info.aud !== clientId || !emailVerified || (expMs && expMs < Date.now())) {
+      throw new AppError(401, 'BAD_CREDENTIALS', 'Google token is invalid or expired.');
+    }
+    const cleanEmail = String(info.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(cleanEmail)) throw bad('INVALID_EMAIL', 'Google account has no valid email.');
+
+    const existing = this.db.get('SELECT * FROM users WHERE email = ?', cleanEmail);
+    if (existing) {
+      if (existing.status === 'closed') throw forbidden('ACCOUNT_CLOSED', 'Account closed.');
+      this.audit.record({ actorId: existing.id, actorRole: existing.role, action: 'LOGIN_GOOGLE', targetType: 'user', targetId: existing.id, ip });
+      return { user: this.publicUser(existing), ...this.createSession(existing.id, ip, existing.role !== 'PLAYER') };
+    }
+
+    // First-time Google player must confirm age (18+) and eligible state before account creation.
+    if (!dob || !state) {
+      return {
+        needsCompliance: true,
+        email: cleanEmail,
+        name: String(info.name || cleanEmail.split('@')[0]).slice(0, 60),
+      };
+    }
+
+    const st = String(state || '').toUpperCase();
+    if (!US_STATES.includes(st)) throw bad('INVALID_STATE', 'A valid US state of residence is required.');
+    if (this.config.compliance.blockedStates.includes(st)) {
+      throw forbidden('RESTRICTED_JURISDICTION', 'Sorry, this service is not available in your state.');
+    }
+    const age = ageFromDob(dob);
+    if (age === null) throw bad('INVALID_DOB', 'Date of birth must be YYYY-MM-DD.');
+    if (age < this.config.compliance.minAge) throw forbidden('UNDERAGE', `You must be at least ${this.config.compliance.minAge}.`);
+
+    const id = newId('usr');
+    const randomPw = crypto.randomBytes(32).toString('hex');
+    this.db.tx(() => {
+      this.db.run(
+        'INSERT INTO users (id,email,password_hash,name,role,dob,state,created_at) VALUES (?,?,?,?,?,?,?,?)',
+        id, cleanEmail, hashPassword(randomPw), String(info.name || cleanEmail.split('@')[0]).slice(0, 60), 'PLAYER', dob, st, nowIso()
+      );
+      this.ledger.createWallet(id);
+      if (this.config.compliance.welcomeGc > 0) {
+        this.ledger.post({ userId: id, type: 'WELCOME_GC', currency: 'GC', amount: this.config.compliance.welcomeGc, idempotencyKey: `welcome:${id}`, refType: 'user', refId: id });
+      }
+    });
+    this.audit.record({ actorId: id, actorRole: 'PLAYER', action: 'USER_REGISTERED_GOOGLE', targetType: 'user', targetId: id, ip });
+    return { user: this.publicUser(this.getUser(id)), ...this.createSession(id, ip) };
+  }
+
+  /** Development-only 1-click player sign-in. Hard-disabled in production. */
+  devQuickLogin(ip = null) {
+    if (this.config.isProd) throw forbidden('DISABLED_IN_PROD', 'Quick guest login is disabled in production.');
+    const email = 'player@oopsiwon.local';
+    let user = this.db.get('SELECT * FROM users WHERE email = ?', email);
+    if (!user) {
+      const id = newId('usr');
+      const pw = crypto.randomBytes(24).toString('hex');
+      this.db.tx(() => {
+        this.db.run(
+          'INSERT INTO users (id,email,password_hash,name,role,dob,state,created_at) VALUES (?,?,?,?,?,?,?,?)',
+          id, email, hashPassword(pw), 'VIP Player', 'PLAYER', '1990-01-01', 'TX', nowIso()
+        );
+        this.ledger.createWallet(id);
+        if (this.config.compliance.welcomeGc > 0) {
+          this.ledger.post({ userId: id, type: 'WELCOME_GC', currency: 'GC', amount: this.config.compliance.welcomeGc, idempotencyKey: `welcome:${id}`, refType: 'user', refId: id });
+        }
+      });
+      user = this.getUser(id);
+    }
+    this.audit.record({ actorId: user.id, actorRole: user.role, action: 'LOGIN_DEV_QUICK', targetType: 'user', targetId: user.id, ip });
+    return { user: this.publicUser(user), ...this.createSession(user.id, ip, false) };
+  }
+
   createSession(userId, ip = null, staff = false) {
     const token = `dcs_${crypto.randomBytes(32).toString('hex')}`;
     const ttl = staff ? 2 * 3600e3 : 12 * 3600e3;

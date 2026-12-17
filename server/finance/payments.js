@@ -43,9 +43,26 @@ export class PaymentService {
   registerProvider(p) { this.providers.set(p.id, p); }
 
   listPackages() {
-    return ALL_PACKAGES().map((p) => ({
-      id: p.id, title: p.tierTitle, priceUsd: p.priceUsd, gc: p.goldCoins, sc: p.freeSweepsCoins, badge: p.badge,
-    }));
+    const tag = (list, category) =>
+      (list || []).map((p) => ({
+        id: p.id,
+        title: p.tierTitle || p.tagline || p.id,
+        priceUsd: p.priceUsd,
+        originalPriceUsd: p.originalPriceUsd || null,
+        gc: p.goldCoins,
+        sc: p.freeSweepsCoins,
+        badge: p.badge || null,
+        tagline: p.tagline || null,
+        savings: p.savings || null,
+        popular: Boolean(p.popular || p.recommended),
+        category,
+      }));
+    return [
+      ...tag(SWEEPSTAKES_CONFIG.storePackages, 'store'),
+      ...(SWEEPSTAKES_CONFIG.featuredRoyalPackage ? tag([SWEEPSTAKES_CONFIG.featuredRoyalPackage], 'store') : []),
+      ...tag(SWEEPSTAKES_CONFIG.highRollerPackages, 'highroller'),
+      ...tag(SWEEPSTAKES_CONFIG.rescuePackages, 'rescue'),
+    ];
   }
 
   listMethods() {
