@@ -1,0 +1,25 @@
+{
+  "name": "ai-service-hub-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "deploy": "npm run build && npx -y wrangler deploy -c wrangler.jsonc",
+    "deploy:fonebotz": "npm run build && npx -y wrangler deploy -c wrangler.fonebotz.jsonc",
+    "deploy:legacy": "npm run build && npx -y wrangler deploy -c wrangler.legacy.jsonc",
+    "deploy:all": "npm run build && npx -y wrangler deploy -c wrangler.jsonc && npx -y wrangler deploy -c wrangler.fonebotz.jsonc && npx -y wrangler deploy -c wrangler.legacy.jsonc",
+    "deploy:pages": "npm run build && cp worker/index.js dist/_worker.js && (cd pages-configs/aiservicehub && npx -y wrangler pages deploy ../../dist --branch=main --commit-dirty=true) && (cd pages-configs/fonebotz && npx -y wrangler pages deploy ../../dist --branch=main --commit-dirty=true) && (cd pages-configs/legacykeepsake && npx -y wrangler pages deploy ../../dist --branch=main --commit-dirty=true)"
+  },
+  "dependencies": {
+    "lucide-react": "^0.460.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.7.0",
+    "vite": "^6.4.5"
+  }
+}

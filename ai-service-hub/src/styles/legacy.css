@@ -1,0 +1,561 @@
+/* Legacy by AI Service Hub LLC — Warm Heirloom Keepsake Aesthetic */
+.lg-app {
+  --lg-cream: #fbf8f3;
+  --lg-cream-2: #f3ede2;
+  --lg-hearth: #1c1917;
+  --lg-hearth-2: #292421;
+  --lg-ink: #26211d;
+  --lg-muted: #5c534a;
+  --lg-gold: #b8863b;
+  --lg-gold-light: #e2bd78;
+  --lg-sage: #4d6254;
+  --lg-border: rgba(38, 33, 29, 0.12);
+
+  background: var(--lg-cream);
+  color: var(--lg-ink);
+  min-height: 100vh;
+}
+
+.lg-container {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+.lg-serif {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+}
+
+/* Header */
+.lg-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: rgba(251, 248, 243, 0.92);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--lg-border);
+}
+
+.lg-header__inner {
+  height: 74px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.lg-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.lg-logo__mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  background: var(--lg-hearth);
+  color: var(--lg-gold-light);
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(184, 134, 59, 0.45);
+}
+
+.lg-logo__word {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: var(--lg-hearth);
+}
+
+.lg-nav {
+  display: none;
+  align-items: center;
+  gap: 1.65rem;
+  font-size: 0.92rem;
+  color: var(--lg-muted);
+}
+
+.lg-nav a:hover {
+  color: var(--lg-hearth);
+}
+
+@media (min-width: 900px) {
+  .lg-nav {
+    display: flex;
+  }
+}
+
+.lg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.78rem 1.45rem;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 0.92rem;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.2s ease, border-color 0.2s ease;
+}
+
+.lg-btn:active {
+  transform: translateY(1px);
+}
+
+.lg-btn--gold {
+  background: var(--lg-gold);
+  color: #ffffff;
+  box-shadow: 0 10px 26px rgba(184, 134, 59, 0.26);
+}
+
+.lg-btn--gold:hover {
+  background: #9f712c;
+}
+
+.lg-btn--hearth {
+  background: var(--lg-hearth);
+  color: #fbf8f3;
+}
+
+.lg-btn--hearth:hover {
+  background: #332c28;
+}
+
+.lg-btn--outline {
+  background: transparent;
+  color: var(--lg-hearth);
+  border-color: rgba(38, 33, 29, 0.26);
+}
+
+.lg-btn--outline:hover {
+  border-color: var(--lg-hearth);
+  background: rgba(38, 33, 29, 0.04);
+}
+
+.lg-btn--sm {
+  padding: 0.54rem 1.05rem;
+  font-size: 0.85rem;
+}
+
+/* Hero */
+.lg-hero {
+  padding: 4.5rem 0 4.75rem;
+  border-bottom: 1px solid var(--lg-border);
+  background:
+    radial-gradient(circle at 82% 18%, rgba(184, 134, 59, 0.14), transparent 46%),
+    radial-gradient(circle at 14% 80%, rgba(77, 98, 84, 0.08), transparent 45%),
+    var(--lg-cream);
+}
+
+.lg-hero__grid {
+  display: grid;
+  gap: 2.75rem;
+  align-items: center;
+}
+
+@media (min-width: 960px) {
+  .lg-hero__grid {
+    grid-template-columns: 1.02fr 0.98fr;
+    gap: 3.5rem;
+  }
+}
+
+.lg-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--lg-gold);
+  font-weight: 500;
+  margin-bottom: 1rem;
+}
+
+.lg-hero__title {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: clamp(2.65rem, 5.2vw, 4.3rem);
+  line-height: 1.04;
+  font-weight: 600;
+  margin: 0 0 1.2rem;
+  color: var(--lg-hearth);
+}
+
+.lg-hero__title em {
+  font-style: italic;
+  color: #8f621e;
+}
+
+.lg-hero__lead {
+  font-size: 1.04rem;
+  color: var(--lg-muted);
+  max-width: 54ch;
+  margin: 0 0 2rem;
+}
+
+.lg-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  margin-bottom: 1.75rem;
+}
+
+.lg-trust-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.15rem;
+  font-size: 0.84rem;
+  color: var(--lg-muted);
+}
+
+.lg-trust-note span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+/* Keepsake Video Frame */
+.lg-keepsake-card {
+  background: var(--lg-hearth);
+  color: #fbf8f3;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid rgba(184, 134, 59, 0.35);
+  box-shadow: 0 28px 65px rgba(28, 25, 23, 0.24);
+}
+
+.lg-keepsake-media {
+  position: relative;
+}
+
+.lg-keepsake-media img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  filter: brightness(0.9);
+}
+
+.lg-keepsake-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgba(28, 25, 23, 0.92) 0%,
+    rgba(28, 25, 23, 0.22) 48%,
+    rgba(28, 25, 23, 0.35) 100%
+  );
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 1.15rem 1.25rem;
+}
+
+.lg-keepsake-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.7rem;
+}
+
+.lg-keepsake-pill {
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  background: rgba(28, 25, 23, 0.72);
+  border: 1px solid rgba(226, 189, 120, 0.45);
+  color: var(--lg-gold-light);
+  backdrop-filter: blur(6px);
+}
+
+.lg-keepsake-caption {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 1.38rem;
+  font-style: italic;
+  line-height: 1.3;
+  color: #fffaf0;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+.lg-keepsake-meta {
+  padding: 1.05rem 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+  color: #d6cbb8;
+  border-top: 1px solid rgba(226, 189, 120, 0.18);
+}
+
+/* Sections */
+.lg-section {
+  padding: 5rem 0;
+  border-bottom: 1px solid var(--lg-border);
+}
+
+.lg-section--cream-2 {
+  background: var(--lg-cream-2);
+}
+
+.lg-section--hearth {
+  background: var(--lg-hearth);
+  color: #fbf8f3;
+  border-bottom-color: rgba(226, 189, 120, 0.18);
+}
+
+.lg-h2 {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: clamp(2.05rem, 3.6vw, 3.1rem);
+  font-weight: 600;
+  line-height: 1.08;
+  margin: 0 0 0.75rem;
+}
+
+.lg-lead {
+  font-size: 1rem;
+  color: var(--lg-muted);
+  max-width: 58ch;
+  margin: 0;
+}
+
+.lg-section--hearth .lg-lead {
+  color: #cbbda6;
+}
+
+/* 4-Step Process */
+.lg-steps-grid {
+  margin-top: 2.5rem;
+  display: grid;
+  gap: 1.25rem;
+}
+
+@media (min-width: 820px) {
+  .lg-steps-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.lg-step-card {
+  background: #ffffff;
+  border: 1px solid var(--lg-border);
+  border-radius: 18px;
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.lg-step-num {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  color: var(--lg-gold);
+  letter-spacing: 0.08em;
+}
+
+.lg-step-card h3 {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 1.48rem;
+  font-weight: 700;
+  line-height: 1.15;
+  margin: 0;
+}
+
+.lg-step-card p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--lg-muted);
+}
+
+/* Interactive Legacy Studio */
+.lg-studio-grid {
+  margin-top: 2.25rem;
+  display: grid;
+  gap: 2rem;
+  align-items: start;
+}
+
+@media (min-width: 960px) {
+  .lg-studio-grid {
+    grid-template-columns: 1.05fr 0.95fr;
+  }
+}
+
+.lg-panel {
+  background: #ffffff;
+  border: 1px solid var(--lg-border);
+  border-radius: 20px;
+  padding: 1.75rem;
+  box-shadow: 0 18px 42px rgba(38, 33, 29, 0.06);
+}
+
+.lg-label {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #3d352e;
+  margin: 1rem 0 0.4rem;
+}
+
+.lg-values-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.lg-value-chip {
+  padding: 0.44rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid rgba(38, 33, 29, 0.18);
+  background: #fbf8f3;
+  color: #4a4139;
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.lg-value-chip.is-active {
+  background: var(--lg-hearth);
+  color: var(--lg-gold-light);
+  border-color: var(--lg-hearth);
+}
+
+.lg-input {
+  width: 100%;
+  padding: 0.74rem 0.95rem;
+  border-radius: 10px;
+  border: 1px solid rgba(38, 33, 29, 0.18);
+  background: #fbf8f3;
+  color: var(--lg-ink);
+  font-size: 0.92rem;
+}
+
+.lg-input:focus-visible {
+  outline: 3px solid var(--lg-gold);
+  outline-offset: 2px;
+  border-color: var(--lg-gold);
+  background: #ffffff;
+}
+
+.lg-preview-card {
+  background: var(--lg-hearth);
+  color: #fbf8f3;
+  border-radius: 20px;
+  padding: 1.75rem;
+  border: 1px solid rgba(226, 189, 120, 0.32);
+  box-shadow: 0 24px 55px rgba(28, 25, 23, 0.22);
+}
+
+.lg-script-box {
+  margin: 1.15rem 0;
+  padding: 1.25rem;
+  border-radius: 14px;
+  background: rgba(255, 250, 240, 0.05);
+  border: 1px solid rgba(226, 189, 120, 0.22);
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 1.32rem;
+  line-height: 1.48;
+  color: #fffaf0;
+}
+
+.lg-timeline {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.65rem;
+  margin-top: 1.15rem;
+}
+
+.lg-timeline-item {
+  padding: 0.7rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 0.78rem;
+  color: #d6cbb8;
+}
+
+.lg-timeline-item strong {
+  display: block;
+  color: var(--lg-gold-light);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  margin-bottom: 0.2rem;
+}
+
+.lg-vault-list {
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid rgba(226, 189, 120, 0.2);
+}
+
+.lg-vault-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  margin-top: 0.55rem;
+  font-size: 0.84rem;
+}
+
+/* Ethics Grid */
+.lg-ethics-grid {
+  margin-top: 2.25rem;
+  display: grid;
+  gap: 1.25rem;
+}
+
+@media (min-width: 820px) {
+  .lg-ethics-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.lg-ethics-card {
+  padding: 1.5rem;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(226, 189, 120, 0.22);
+}
+
+.lg-ethics-card h3 {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 1.45rem;
+  margin: 0.5rem 0 0.45rem;
+  color: #fffaf0;
+}
+
+.lg-ethics-card p {
+  margin: 0;
+  font-size: 0.92rem;
+  color: #cbbda6;
+}
+
+/* Footer */
+.lg-footer {
+  background: #14110f;
+  color: #b7a892;
+  padding: 3rem 0 2.25rem;
+  font-size: 0.88rem;
+}
+
+.lg-footer__inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1.5rem;
+  align-items: center;
+}
+
+.lg-footer a:hover {
+  color: var(--lg-gold-light);
+}

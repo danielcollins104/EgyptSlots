@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef, useCallback } from 'react';
 import PsdGoldNumber from './PsdGoldNumber';
 import { CASINO_BRAND, THEME_COPY } from '../config/slotConfig';
 import { soundEngine } from '../audio/soundEngine';
+import { audioManager } from '../audio/AudioManager';
 import { guardianAcrobatics } from '../plugins/guardianAcrobaticsPlugin';
 import { tactileImpact } from '../plugins/tactileImpactPlugin';
 import { shareOrDownloadBigWinCard } from '../services/bigWinShareCard';
@@ -452,7 +453,7 @@ export default function BigWinPopup({
 
     try {
       soundEngine.playWinCelebration(targetTier);
-      soundEngine.playWin(true);
+      audioManager.rewards.playGoldSparkle();
     } catch (_) {}
 
     const duration = targetTier === 'ultra' ? 3800 : targetTier === 'mega' ? 3000 : 2100;
@@ -482,6 +483,7 @@ export default function BigWinPopup({
         try {
           tactileImpact.onWinCelebration('ultra', { role: 'cabinet' });
           soundEngine.playThunderStrike?.();
+          audioManager.rewards.playMultiplierActivated(10);
         } catch (_) {}
       } else if (liveRatio >= 30 && currentStageTracker === 'big') {
         currentStageTracker = 'mega';
@@ -490,6 +492,7 @@ export default function BigWinPopup({
         try {
           tactileImpact.onWinCelebration('mega', { role: 'cabinet' });
           soundEngine.playSolarFireball?.();
+          audioManager.rewards.playGoldSparkle();
         } catch (_) {}
       }
 
@@ -498,7 +501,7 @@ export default function BigWinPopup({
         setDisplayCoins(current);
         if (now - lastTickTime > 42) {
           lastTickTime = now;
-          soundEngine.playCoinTick(progress);
+          audioManager.rewards.playCoinCollect(progress);
         }
       }
 

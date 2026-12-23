@@ -275,6 +275,7 @@ export const api = {
   quoteWalletCheckout: (p) => request('POST', '/api/crypto-wallet/quote', p),
   checkoutWithWallet: (p) => request('POST', '/api/crypto-wallet/checkout', p, { idempotent: true }),
   onRampOptions: () => request('GET', '/api/onramp/options'),
+  signMoonPayUrl: (p) => request('POST', '/api/onramp/moonpay/sign', p),
   quoteOnRamp: (p) => request('POST', '/api/onramp/quote', p),
   createOnRampOrder: (p) => request('POST', '/api/onramp/orders', p, { idempotent: true }),
   onRampOrders: () => request('GET', '/api/onramp/orders'),

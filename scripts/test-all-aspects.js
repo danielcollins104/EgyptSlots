@@ -42,6 +42,11 @@ import {
   computeAdaptiveMix,
 } from '../src/audio/ambientMusicEngine.js';
 import { spinPhysicalReels, getReelHeights } from '../src/engine/math/ReelStripModel.js';
+import {
+  AnticipationDirector,
+  ANTICIPATION_TIERS,
+  COMFORT_PROFILES,
+} from '../src/engine/anticipation/AnticipationDirector.js';
 import { paymentService } from '../src/services/paymentService.js';
 import { sweepstakesCheckoutController } from '../src/services/sweepstakesCheckoutController.js';
 import { SecurityServer } from '../server/SecurityServer.js';
@@ -1939,6 +1944,143 @@ assert(
     modernAppCssSrc.includes(':is(:autofill, :-webkit-autofill)'),
   'App.css applies native <dialog:modal> scroll containment and non-color :autofill highlight indicator'
 );
+
+// ----------------------------------------------------------------------------
+// EVIDENCE-BASED CAUSAL ANTICIPATION ARCHITECTURE AUDIT
+// ----------------------------------------------------------------------------
+console.log('\n--- Testing Causal Evidence-Based Anticipation Engine ---');
+{
+  const memMap = new Map();
+  const mockStorage = {
+    getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+    setItem: (k, v) => memMap.set(k, String(v)),
+  };
+  const director = new AnticipationDirector({ comfortProfileId: 'cinema', storage: mockStorage });
+
+  // 1. Strict Causality & Scatter Escalation (Tier 2 -> Tier 3 Apex -> Hit)
+  director.beginSpin({ isTurbo: false, activeLinesCount: 15 });
+  const d0 = director.onColumnLanded(0, [{ id: 'bonus_chest', isBonus: true }, { id: 'neon_10' }, { id: 'neon_q' }]);
+  assert(d0.tier === ANTICIPATION_TIERS.FLOW, 'Single scatter on Reel 1 stays in Tier 0 Flow (no premature tease)');
+  const d1 = director.onColumnLanded(1, [{ id: 'neon_k' }, { id: 'bonus_chest', isBonus: true }, { id: 'neon_j' }]);
+  assert(
+    d1.tier === ANTICIPATION_TIERS.SUSPENSE &&
+      d1.reason === 'bonus_scatters' &&
+      d1.visuals.spotlightCol === 2 &&
+      d1.audio.shouldPlayRiser &&
+      d1.audio.riserStage === 1,
+    '2nd scatter on Reel 2 triggers Tier 2 Suspense spotlighting Reel 3 with Stage-1 riser'
+  );
+  const d2 = director.onColumnLanded(2, [{ id: 'neon_10' }, { id: 'neon_j' }, { id: 'neon_q' }]);
+  assert(d2.tier === ANTICIPATION_TIERS.SUSPENSE && d2.visuals.spotlightCol === 3, 'Suspense persists onto Reel 4 after Reel 3 misses');
+  const d3 = director.onColumnLanded(3, [{ id: 'neon_k' }, { id: 'neon_a' }, { id: 'neon_10' }]);
+  assert(
+    d3.tier === ANTICIPATION_TIERS.APEX &&
+      d3.visuals.spotlightCol === 4 &&
+      d3.audio.riserStage === 2 &&
+      d3.visuals.spotlightColor === '#00f0ff',
+    'Surviving to Reel 5 escalates to Tier 3 Apex with electric cyan spotlight and Stage-2 riser'
+  );
+  const d4Hit = director.onColumnLanded(4, [{ id: 'neon_j' }, { id: 'bonus_chest', isBonus: true }, { id: 'neon_a' }]);
+  assert(
+    d4Hit.resolution === 'hit' && director.consecutiveMissedFullTeases === 0,
+    '3rd scatter on Reel 5 resolves as positive RPE hit and resets miss streak'
+  );
+
+  // 2. 4-of-a-Kind High Symbol -> Reel 5 Anticipation
+  director.beginSpin({ isTurbo: false, activeLinesCount: 15 });
+  director.onColumnLanded(0, [{ id: 'neon_10' }, { id: 'high_scarab', tier: 'high' }, { id: 'neon_q' }]);
+  director.onColumnLanded(1, [{ id: 'neon_k' }, { id: 'high_scarab', tier: 'high' }, { id: 'neon_j' }]);
+  const d3oak = director.onColumnLanded(2, [{ id: 'neon_a' }, { id: 'high_scarab', tier: 'high' }, { id: 'neon_10' }]);
+  assert(
+    d3oak.tier === ANTICIPATION_TIERS.AMBIENT_TEASE && d3oak.reason === 'high_line_3oak',
+    '3-of-a-kind high symbol on Reels 1-3 emits Tier 1 ambient tease'
+  );
+  const d4oak = director.onColumnLanded(3, [{ id: 'neon_q' }, { id: 'high_scarab', tier: 'high' }, { id: 'neon_j' }]);
+  assert(
+    d4oak.tier === ANTICIPATION_TIERS.APEX &&
+      d4oak.reason === 'high_line_4oak' &&
+      d4oak.visuals.spotlightCol === 4,
+    '4-of-a-kind high symbol on Reels 1-4 triggers Tier 3 Apex spotlight on Reel 5'
+  );
+  const d5oak = director.onColumnLanded(4, [{ id: 'neon_k' }, { id: 'high_scarab', tier: 'high' }, { id: 'neon_a' }]);
+  assert(d5oak.resolution === 'hit', '5th matching high symbol on Reel 5 resolves as hit');
+
+  // 3. Goal-Gradient Meta-Proximity (Guardian 3/4 & Collector Meter 35/36)
+  director.beginSpin({
+    isTurbo: false,
+    metaContext: { anubisCharge: 3, bastetCharge: 1, bonusMeter: 10, bonusMeterTarget: 36 },
+  });
+  director.onColumnLanded(0, [{ id: 'neon_10' }, { id: 'anubis_scepter', isGuardianAwakener: true }, { id: 'neon_q' }]);
+  const dMeta = director.onColumnLanded(1, [{ id: 'neon_k' }, { id: 'neon_j' }, { id: 'neon_a' }]);
+  assert(
+    dMeta.tier === ANTICIPATION_TIERS.AMBIENT_TEASE && dMeta.reason === 'guardian_apex_proximity',
+    'Guardian 3/4 charge + 1 awakener triggers Tier 1 Goal-Gradient proximity cue'
+  );
+
+  // 4. Anti-Habituation Compression after 3 consecutive missed full teases
+  for (let m = 0; m < 3; m++) {
+    director.beginSpin({ isTurbo: false });
+    director.onColumnLanded(0, [{ id: 'bonus_chest', isBonus: true }, { id: 'neon_10' }, { id: 'neon_q' }]);
+    director.onColumnLanded(1, [{ id: 'bonus_chest', isBonus: true }, { id: 'neon_k' }, { id: 'neon_j' }]);
+    director.onColumnLanded(2, [{ id: 'neon_a' }, { id: 'neon_10' }, { id: 'neon_q' }]);
+    director.onColumnLanded(3, [{ id: 'neon_k' }, { id: 'neon_j' }, { id: 'neon_a' }]);
+    const dMiss = director.onColumnLanded(4, [{ id: 'neon_10' }, { id: 'neon_q' }, { id: 'neon_k' }]);
+    assert(dMiss.resolution === 'miss', `Missed full tease #${m + 1} cleanly emits miss resolution`);
+  }
+  assert(
+    director.getCooldownDurationScale() === 0.75,
+    'Anti-habituation cooldown compresses suspense duration to 0.75x after 3 consecutive misses'
+  );
+
+  // 5. Sensory Comfort Profiles (Calm Flow & Balanced) + Slam Stop Clean Abort
+  director.setComfortProfile('calm');
+  director.beginSpin({ isTurbo: false });
+  director.onColumnLanded(0, [{ id: 'bonus_chest', isBonus: true }, { id: 'neon_10' }, { id: 'neon_q' }]);
+  const dCalm = director.onColumnLanded(1, [{ id: 'bonus_chest', isBonus: true }, { id: 'neon_k' }, { id: 'neon_j' }]);
+  assert(
+    dCalm.tier === ANTICIPATION_TIERS.FLOW &&
+      !dCalm.audio.shouldPlayRiser &&
+      dCalm.visuals.spotlightCol === -1,
+    'Calm Flow comfort profile cleanly suppresses slow-mo, spotlight, and risers'
+  );
+
+  director.setComfortProfile('balanced');
+  assert(COMFORT_PROFILES.balanced.breathScale === 1.0 && COMFORT_PROFILES.balanced.durationScale === 0.65, 'Balanced profile disables breath zoom and trims duration');
+  director.beginSpin({ isTurbo: false });
+  director.onColumnLanded(0, [{ id: 'bonus_chest', isBonus: true }, { id: 'neon_10' }, { id: 'neon_q' }]);
+  director.onColumnLanded(1, [{ id: 'bonus_chest', isBonus: true }, { id: 'neon_k' }, { id: 'neon_j' }]);
+  const abortRes = director.onSlamStop();
+  assert(abortRes.wasSuspense && abortRes.resolution === 'abort', 'Slam Stop cleanly aborts active suspense without counting as a miss');
+
+  // 6. Source Integration Checks (SoundEngine cancellable bus, App.jsx no post-spin riser, RG modal comfort toggle)
+  const soundSrc = fs.readFileSync(path.join(rootDir, 'src/audio/soundEngine.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  const reelSrc = fs.readFileSync(path.join(rootDir, 'src/engine/PhaserReelEngine.jsx'), 'utf8');
+  const rgSrc = fs.readFileSync(path.join(rootDir, 'src/components/ResponsibleGamingModal.jsx'), 'utf8');
+
+  assert(
+    soundSrc.includes('stopAnticipationRiser') &&
+      soundSrc.includes('playAnticipationExhale') &&
+      soundSrc.includes('playAnticipationResolutionBloom') &&
+      soundSrc.includes('playMicroAnticipationShimmer'),
+    'soundEngine.js exposes cancellable anticipation bus, resolution bloom, micro shimmer, and neutral exhale'
+  );
+  assert(
+    reelSrc.includes('anticipationDirector.beginSpin') &&
+      reelSrc.includes('anticipationDirector.onColumnLanded') &&
+      reelSrc.includes('anticipationDirector.onSlamStop'),
+    'PhaserReelEngine.jsx drives reel anticipation strictly causally through AnticipationDirector'
+  );
+  assert(
+    appSrc.includes("soundEngine.stopAnticipationRiser({ resolve: 'miss' })") &&
+      !appSrc.includes('NEAR-MISS! ${nearMiss.description} • GUARDIANS PERCHED IN SUSPENSE'),
+    'App.jsx removes backwards post-spin near-miss riser and resolves cleanly with neutral exhale'
+  );
+  assert(
+    rgSrc.includes('COMFORT_PROFILES') && rgSrc.includes('anticipationDirector.setComfortProfile'),
+    'ResponsibleGamingModal.jsx exposes Cinema / Balanced / Calm Flow sensory comfort selector'
+  );
+}
 
 // ----------------------------------------------------------------------------
 // SUMMARY REPORT

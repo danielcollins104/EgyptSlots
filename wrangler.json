@@ -25,7 +25,7 @@
     "TURNKEY_API_BASE": "https://api.turnkey.com",
     "DC_ONRAMP_PROVIDERS": "moonpay",
     "DC_OFFRAMP_PROVIDERS": "moonpay",
-    "DC_ONRAMP_MIN_USD_CENTS": "2000",
+    "DC_ONRAMP_MIN_USD_CENTS": "2500",
     "MOONPAY_ENVIRONMENT": "sandbox",
     "MOONPAY_REDIRECT_URL": "https://oopsiwon.com/",
     "GOOGLE_CLIENT_IDS": "190214777128-09gd83ltvsgr3enc778ftlbfik498dld.apps.googleusercontent.com"

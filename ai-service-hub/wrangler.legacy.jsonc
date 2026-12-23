@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "legacy",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-08-04",
+  "workers_dev": true,
+  "vars": {
+    "SITE_MODE": "legacy"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "SUBMISSIONS_KV",
+      "id": "9bca68293cd04c09b799d5ff8c766c52"
+    }
+  ],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/", "/fonebotz", "/fonebotz/*", "/legacy", "/legacy/*", "/api/*", "/robots.txt", "/sitemap.xml"]
+  }
+}

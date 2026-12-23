@@ -1,0 +1,310 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-padding-top: 84px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+body {
+  margin: 0;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  line-height: 1.6;
+  overflow-x: hidden;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+input,
+select,
+textarea {
+  font-size: max(1rem, 1em);
+  min-block-size: 48px;
+}
+
+button,
+a.hub-btn,
+a.fb-btn,
+a.lg-btn {
+  min-block-size: 44px;
+}
+
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    min-block-size: 52px;
+  }
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* High-contrast accessible focus ring across all interactive elements */
+:where(a:any-link, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid #e5a93c;
+  outline-offset: 3px;
+}
+
+/* Post-interaction validation styling (:user-invalid / :user-valid) */
+:is(input, select, textarea):is(:user-invalid, .user-invalid-fallback) {
+  border-color: #dc2626 !important;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.16);
+}
+
+:is(input, select, textarea):user-valid {
+  border-color: #15803d;
+}
+
+.field-error {
+  display: none;
+  color: #dc2626;
+  font-size: 0.84rem;
+  margin-top: 0.35rem;
+  font-weight: 500;
+}
+
+:is(input, select, textarea):is(:user-invalid, .user-invalid-fallback) + .field-error {
+  display: block;
+}
+
+/* Canonical visually-hidden utility (opts out on :focus-within for Skip Links) */
+.visually-hidden:where(:not(:focus-within, :active)),
+.sr-only:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 200;
+  padding: 0.75rem 1.25rem;
+  border-radius: 10px;
+  background: #090b10;
+  color: #f8d483;
+  border: 2px solid #e5a93c;
+  font-weight: 700;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+
+/* Honeypot anti-spam field hidden from users and assistive tech */
+.hp-field {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Shared AI Service Hub Network Bar */
+.network-bar {
+  width: 100%;
+  font-size: 0.78rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: #07090e;
+  color: #a1a9bc;
+  position: relative;
+  z-index: 60;
+}
+
+.network-bar--light {
+  background: #0f172a;
+  border-bottom-color: rgba(255, 255, 255, 0.1);
+  color: #cbd5e1;
+}
+
+.network-bar--warm {
+  background: #171412;
+  border-bottom-color: rgba(184, 134, 59, 0.22);
+  color: #cbbda6;
+}
+
+.network-bar__inner {
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: 0.45rem 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.network-bar__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #e5a93c;
+  font-weight: 500;
+  min-block-size: 32px;
+}
+
+.network-bar__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #2dd4bf;
+  box-shadow: 0 0 8px rgba(45, 212, 191, 0.8);
+}
+
+.network-bar__links {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.network-bar__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.65rem;
+  min-block-size: 32px;
+  border-radius: 999px;
+  transition: background 0.18s ease, color 0.18s ease;
+  font-weight: 500;
+}
+
+.network-bar__link:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.network-bar__link--active {
+  background: rgba(229, 169, 60, 0.16);
+  color: #f8d483;
+  border: 1px solid rgba(229, 169, 60, 0.35);
+}
+
+.network-bar__domain {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  opacity: 0.72;
+  display: none;
+}
+
+@media (min-width: 960px) {
+  .network-bar__domain {
+    display: inline;
+  }
+}
+
+/* Native <dialog closedby="any"> Legal & Policy Modal */
+dialog.site-dialog {
+  width: min(640px, calc(100vw - 2rem));
+  max-height: calc(100dvh - 3rem);
+  padding: 0;
+  border: 1px solid rgba(229, 169, 60, 0.35);
+  border-radius: 18px;
+  background: #111520;
+  color: #f3f5f9;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+  overflow: auto;
+}
+
+dialog.site-dialog::backdrop {
+  background: rgba(6, 8, 12, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.site-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.25rem 1.5rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.site-dialog__header h2 {
+  margin: 0;
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 1.25rem;
+}
+
+.site-dialog__close {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 0.45rem 0.85rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.site-dialog__close:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.site-dialog__body {
+  padding: 1.4rem 1.5rem 1.65rem;
+  font-size: 0.93rem;
+  color: #cbd5e1;
+  display: grid;
+  gap: 0.95rem;
+}
+
+.site-dialog__body h3 {
+  margin: 0.35rem 0 0;
+  color: #f8d483;
+  font-size: 1rem;
+}
+
+.site-dialog__body p {
+  margin: 0;
+}
+
+.footer-legal-btn {
+  background: transparent;
+  border: none;
+  color: inherit;
+  padding: 0.25rem 0;
+  min-block-size: 36px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: inherit;
+}
+
+.footer-legal-btn:hover {
+  color: #e5a93c;
+}

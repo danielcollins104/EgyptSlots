@@ -1,6 +1,8 @@
 import React, { useEffect, useState, useRef, memo } from 'react';
 import PsdGoldNumber from './PsdGoldNumber';
 import { soundEngine } from '../audio/soundEngine';
+import { audioManager } from '../audio/AudioManager';
+import { classifyRewardTier, REWARD_TIERS } from '../audio/RewardAudioController';
 import { smoothPerformance } from '../plugins/smoothPerformancePlugin';
 import { Sparkles, Trophy, Gem, Crown, Flame, Zap, Award } from 'lucide-react';
 
@@ -62,9 +64,16 @@ const WinCelebrationSplash = memo(function WinCelebrationSplash({
     // Show celebration plaque strictly once for this spin
     setVisible(true);
 
-    // Play win celebration sound and haptics EXACTLY ONCE
+    // Play win celebration sound strictly aligned with actual net result (anti-LDW)
     try {
-      soundEngine.playWinCelebration(tier);
+      const rewardClass = classifyRewardTier({ wager: betAmount, payout: winAmount, isJackpot: false });
+      if (rewardClass.tier === REWARD_TIERS.PARTIAL_RETURN) {
+        audioManager.sfx.play('outcomePartialReturn', { volume: 0.72 });
+      } else if (rewardClass.tier === REWARD_TIERS.BREAK_EVEN) {
+        audioManager.sfx.play('outcomeBreakEven', { volume: 0.78 });
+      } else if (rewardClass.isNetWin) {
+        soundEngine.playWinCelebration(tier);
+      }
     } catch (_) {}
 
     // Roll up counter animation (tuned for flow state: snappier on micro/mini hits, grand on mega/ultra hits)
@@ -93,7 +102,7 @@ const WinCelebrationSplash = memo(function WinCelebrationSplash({
         lastRendered = current;
         lastCommitTime = now;
         setDisplayAmount(current);
-        soundEngine.playCoinTick(progress);
+        audioManager.rewards.playCoinCollect(progress);
       }
 
       if (progress < 1) {

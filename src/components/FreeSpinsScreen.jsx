@@ -16,6 +16,7 @@ import {
   THEME_ASSETS,
 } from '../config/slotConfig';
 import { soundEngine } from '../audio/soundEngine';
+import { audioManager } from '../audio/AudioManager';
 import { api } from '../services/cashierApi';
 import PsdGoldNumber from './PsdGoldNumber';
 import WinCelebrationSplash from './WinCelebrationSplash';
@@ -299,6 +300,7 @@ export default function FreeSpinsScreen({
     setExplodingCells(new Set());
     setCascadedCells(new Set());
     soundEngine.playSpinStart();
+    audioManager.spin.onSpinInitiated({ isTurbo: turboBonusRef.current || isBlacklightSession });
 
     spinsLeftRef.current = Math.max(0, serverSpins.length - (frameIdx + 1));
     setSpinsRemaining(spinsLeftRef.current);
@@ -320,6 +322,7 @@ export default function FreeSpinsScreen({
     stopDelays.forEach((delay, colIdx) => {
       const stopTm = setTimeout(() => {
         if (isCompletedRef.current) return;
+      audioManager.spin.onAllReelsStopped();
         setCurrentGrid((prev) => {
           const updated = [...prev];
           updated[colIdx] = nextGrid[colIdx];
@@ -341,6 +344,7 @@ export default function FreeSpinsScreen({
         const hasSpecial = nextGrid[colIdx]?.some((s) => s.isWild || s.isScatter);
         try {
           soundEngine.playReelStop(colIdx, hasSpecial);
+          audioManager.spin.onReelStopped(colIdx, { hasSpecial });
         } catch (_) {}
 
         const bounceTm = setTimeout(() => {
@@ -358,6 +362,7 @@ export default function FreeSpinsScreen({
     // Display the server-verified wins after all 5 reels have landed
     const evalTm = setTimeout(() => {
       if (isCompletedRef.current) return;
+      audioManager.spin.onAllReelsStopped();
 
       if (triggeredSubBonus) {
         setSubBonusEvent(triggeredSubBonus);
@@ -421,6 +426,7 @@ export default function FreeSpinsScreen({
         const popId = Date.now();
         const winPopRevealTm = setTimeout(() => {
           if (isCompletedRef.current) return;
+      audioManager.spin.onAllReelsStopped();
           setSpinWinPop({
             id: popId,
             amount: wonAmount,
@@ -428,17 +434,24 @@ export default function FreeSpinsScreen({
             isBig: wonAmount >= betAmount * 5,
           });
           soundEngine.playWinCelebration(wonAmount >= betAmount * 5 ? 'big' : 'standard');
+          audioManager.rewards.playOutcome({
+            wager: 0,
+            payout: wonAmount,
+            isJackpot: false,
+          });
         }, isFast ? 320 : 480);
         spinTimeoutsRef.current.push(winPopRevealTm);
 
         const explodeTm = setTimeout(() => {
           if (isCompletedRef.current) return;
+      audioManager.spin.onAllReelsStopped();
           setExplodingCells(new Set(winCoordSet));
           try {
             soundEngine.playSolarFireball?.();
           } catch (_) {}
           const clearExTm = setTimeout(() => {
             if (isCompletedRef.current) return;
+      audioManager.spin.onAllReelsStopped();
             setExplodingCells(new Set());
             setCascadedCells(new Set(winCoordSet));
           }, isFast ? 180 : 260);
@@ -460,6 +473,7 @@ export default function FreeSpinsScreen({
         totalAwardedRef.current = serverSpins.length;
         setTotalSpinsAwarded(serverSpins.length);
         soundEngine.playBonusTrigger();
+        audioManager.rewards.playMultiplierActivated(retriggeredSpins);
         setRetriggerBanner(`☀️ ${scatterCount}× SUN GOD RA SCATTERS! +${retriggeredSpins} EXTRA FREE SPINS!`);
       }
 
@@ -475,6 +489,7 @@ export default function FreeSpinsScreen({
         const doneTm = setTimeout(() => {
           setIsCompleted(true);
           soundEngine.playWin(true);
+          audioManager.rewards.playSpecialEventCompleted();
         }, isFast ? 700 : 950);
         spinTimeoutsRef.current.push(doneTm);
       } else {

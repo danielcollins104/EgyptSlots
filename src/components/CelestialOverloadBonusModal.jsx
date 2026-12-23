@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Zap, Flame, Sparkles, Trophy, Shield, Swords } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
+import { audioManager } from '../audio/AudioManager';
 import { api } from '../services/cashierApi';
 import PsdGoldNumber from './PsdGoldNumber';
 
@@ -189,8 +190,13 @@ export default function CelestialOverloadBonusModal({
             win: wonAmt,
           });
           setTimeout(() => setStrikeAnim(null), 700);
-          if (strike.isCrit) soundEngine.playBonusTrigger?.();
-          else soundEngine.playCoinTick?.(1);
+          if (strike.isCrit) {
+            soundEngine.playBonusTrigger?.();
+            audioManager.rewards.playMultiplierActivated(2);
+          } else {
+            soundEngine.playCoinTick?.(1);
+            audioManager.rewards.playCoinCollect(0.7);
+          }
 
           const tid = Date.now() + Math.random();
           setFloatingToasts((prev) => [
@@ -207,6 +213,7 @@ export default function CelestialOverloadBonusModal({
 
         if (st.completed) {
           soundEngine.playWinCelebration?.('epic');
+          audioManager.bonus.playFeatureCue('boss_defeat');
         }
       } catch (e) {
         setErrorMsg(e?.message || 'Strike failed.');

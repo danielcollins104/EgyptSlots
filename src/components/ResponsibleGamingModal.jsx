@@ -4,6 +4,10 @@ import { X, ShieldAlert, Clock, DollarSign, CheckCircle2, AlertTriangle, HeartHa
 import { paymentService } from '../services/paymentService';
 import { api } from '../services/cashierApi';
 import { CASINO_BRAND } from '../config/slotConfig';
+import {
+  anticipationDirector,
+  COMFORT_PROFILES,
+} from '../engine/anticipation/AnticipationDirector';
 
 export default function ResponsibleGamingModal({
   isOpen,
@@ -17,6 +21,9 @@ export default function ResponsibleGamingModal({
   const [maxBetScInput, setMaxBetScInput] = useState('');
   const [maxBetGcInput, setMaxBetGcInput] = useState('');
   const [realityCheckMinutes, setRealityCheckMinutes] = useState(0);
+  const [comfortProfileId, setComfortProfileId] = useState(
+    () => anticipationDirector.getComfortProfile().id
+  );
   const [feedbackMsg, setFeedbackMsg] = useState('');
 
   useEffect(() => {
@@ -29,6 +36,7 @@ export default function ResponsibleGamingModal({
       setMaxBetScInput(freshRg.maxSpinBetSC > 0 ? String(freshRg.maxSpinBetSC) : '');
       setMaxBetGcInput(freshRg.maxSpinBetGC > 0 ? String(freshRg.maxSpinBetGC) : '');
       setRealityCheckMinutes(Number(freshRg.realityCheckMinutes) || 0);
+      setComfortProfileId(anticipationDirector.getComfortProfile().id);
       setFeedbackMsg('');
       if (api.hasSession()) {
         api.getRgLimits().then((res) => {
@@ -253,6 +261,27 @@ export default function ResponsibleGamingModal({
                       onClick={() => setRealityCheckMinutes(opt.val)}
                     >
                       {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pf-seed-field">
+                <label>Reel Anticipation &amp; Sensory Comfort</label>
+                <div className="rg-pill-row">
+                  {Object.values(COMFORT_PROFILES).map((prof) => (
+                    <button
+                      key={prof.id}
+                      type="button"
+                      className={`sc-payout-pill ${comfortProfileId === prof.id ? 'active' : ''}`}
+                      title={prof.description}
+                      onClick={() => {
+                        anticipationDirector.setComfortProfile(prof.id);
+                        setComfortProfileId(prof.id);
+                        setFeedbackMsg(`Sensory Comfort set to ${prof.label}: ${prof.description}`);
+                      }}
+                    >
+                      {prof.label}
                     </button>
                   ))}
                 </div>

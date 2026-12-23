@@ -48,23 +48,25 @@ export function buildCsp(cfg = config) {
   const nmiWalletHosts = hasNmi ? [nmiOrigin, 'https://pay.google.com', 'https://applepay.cdn-apple.com'] : [];
   const rampFrames = [
     ...(hasCoinbaseRamp ? ['https://pay.coinbase.com'] : []),
-    ...(hasMoonPayRamp ? (mpProd ? ['https://buy.moonpay.com', 'https://sell.moonpay.com'] : ['https://buy-sandbox.moonpay.com', 'https://sell-sandbox.moonpay.com']) : []),
+    ...(hasMoonPayRamp ? (mpProd ? ['https://buy.moonpay.com', 'https://sell.moonpay.com'] : ['https://buy-sandbox.moonpay.com', 'https://sell-sandbox.moonpay.com', 'https://buy.moonpay.com', 'https://sell.moonpay.com']) : []),
     ...nmiWalletHosts,
   ].join(' ');
   const scriptSrc = [
     "'self'",
     "'wasm-unsafe-eval'",
     ...(hasGoogle ? ['https://accounts.google.com/gsi/client'] : []),
+    ...(hasMoonPayRamp ? ['https://static.moonpay.com'] : []),
     ...nmiWalletHosts,
     ...hashes,
     ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : []),
   ].join(' ');
   const imgSrc = ["'self'", 'data:', 'blob:', ...(hasGoogle ? ['https://*.googleusercontent.com'] : [])].join(' ');
+  const mpConnect = hasMoonPayRamp ? 'https://api.moonpay.com https://static.moonpay.com' : '';
   return [
     "default-src 'self'", `script-src ${scriptSrc}`,
     `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com ${gsi ? 'https://accounts.google.com/gsi/style' : ''}`.trim(), "font-src 'self' data: https://fonts.gstatic.com",
     `img-src ${imgSrc}`, "media-src 'self' data: blob:", "worker-src 'self' blob:",
-    `connect-src 'self' ${cfg.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')} ${gsi} ${rampFrames}`.replace(/\s+/g, ' ').trim(),
+    `connect-src 'self' ${cfg.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')} ${gsi} ${rampFrames} ${mpConnect}`.replace(/\s+/g, ' ').trim(),
     `frame-src 'self' ${gsi} ${rampFrames}`.replace(/\s+/g, ' ').trim(),
     "frame-ancestors 'self'", "base-uri 'self'", "form-action 'self'", "object-src 'none'",
   ].join('; ');

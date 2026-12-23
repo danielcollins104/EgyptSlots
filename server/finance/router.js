@@ -386,6 +386,7 @@ export class FinanceApiRouter {
 
     // Fiat-to-Crypto On-Ramp (Buy Crypto inside the casino) & Crypto-to-Fiat Off-Ramp (Cash Out to Bank/Card)
     this._r('GET', '/api/onramp/options', {}, ({ f }) => ({ options: f.onOffRamp.getOptions() }));
+    this._r('POST', '/api/onramp/moonpay/sign', P, ({ f, user, body }) => f.onOffRamp.signMoonPayOverlayUrl(user, body || {}));
     this._r('POST', '/api/onramp/quote', P, ({ f, body }) => ({ quote: f.onOffRamp.quoteBuy(body || {}) }));
     this._r('POST', '/api/onramp/orders', P, async ({ f, user, body, idem, geo, ip }) =>
       f.onOffRamp.createOnRampOrder(user, { ...body, idempotencyKey: idem }, { geo, ip })

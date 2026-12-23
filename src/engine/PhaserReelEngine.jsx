@@ -2,8 +2,10 @@ import React, { useEffect, useRef, useImperativeHandle, forwardRef, memo } from 
 import gsap from 'gsap';
 import { SYMBOLS, THEME_ASSETS, GUARDIANS, PAYLINES } from '../config/slotConfig';
 import { REEL_STRIPS } from './math/ReelStripModel';
+import { anticipationDirector, ANTICIPATION_TIERS } from './anticipation/AnticipationDirector';
 import { soundEngine } from '../audio/soundEngine';
 import { ambientMusicEngine } from '../audio/ambientMusicEngine';
+import { audioManager } from '../audio/AudioManager';
 import {
   smoothPerformance,
   yieldToMain,
@@ -820,8 +822,8 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     instantStop: () => {
       engineRef.current?.instantStop?.();
     },
-    startSpin: (targetGrid, targetExpanded, isTurbo = false) => {
-      engineRef.current?.startSpin?.(targetGrid, targetExpanded, isTurbo);
+    startSpin: (targetGrid, targetExpanded, isTurbo = false, spinMeta = null) => {
+      engineRef.current?.startSpin?.(targetGrid, targetExpanded, isTurbo, spinMeta);
     },
     triggerTileCascade: (cellsToExplode, newGrid, rowDropFromByCol, onCascadeComplete) => {
       engineRef.current?.triggerTileCascade?.(
@@ -1012,6 +1014,29 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     let activeCascade = null;
     const sprites = GLOBAL_SPRITE_CACHE;
     let isDisposed = false;
+
+    // Strictly causal live anticipation visuals (ONLY activated after prerequisite left columns land)
+    const activeAnticipation = {
+      tier: ANTICIPATION_TIERS.FLOW,
+      spotlightCol: -1,
+      spotlightColor: '#ffd700',
+      dimAlpha: 0,
+      targetBreathScale: 1.0,
+      currentBreathScale: 1.0,
+      shouldPlayTicks: false,
+      focusCellKeys: new Set(),
+      reason: null,
+    };
+
+    const clearActiveAnticipation = () => {
+      activeAnticipation.tier = ANTICIPATION_TIERS.FLOW;
+      activeAnticipation.spotlightCol = -1;
+      activeAnticipation.dimAlpha = 0;
+      activeAnticipation.targetBreathScale = 1.0;
+      activeAnticipation.shouldPlayTicks = false;
+      activeAnticipation.focusCellKeys.clear();
+      activeAnticipation.reason = null;
+    };
 
     const spawnParticles = (x, y, count = 18, colorHex = '#ffd700') => {
       const maxPerBurst = smoothPerformance.getProfile().maxParticles || 18;
@@ -1545,9 +1570,11 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           row: slamRow >= 0 ? slamRow : 1,
         });
         soundEngine.playSpecialTileSlam(reel.colIndex, hitOrder);
+        audioManager.spin.onReelStopped(reel.colIndex, { hasSpecial: true, hasSpecialSlam: true, hitOrder });
       } else {
         tactileImpact.onReelStop(reel.colIndex, hasSpecial, { isTurbo: reel.isTurbo });
         soundEngine.playReelStop(reel.colIndex, hasSpecial);
+        audioManager.spin.onReelStopped(reel.colIndex, { hasSpecial, hasSpecialSlam: false, hitOrder: 1 });
       }
       if (hasSpecial) {
         spawnParticles(
@@ -1617,13 +1644,105 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         }
       }
 
+      // Strictly Causal Anticipation Evaluation (GLI-11 / UKGC safe):
+      // Evaluates ONLY the already-landed columns 0..colIndex + public pre-spin meta state.
+      const directive = anticipationDirector.onColumnLanded(reel.colIndex, reel.targetSymbols);
+
+      if (directive.resolution === 'hit') {
+        soundEngine.stopAnticipationRiser({ resolve: 'hit' });
+        clearActiveAnticipation();
+        isDirty = true;
+      } else if (directive.resolution === 'miss') {
+        soundEngine.stopAnticipationRiser({ resolve: 'miss' });
+        ambientMusicEngine.clearSuspense?.();
+        clearActiveAnticipation();
+        isDirty = true;
+      } else if (directive.tier > ANTICIPATION_TIERS.FLOW && directive.nextCol !== null) {
+        const nextReel = reels[directive.nextCol];
+        const canArmNext =
+          nextReel &&
+          (nextReel.state === 'DELAY' ||
+            nextReel.state === 'WINDUP' ||
+            nextReel.state === 'ACCEL' ||
+            nextReel.state === 'CRUISE');
+
+        if (canArmNext && directive.reelPhysics) {
+          const prevBrakeEst =
+            (nextReel.brakePow * ((nextReel.decelSymbols + 0.5) * ROW_H + nextReel.overshootPx)) /
+            Math.max(800, nextReel.cruiseVel);
+          const phys = directive.reelPhysics;
+          nextReel.anticipation = true;
+          nextReel.suspenseDur = phys.suspenseDur;
+          nextReel.suspensePeakVel = phys.suspensePeakVel;
+          nextReel.decelSymbols = phys.decelSymbols;
+          nextReel.brakePow = phys.brakePow;
+
+          const newBrakeEst =
+            (nextReel.brakePow * ((nextReel.decelSymbols + 0.5) * ROW_H + nextReel.overshootPx)) /
+            Math.max(800, nextReel.suspensePeakVel);
+
+          // Ensure smooth entry into SUSPENSE_CRUISE if nextReel was about to brake
+          if (nextReel.state === 'CRUISE') {
+            const remCruise = nextReel.cruiseDur - nextReel.phaseTime;
+            if (remCruise < 0.05) {
+              nextReel.cruiseDur = nextReel.phaseTime + 0.05;
+            }
+          }
+
+          // Preserve strict left-to-right stop ordering for all subsequent columns
+          const extraOrderSec = Math.max(0.16, phys.suspenseDur + Math.max(0, newBrakeEst - prevBrakeEst));
+          for (let k = directive.nextCol + 1; k < COLS; k++) {
+            const laterReel = reels[k];
+            if (
+              laterReel &&
+              (laterReel.state === 'DELAY' ||
+                laterReel.state === 'WINDUP' ||
+                laterReel.state === 'ACCEL' ||
+                laterReel.state === 'CRUISE')
+            ) {
+              laterReel.cruiseDur += extraOrderSec;
+            }
+          }
+
+          // Fire single authoritative, cancellable audio cue synchronized to the actual reel duration
+          const totalSuspenseSec = phys.suspenseDur + newBrakeEst;
+          if (directive.audio.shouldPlayRiser) {
+            nextReel.suspenseRiserPlayed = true;
+            soundEngine.playAnticipationRiser(totalSuspenseSec + 0.1, directive.audio.riserStage);
+            ambientMusicEngine.setSuspense?.(
+              directive.audio.ambientSuspenseLevel,
+              Math.round(totalSuspenseSec * 1000 + 350)
+            );
+          } else if (directive.audio.shouldPlayMicroShimmer) {
+            soundEngine.playMicroAnticipationShimmer();
+            ambientMusicEngine.setSuspense?.(directive.audio.ambientSuspenseLevel, 950);
+          }
+        }
+
+        activeAnticipation.tier = directive.tier;
+        activeAnticipation.spotlightCol = directive.visuals.spotlightCol;
+        activeAnticipation.spotlightColor = directive.visuals.spotlightColor;
+        activeAnticipation.dimAlpha = directive.visuals.dimAlpha;
+        activeAnticipation.targetBreathScale = directive.visuals.breathScale;
+        activeAnticipation.shouldPlayTicks = directive.audio.shouldPlayTicks;
+        activeAnticipation.reason = directive.reason;
+        activeAnticipation.focusCellKeys.clear();
+        directive.focusCells.forEach(([fc, fr]) => {
+          activeAnticipation.focusCellKeys.add(`${fc}-${fr}`);
+        });
+        isDirty = true;
+      } else if (reel.colIndex === COLS - 1) {
+        clearActiveAnticipation();
+      }
+
       if (callbacksRef.current.onColumnStop) {
         callbacksRef.current.onColumnStop(
           reel.colIndex,
           reel.willExpand,
           reel.targetSymbols,
           rareTileHit,
-          hasSpecialSlam
+          hasSpecialSlam,
+          directive
         );
       }
     };
@@ -1664,18 +1783,30 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       }
 
       if (reels.every((r) => r.state === 'IDLE')) {
+        clearActiveAnticipation();
+        activeAnticipation.currentBreathScale = 1.0;
+        audioManager.spin.onAllReelsStopped();
         if (callbacksRef.current.onSpinComplete) {
           callbacksRef.current.onSpinComplete();
         }
       }
     };
 
-    // Spin Controller with Turbo Flow Mode & 3-Tile Guardian Illumination Suspense support
-    const startSpin = (targetGrid, targetExpanded, isTurbo = false) => {
+    // Spin Controller with Turbo Flow Mode & Strictly Causal Anticipation Director
+    const startSpin = (targetGrid, targetExpanded, isTurbo = false, spinMeta = null) => {
       isDirty = true;
       lastTime = performance.now();
       linesPreviewRef.current.bornAt = 0;
       illuminatedTiles.length = 0;
+      soundEngine.stopAnticipationRiser({ resolve: 'abort' });
+      audioManager.spin.onSpinInitiated({ isTurbo });
+      clearActiveAnticipation();
+      activeAnticipation.currentBreathScale = 1.0;
+      anticipationDirector.beginSpin({
+        isTurbo,
+        activeLinesCount: linesPreviewRef.current.selectedLines || 15,
+        metaContext: spinMeta || {},
+      });
       if (activeCascade) {
         activeCascade.tweens?.forEach((t) => t.kill());
         activeCascade.timers?.forEach((id) => clearTimeout(id));
@@ -1721,7 +1852,6 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         reel.tweens = [];
       });
 
-      let specialCountSoFar = 0;
       let prevPlannedStopSec = 0;
 
       reels.forEach((reel, c) => {
@@ -1751,11 +1881,8 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         reel.didNotifyStop = false;
         reel.suspenseTickStep = 0;
         reel.suspenseRiserPlayed = false;
-        reel.anticipation = specialCountSoFar >= 2 && c >= 2 && !isTurbo;
-
-        if (willExpand || Boolean(plannedRare) || targetCol.some((s) => s?.isBonus)) {
-          specialCountSoFar++;
-        }
+        // Strictly causal: anticipation starts FALSE and is armed dynamically ONLY after left columns land!
+        reel.anticipation = false;
 
         // Light, airy, effortless Vegas drum timing:
         // - Fast, nimble launch (65ms pullback + 95ms ramp) with brisk 3150 px/s cruise (~18.5 sym/s)
@@ -1769,28 +1896,21 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         reel.overshootPx = hasSpecialSlam ? (isTurbo ? 14 : 22) : (isTurbo ? 7 : 12);
         reel.settleDur = hasSpecialSlam ? (isTurbo ? 0.11 : 0.16) : (isTurbo ? 0.08 : 0.11);
 
-        if (reel.anticipation) {
-          reel.suspensePeakVel = c === 4 ? 3750 : 3500;
-          reel.decelSymbols = c === 4 ? 6 : 5;
-          reel.brakePow = c === 4 ? 2.65 : 1.85;
-          reel.suspenseDur = c === 4 ? 0.78 : 0.42;
-        } else {
-          reel.suspensePeakVel = reel.cruiseVel;
-          reel.decelSymbols = 3;
-          reel.brakePow = isTurbo ? 1.25 : (hasSpecialSlam ? 1.28 : 1.32);
-          reel.suspenseDur = 0;
-        }
+        reel.suspensePeakVel = reel.cruiseVel;
+        reel.decelSymbols = 3;
+        reel.brakePow = isTurbo ? 1.25 : (hasSpecialSlam ? 1.28 : 1.32);
+        reel.suspenseDur = 0;
 
         const baseCruiseDur = isTurbo ? 0.22 + c * 0.065 : 0.62 + c * 0.20;
         const estBrakeDur =
           (reel.brakePow * ((reel.decelSymbols + 0.5) * ROW_H + reel.overshootPx)) /
-          Math.max(800, reel.anticipation ? reel.suspensePeakVel : reel.cruiseVel);
+          Math.max(800, reel.cruiseVel);
 
-        // Guarantee strict left-to-right stop ordering even when multiple columns enter anticipation
+        // Guarantee strict left-to-right stop ordering across columns
         const minImpactSec =
-          c === 0 ? 0 : prevPlannedStopSec + (isTurbo ? 0.08 : (reel.anticipation ? 0.38 : 0.21));
+          c === 0 ? 0 : prevPlannedStopSec + (isTurbo ? 0.08 : 0.21);
         const baseImpactSec =
-          reel.delayDur + reel.windupDur + reel.accelDur + baseCruiseDur + reel.suspenseDur + estBrakeDur;
+          reel.delayDur + reel.windupDur + reel.accelDur + baseCruiseDur + estBrakeDur;
         const extraToKeepOrder = Math.max(0, minImpactSec - baseImpactSec);
 
         reel.cruiseDur = baseCruiseDur + extraToKeepOrder;
@@ -1805,6 +1925,11 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     const instantStop = () => {
       const isAnySpinning = reels.some((r) => r.state !== 'IDLE');
       if (!isAnySpinning) return;
+      anticipationDirector.onSlamStop();
+      soundEngine.stopAnticipationRiser({ resolve: 'abort' });
+      ambientMusicEngine.clearSuspense?.();
+      clearActiveAnticipation();
+      activeAnticipation.currentBreathScale = 1.0;
       tactileImpact.clearHitstop();
       isDirty = true;
 
@@ -1836,6 +1961,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
 
       tactileImpact.onSlamStop({ isTurbo: true });
       soundEngine.playSlamStop();
+      audioManager.spin.onSlamStop();
 
       if (callbacksRef.current.onSlamStop) {
         callbacksRef.current.onSlamStop();
@@ -2109,13 +2235,30 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
 
       ctx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
 
-      // Apply micro-hitstop focal scale-punch during 45–65ms heavy impact freeze-frames
+      // Smooth subtle breathing zoom toward the active causal spotlight reel (Cinema mode, non-lite GPU)
+      const breathLerp = Math.min(1, dt * 6.5);
+      const perfTierNow = smoothPerformance.getTier();
+      const desiredBreath =
+        perfTierNow === 'lite' || isHitstopFrozen ? 1.0 : activeAnticipation.targetBreathScale;
+      activeAnticipation.currentBreathScale +=
+        (desiredBreath - activeAnticipation.currentBreathScale) * breathLerp;
+      const useBreathZoom = !isHitstopFrozen && activeAnticipation.currentBreathScale > 1.0008;
+
+      // Apply micro-hitstop focal scale-punch OR subtle anticipation breathing zoom
       if (isHitstopFrozen && hitstopSample.scalePunch > 1.001) {
         const fx = hitstopSample.focalX * GAME_W;
         const fy = hitstopSample.focalY * GAME_H;
         ctx.save();
         ctx.translate(fx, fy);
         ctx.scale(hitstopSample.scalePunch, hitstopSample.scalePunch);
+        ctx.translate(-fx, -fy);
+      } else if (useBreathZoom) {
+        const spotCol = activeAnticipation.spotlightCol >= 0 ? activeAnticipation.spotlightCol : 2;
+        const fx = spotCol * COL_W + COL_W / 2;
+        const fy = GAME_H * 0.5;
+        ctx.save();
+        ctx.translate(fx, fy);
+        ctx.scale(activeAnticipation.currentBreathScale, activeAnticipation.currentBreathScale);
         ctx.translate(-fx, -fy);
       }
 
@@ -2182,15 +2325,6 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
                 const carry = reel.phaseTime - reel.cruiseDur;
                 reel.state = 'SUSPENSE_CRUISE';
                 reel.phaseTime = carry;
-                if (!reel.suspenseRiserPlayed && !reel.isTurbo && c === 4) {
-                  reel.suspenseRiserPlayed = true;
-                  const estBrakeSec =
-                    (reel.brakePow * (reel.decelSymbols * ROW_H + reel.overshootPx)) /
-                    Math.max(600, reel.suspensePeakVel);
-                  const totalSuspenseSec = reel.suspenseDur + estBrakeSec;
-                  soundEngine.playAnticipationRiser(totalSuspenseSec);
-                  ambientMusicEngine.setSuspense?.(1.0, Math.round(totalSuspenseSec * 1000 + 350));
-                }
               } else {
                 enterBrakePhase(reel);
               }
@@ -2252,6 +2386,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
               if (
                 reel.state === 'BRAKE' &&
                 reel.anticipation &&
+                activeAnticipation.shouldPlayTicks &&
                 !reel.isTurbo &&
                 reel.velocity > 10 &&
                 reel.velocity < 1150
@@ -2269,17 +2404,23 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           reel.state === 'SUSPENSE_CRUISE' ||
           reel.state === 'BRAKE';
 
-        // Anticipation & 2/3 Tile Suspense Spotlight
-        if (isActiveSpinPhase && (reel.anticipation || illuminatedTiles.length === 2)) {
-          const pulseA = 0.14 + 0.08 * Math.sin(now * 0.018);
-          ctx.fillStyle =
-            illuminatedTiles.length === 2
-              ? `rgba(0, 240, 255, ${pulseA.toFixed(2)})`
-              : `rgba(255, 215, 0, ${pulseA.toFixed(2)})`;
+        // Strictly Causal Spotlight: ONLY highlights the single deciding column AFTER prerequisite reels land
+        if (isActiveSpinPhase && c === activeAnticipation.spotlightCol) {
+          const isApex = activeAnticipation.tier >= ANTICIPATION_TIERS.APEX;
+          const isTier1 = activeAnticipation.tier === ANTICIPATION_TIERS.AMBIENT_TEASE;
+          const pulseA = isTier1
+            ? 0.08 + 0.04 * Math.sin(now * 0.012)
+            : (isApex ? 0.17 : 0.13) + 0.08 * Math.sin(now * (isApex ? 0.022 : 0.016));
+          const spotHex = activeAnticipation.spotlightColor || '#ffd700';
+          ctx.save();
+          ctx.fillStyle = spotHex;
+          ctx.globalAlpha = pulseA;
           ctx.fillRect(reel.x, 0, COL_W, GAME_H);
-          ctx.strokeStyle = illuminatedTiles.length === 2 ? '#00f0ff' : '#ffd700';
-          ctx.lineWidth = 3.5;
+          ctx.globalAlpha = isTier1 ? 0.58 : 0.92;
+          ctx.strokeStyle = spotHex;
+          ctx.lineWidth = isTier1 ? 2.2 : isApex ? 4.2 : 3.4;
           ctx.strokeRect(reel.x + 2, 2, COL_W - 4, GAME_H - 4);
+          ctx.restore();
         }
 
         // Draw 1x3 Tall Guardian OR Continuous Physical Symbol Drum
@@ -2539,6 +2680,32 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
               }
             }
           }
+        }
+
+        // Attentional Tunneling: softly dim already-landed non-trigger cells during Tier 2/3 suspense
+        // so the landed trigger tiles (e.g. 2 Scatters or 4-of-a-Kind) visually link to the spotlight reel
+        if (
+          activeAnticipation.dimAlpha > 0.01 &&
+          activeAnticipation.spotlightCol > c &&
+          (reel.state === 'IDLE' || reel.state === 'SETTLE')
+        ) {
+          ctx.save();
+          for (let r = 0; r < ROWS; r++) {
+            const cellKey = CELL_DASH_KEYS[c][r];
+            const isFocus = activeAnticipation.focusCellKeys.has(cellKey);
+            if (!isFocus) {
+              ctx.fillStyle = `rgba(6, 4, 16, ${activeAnticipation.dimAlpha.toFixed(2)})`;
+              ctx.fillRect(reel.x, r * ROW_H, COL_W, ROW_H);
+            } else {
+              const rimAlpha = 0.65 + 0.25 * Math.sin(now * 0.018 + c);
+              ctx.strokeStyle = activeAnticipation.spotlightColor || '#ffd700';
+              ctx.globalAlpha = rimAlpha;
+              ctx.lineWidth = 3;
+              ctx.strokeRect(reel.x + 6, r * ROW_H + 6, COL_W - 12, ROW_H - 12);
+              ctx.globalAlpha = 1;
+            }
+          }
+          ctx.restore();
         }
       });
 
@@ -2960,7 +3127,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       }
       ctx.globalAlpha = 1;
 
-      if (isHitstopFrozen && hitstopSample.scalePunch > 1.001) {
+      if ((isHitstopFrozen && hitstopSample.scalePunch > 1.001) || useBreathZoom) {
         ctx.restore();
       }
 
@@ -3015,7 +3182,8 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     engineRef.current.startSpin(
       spinTrigger.targetGrid,
       spinTrigger.targetExpanded,
-      Boolean(spinTrigger.isTurbo)
+      Boolean(spinTrigger.isTurbo),
+      spinTrigger.spinMeta || null
     );
   }, [spinTrigger]);
 

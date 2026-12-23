@@ -29,6 +29,7 @@ import {
   LogOut,
   User,
   Disc,
+  Sliders,
 } from 'lucide-react';
 import {
   CASINO_BRAND,
@@ -70,7 +71,9 @@ import NeonKeyedImage from './components/NeonKeyedImage';
 import GuardianMotionVideo from './components/GuardianMotionVideo';
 import DcLogoPlaque from './components/DcLogoPlaque';
 import AmbientMusicBar from './components/AmbientMusicBar';
+import AudioSettingsPanel from './components/AudioSettingsPanel';
 import { ambientMusicEngine } from './audio/ambientMusicEngine';
+import { audioManager } from './audio/AudioManager';
 import AmbientAtmosphere from './components/AmbientAtmosphere';
 import CelestialSkyCycle from './components/CelestialSkyCycle';
 import CabinetPillars from './components/CabinetPillars';
@@ -254,11 +257,12 @@ export default function App() {
   });
   const [muted, setMuted] = useState(() => {
     try {
-      return sessionStorage.getItem('dc_session_muted') === 'true';
+      return Boolean(audioManager.volume.getState().masterMuted);
     } catch {
       return false;
     }
   });
+  const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
   const [neonThemeIdx, setNeonThemeIdx] = useState(() => {
     try {
       const saved = parseInt(sessionStorage.getItem('dc_session_theme_idx') || '0', 10);
@@ -456,7 +460,7 @@ export default function App() {
       setFloatingWinText(`🪙 ${parts.join(' & ')}!`);
       setFloatingWinKey((k) => k + 1);
       setStatusMessage(`FREE DAILY BONUS COIN CLAIMED${streakLabel}! ${parts.join(' & ')} CREDITED TO YOUR BALANCE!`);
-      soundEngine.playWinCelebration(false);
+      audioManager.rewards.playAchievementUnlocked();
     } catch (err) {
       if (err instanceof ApiError && err.code === 'ALREADY_CLAIMED') {
         setCanClaimDaily(false);
@@ -526,6 +530,7 @@ export default function App() {
         setFloatingWinText(`📜 ${headline} ${parts.join(' • ')}!`);
         setFloatingWinKey((k) => k + 1);
         setStatusMessage(`📜 ${headline}! ${parts.join(' • ')} CREDITED TO YOUR SERVER LEDGER!`);
+        audioManager.rewards.playAchievementUnlocked();
       }
     },
     [applyServerBalance]
@@ -1237,6 +1242,7 @@ export default function App() {
       solarCupOpen ||
       streakCalendarOpen ||
       keyboardShortcutsOpen ||
+      audioSettingsOpen ||
       bonusSession ||
       freeSpinsOpen ||
       celestialBonusOpen ||
@@ -1819,21 +1825,47 @@ export default function App() {
     }
   }, []);
 
-  // Ambient Flow Music: Auto-start on first interaction & sync with master mute
+  // Synchronize React mute button with persistent centralized VolumeController
   useEffect(() => {
-    ambientMusicEngine.initAutoStart();
+    const unsub = audioManager.volume.subscribe((st) => {
+      setMuted(Boolean(st.masterMuted));
+    });
+    return unsub;
+  }, []);
+
+  // Ambient Flow Music: Respect persisted muted state on first interaction
+  useEffect(() => {
+    if (!audioManager.volume.getState().masterMuted && !audioManager.volume.getState().musicMuted) {
+      ambientMusicEngine.initAutoStart();
+    }
   }, []);
 
   useEffect(() => {
-    ambientMusicEngine.setMuted(muted);
-    tactileImpact.setMuted(muted);
+    ambientMusicEngine.setMuted(muted || audioManager.volume.getState().musicMuted);
+    tactileImpact.setMuted(muted || audioManager.volume.getState().sfxMuted);
   }, [muted]);
 
-  // Auto-duck ambient music during Big Wins, Free Spins, or 3D Bonus rounds
+  // Dedicated Bonus Audio Environment & Sidechain Ducking Lifecycle
+  const prevBonusActiveRef = useRef(false);
   useEffect(() => {
     const isSpecialActive = bigWinAmount > 0 || Boolean(bonusSession) || freeSpinsOpen || celestialBonusOpen;
     ambientMusicEngine.duck(isSpecialActive);
-  }, [bigWinAmount, bonusSession, freeSpinsOpen, celestialBonusOpen]);
+
+    const inBonusMode = Boolean(bonusSession) || freeSpinsOpen || celestialBonusOpen;
+    if (inBonusMode && !prevBonusActiveRef.current) {
+      const bonusKind = freeSpinsOpen
+        ? (blacklightModeActive ? 'blacklight_turbo' : 'free_spins')
+        : celestialBonusOpen
+        ? 'celestial_overload'
+        : 'bonus_chamber';
+      audioManager.bonus.enterBonus(bonusKind);
+    } else if (!inBonusMode && prevBonusActiveRef.current) {
+      audioManager.bonus.exitBonus({ wonAmount: 0 });
+    } else if (!inBonusMode) {
+      audioManager.music.setDucked(bigWinAmount > 0, 0.3);
+    }
+    prevBonusActiveRef.current = inBonusMode;
+  }, [bigWinAmount, bonusSession, freeSpinsOpen, celestialBonusOpen, blacklightModeActive]);
 
   // Adaptive Soundtrack: Sync Guardian Charge Stage (0 -> 4) & dual-guardian apex energy
   useEffect(() => {
@@ -1857,13 +1889,20 @@ export default function App() {
   }, [winningLines]);
 
   const toggleMute = () => {
-    const next = !muted;
+    const next = audioManager.volume.toggleMasterMute();
     setMuted(next);
     soundEngine.setMuted(next);
   };
 
   const handleColumnStop = useCallback(
-    (colIdx, didExpand, targetSymbols, rareTileHit = null, hasSpecialSlam = false) => {
+    (
+      colIdx,
+      didExpand,
+      targetSymbols,
+      rareTileHit = null,
+      hasSpecialSlam = false,
+      anticipationDirective = null
+    ) => {
       if (targetSymbols) {
         landedSymbolsByColRef.current[colIdx] = targetSymbols;
       }
@@ -1947,10 +1986,7 @@ export default function App() {
             ],
           });
           soundEngine.playSolarFireball();
-          if (colIdx < COLS - 1) {
-            soundEngine.playAnticipationRiser(1.65);
-            ambientMusicEngine.setSuspense?.(0.85, 2800);
-          }
+          // Audio riser & adaptive suspense are now driven authoritatively by AnticipationDirector in PhaserReelEngine
           triggerCabinetImpact('win');
           triggerGuardianAcrobatics('right', 'spinningHeelKick', {
             showBadge: false,
@@ -1958,7 +1994,7 @@ export default function App() {
             intensity: 1.08,
           });
           setStatusMessage(
-            `⚡🔥 2/3 SPECIAL TILES SLAMMED & ILLUMINATED! FINAL REEL ACCELERATING IN HIGH SUSPENSE!`
+            `⚡🔥 2/3 SPECIAL TILES SLAMMED & ILLUMINATED! WATCH THE REMAINING REEL!`
           );
         } else if (hitCount >= 3) {
           // 3rd Illuminated Tile: Twin Guardian Supernova Convergence + 3-Tile Explosion!
@@ -2006,18 +2042,19 @@ export default function App() {
         return;
       }
 
-      // Fallback suspense check when 2 bonus scatters have landed before the final reel
-      let scattersLanded = 0;
-      const landedCols = landedSymbolsByColRef.current.slice(0, colIdx + 1).filter(Boolean);
-      landedCols.forEach((colSyms) => {
-        colSyms.forEach((sym) => {
-          if (sym?.isBonus) scattersLanded++;
-        });
-      });
-
-      if (scattersLanded >= 2 && colIdx < COLS - 1) {
-        soundEngine.playAnticipationRiser(1.65);
-        ambientMusicEngine.setSuspense?.(0.85, 2800);
+      // Causal 4-of-a-Kind High Symbol -> Reel 5 Anticipation & Meta Finish-Line status cues
+      if (anticipationDirective?.tier >= 2 && anticipationDirective?.reason === 'high_line_4oak') {
+        setStatusMessage('✨ 4-OF-A-KIND ROYAL ALIGNMENT! REEL 5 DECIDES THE 5-OF-A-KIND STRIKE!');
+      } else if (
+        anticipationDirective?.tier === 1 &&
+        (anticipationDirective?.reason === 'guardian_apex_proximity' ||
+          anticipationDirective?.reason === 'collector_meter_proximity')
+      ) {
+        setStatusMessage(
+          anticipationDirective.reason === 'guardian_apex_proximity'
+            ? '⚡ GUARDIAN 1 CHARGE FROM APEX OVERCHARGE!'
+            : '💎 COLLECTOR METER NEARING FULL CHARGE!'
+        );
       }
     },
     [triggerCabinetImpact, turboFlow]
@@ -2192,6 +2229,7 @@ export default function App() {
         setGuardianBonusCelebrationOpen(true);
       } else if (bonusTrigger.type === 'bonus_chamber') {
         if (meterTriggeredBonus || bonusTrigger.defaultGame === 'doors') {
+          audioManager.rewards.playCollectionCompleted();
           setCollectorCelebrationOpen(true);
           setStatusMessage('⚡ 36/36 ROYAL CHAKRA COLLECTOR FULL! SERVER-VERIFIED 4-CHAMBER BONUS PORTAL UNLOCKED!');
         } else {
@@ -2245,12 +2283,19 @@ export default function App() {
       }
       const spinOutcome = classifySpinOutcome(finalTotalWin, spinBet);
       const isEthicalPartial = spinOutcome.isPartialReturn || spinOutcome.category === 'break_even';
+      const confirmedJackpot = Boolean(s.isJackpot || s.jackpotTier);
       setLastWinCoins(baseWin);
       setWinningLines(wins);
       setWinningCells(winCoordSet);
       setWinSplashAmount(0);
       setBigWinAmount(0);
       setFloatingWinText(null);
+      audioManager.rewards.playOutcome({
+        wager: spinBet,
+        payout: finalTotalWin,
+        isJackpot: confirmedJackpot,
+        jackpotTier: s.jackpotTier || null,
+      });
       if (!isEthicalPartial) {
         triggerCabinetImpact(isBigBase ? 'mega' : 'win');
         if (isBigBase) {
@@ -2264,7 +2309,7 @@ export default function App() {
             intensity: isBigBase ? 1.12 : 0.96,
           });
         }
-      } else {
+      } else if (spinOutcome.isPartialReturn) {
         // Anti-LDW Ethical Calibration: understated soft chime & honest net-return display
         soundEngine.playPartialReturnChime?.();
       }
@@ -2336,12 +2381,14 @@ export default function App() {
     } else if (!shouldTriggerGuardianPowerUpSequence) {
       commitAuthoritativeBalance();
       setWinSplashAmount(0);
+      // Evidence-based ethical resolution (Fiorillo 2003 / Clark 2009 / Huron ITPRA):
+      // Never play a rising anticipation cue AFTER a losing spin finishes; resolve cleanly with neutral exhale.
+      soundEngine.stopAnticipationRiser({ resolve: 'miss' });
+      ambientMusicEngine.clearSuspense?.();
+      audioManager.rewards.playOutcome({ wager: spinBet, payout: 0, playLossCue: false });
       if (nearMiss?.isNearMiss) {
-        soundEngine.playAnticipationRiser();
-        ambientMusicEngine.setSuspense?.(0.55, 1100);
-        setStatusMessage(`⚡ NEAR-MISS! ${nearMiss.description} • GUARDIANS PERCHED IN SUSPENSE!`);
+        setStatusMessage(`CLOSE REVEAL • ${nearMiss.description}`);
       } else {
-        ambientMusicEngine.clearSuspense?.();
         setStatusMessage(`${CASINO_BRAND.casinoFullTitle} • ${CASINO_BRAND.edition}`);
       }
     }
@@ -2564,6 +2611,7 @@ export default function App() {
 
     // Server VIP Level-Up Announcement
     if (s.vip?.leveledUp && finalTotalWin === 0) {
+      audioManager.rewards.playAchievementUnlocked();
       const parts = [];
       if (s.vip.rewardGc > 0) parts.push(`+${s.vip.rewardGc.toLocaleString()} GC`);
       if (s.vip.rewardSc > 0) parts.push(`+$${s.vip.rewardSc.toFixed(2)} SC`);
@@ -3103,6 +3151,8 @@ export default function App() {
       setIsSpinning(true);
       setStatusMessage(THEME_COPY.spinningTicker);
       ambientMusicEngine.clearSuspense?.();
+      audioManager.unlock();
+      audioManager.spin.onSpinPressed();
       soundEngine.playSpinStart();
 
       // Occasional crisp spin-start martial flourish (only for awakened Stage 1+ guardians!)
@@ -3135,10 +3185,17 @@ export default function App() {
         targetGrid: nextGrid,
         targetExpanded: nextExpanded,
         isTurbo: turboFlow,
+        spinMeta: {
+          anubisCharge: anubisChargeRef.current,
+          bastetCharge: bastetChargeRef.current,
+          bonusMeter,
+          bonusMeterTarget: BONUS_CONFIG?.meterTarget || 36,
+        },
       });
     },
     [
       bonusSession,
+      bonusMeter,
       freeSpinsOpen,
       celestialBonusOpen,
       goldCoins,
@@ -3514,7 +3571,8 @@ export default function App() {
 
   const handleLinesChange = (delta) => {
     if (isSpinning) return;
-    soundEngine.playButtonClick(540);
+    if (delta > 0) audioManager.playBetIncrease();
+    else audioManager.playBetDecrease();
     const currIdx = LINE_OPTIONS.indexOf(selectedLines);
     const nextIdx = Math.min(LINE_OPTIONS.length - 1, Math.max(0, (currIdx === -1 ? 4 : currIdx) + delta));
     const nextLines = LINE_OPTIONS[nextIdx];
@@ -3549,7 +3607,8 @@ export default function App() {
 
   const handleBetChange = (delta) => {
     if (isSpinning) return;
-    soundEngine.playButtonClick(620);
+    if (delta > 0) audioManager.playBetIncrease();
+    else audioManager.playBetDecrease();
     if (currencyMode === 'SC') {
       setLineBetIndexSC((prev) => {
         const next = Math.min(LINE_BET_TIERS_SC.length - 1, Math.max(0, prev + delta));
@@ -3589,7 +3648,7 @@ export default function App() {
 
   const handleMaxBet = () => {
     if (isSpinning) return;
-    soundEngine.playButtonClick(740);
+    audioManager.playBetIncrease();
     const isSC = currencyMode === 'SC';
     const liveBal = isSC ? (sweepsCoinsRef.current ?? sweepsCoins) : (goldCoinsRef.current ?? goldCoins);
     const tiers = isSC ? LINE_BET_TIERS_SC : LINE_BET_TIERS_GC;
@@ -4193,7 +4252,19 @@ export default function App() {
             <span style={{ fontWeight: 900, fontSize: '0.82rem' }}>?</span>
           </button>
 
-          <AmbientMusicBar />
+          <AmbientMusicBar onOpenAudioSettings={() => setAudioSettingsOpen(true)} />
+
+          <button
+            className="dc-action-btn"
+            onClick={() => {
+              audioManager.playSettingsToggle();
+              setAudioSettingsOpen(true);
+            }}
+            title="Audio Mixer & Volume Settings"
+            aria-label="Audio Mixer & Volume Settings"
+          >
+            <Sliders size={15} />
+          </button>
 
           <button
             className="dc-action-btn"
@@ -4318,7 +4389,19 @@ export default function App() {
             {isFullscreen ? <Minimize size={15} /> : <Maximize size={15} />}
           </button>
 
-          <AmbientMusicBar />
+          <AmbientMusicBar onOpenAudioSettings={() => setAudioSettingsOpen(true)} />
+
+          <button
+            className="dc-action-btn"
+            onClick={() => {
+              audioManager.playSettingsToggle();
+              setAudioSettingsOpen(true);
+            }}
+            title="Audio Mixer Settings"
+            aria-label="Audio Mixer Settings"
+          >
+            <Sliders size={15} />
+          </button>
 
           <button
             className="dc-action-btn"
@@ -4332,7 +4415,7 @@ export default function App() {
           <button
             className={`dc-action-btn mobile-menu-toggle ${mobileMenuOpen ? 'active' : ''}`}
             onClick={() => {
-              soundEngine.playButtonClick(620);
+              audioManager.playMenuNav();
               setMobileMenuOpen(!mobileMenuOpen);
             }}
             aria-label="Toggle VIP Feature Menu"
@@ -4702,7 +4785,27 @@ export default function App() {
               </div>
               <button
                 onClick={() => {
+                  audioManager.playSettingsToggle();
+                  setMobileMenuOpen(false);
+                  setAudioSettingsOpen(true);
+                }}
+                style={{
+                  background: 'rgba(56, 189, 248, 0.2)',
+                  border: '1px solid rgba(56, 189, 248, 0.45)',
+                  color: '#38bdf8',
+                  padding: '6px 10px',
+                  borderRadius: '6px',
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                MIXER
+              </button>
+              <button
+                onClick={() => {
                   soundEngine.playButtonClick(500);
+                  audioManager.unlock();
                   ambientMusicEngine.togglePlay();
                 }}
                 style={{
@@ -6604,6 +6707,11 @@ export default function App() {
           </div>
         </div>
       </nav>
+
+      <AudioSettingsPanel
+        isOpen={audioSettingsOpen}
+        onClose={() => setAudioSettingsOpen(false)}
+      />
 
       {/* Legal & Compliance Footer — Sweepstakes Rules (AMOE / No Purchase Necessary) always one tap away */}
       <footer className="dc-legal-footer" aria-label="Legal and compliance links">

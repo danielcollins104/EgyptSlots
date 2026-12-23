@@ -4,6 +4,7 @@ import { Play, Sparkles, Gift, ShieldCheck, Loader2 } from 'lucide-react';
 import { THEME_ASSETS, SPLASH_CONFIG } from '../config/slotConfig';
 import { soundEngine } from '../audio/soundEngine';
 import { ambientMusicEngine } from '../audio/ambientMusicEngine';
+import { audioManager } from '../audio/AudioManager';
 import { assetPreloader } from '../services/assetPreloader';
 
 function shouldRequestBrowserFullscreen() {
@@ -57,10 +58,15 @@ export default function SplashScreen({ onEnterCasino }) {
     setExiting(true);
 
     // 2. Unlock Web Audio on the direct user gesture (required by iOS Safari & Android Chrome)
+    //    Respects saved mute preferences — never forces audio when muted.
     try {
       soundEngine.init?.();
       ambientMusicEngine.unlock?.();
-      soundEngine.playWin?.(true);
+      audioManager.unlock?.();
+      const audioState = audioManager.volume.getState();
+      if (!audioState.masterMuted && !audioState.sfxMuted) {
+        audioManager.rewards.playRewardReveal();
+      }
     } catch {}
 
     // 3. Immediately hand control to the casino stage so touch/stylus entry never stalls on timers

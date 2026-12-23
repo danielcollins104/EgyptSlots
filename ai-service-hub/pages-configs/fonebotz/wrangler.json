@@ -1,0 +1,14 @@
+{
+  "name": "fonebotz",
+  "compatibility_date": "2026-08-04",
+  "pages_build_output_dir": "../../dist",
+  "vars": {
+    "SITE_MODE": "fonebotz"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "SUBMISSIONS_KV",
+      "id": "9bca68293cd04c09b799d5ff8c766c52"
+    }
+  ]
+}

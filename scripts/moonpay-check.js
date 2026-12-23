@@ -33,11 +33,13 @@ const sample = signMoonPayUrl(`${buyBase}?apiKey=${encodeURIComponent(mp.publish
 console.log(`\nURL Signing Check:     ${sample.includes('&signature=') ? 'OK' : 'FAILED'}`);
 
 // Read-only live currency quote check against MoonPay public API
+const quoteCode = mp.environment === 'production' ? 'usdc_base' : 'usdc';
+const quoteLabel = mp.environment === 'production' ? 'USDC on Base' : 'USDC (Sandbox)';
 try {
-  const res = await fetch(`https://api.moonpay.com/v3/currencies/usdc_base/buy_quote?apiKey=${encodeURIComponent(mp.publishableKey)}&baseCurrencyCode=usd&baseCurrencyAmount=25`);
+  const res = await fetch(`https://api.moonpay.com/v3/currencies/${quoteCode}/buy_quote?apiKey=${encodeURIComponent(mp.publishableKey)}&baseCurrencyCode=usd&baseCurrencyAmount=25`);
   const body = await res.json().catch(() => ({}));
   if (res.ok && body?.quoteCurrencyAmount) {
-    console.log(`GET /v3/buy_quote:     OK ($25 USD -> ${body.quoteCurrencyAmount} USDC on Base)`);
+    console.log(`GET /v3/buy_quote:     OK ($25 USD -> ${body.quoteCurrencyAmount} ${quoteLabel})`);
   } else {
     console.error(`GET /v3/buy_quote:     FAILED (HTTP ${res.status}: ${body?.message || 'check publishable key'})`);
     process.exitCode = 1;

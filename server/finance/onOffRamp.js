@@ -469,6 +469,8 @@ export class OnOffRampService {
 
   getOptions() {
     const c = this.config.onOffRamp;
+    const mpCfg = c.moonpay || {};
+    const mpPubKey = String(mpCfg.publishableKey || '').trim().replace(/^['"]|['"]$/g, '');
     const buyList = [...this.buyProviders.values()].map((p) => ({
       id: p.id,
       label: p.label,
@@ -491,7 +493,47 @@ export class OnOffRampService {
       providers: buyList,
       offRampProviders: sellList,
       assets: this.embeddedWallet.listSupportedAssets(),
+      moonpaySdk: mpPubKey
+        ? {
+            apiKey: mpPubKey,
+            environment: mpCfg.environment === 'production' ? 'production' : 'sandbox',
+            defaultCurrencyCode: mpCfg.environment === 'production' ? 'usdc_base' : 'eth',
+          }
+        : null,
     };
+  }
+
+  /**
+   * Signs a MoonPay Web SDK overlay URL (`moonPaySdk.generateUrlForSigning()`)
+   * using the server's `MOONPAY_SECRET_KEY` after verifying the URL origin.
+   */
+  signMoonPayOverlayUrl(user, { url, orderId = null } = {}) {
+    if (!user || user.status !== 'active') throw forbidden('ACCOUNT_INACTIVE', 'Account is not active.');
+    const mpCfg = this.config.onOffRamp?.moonpay || {};
+    const secKey = String(mpCfg.secretKey || '').trim().replace(/^['"]|['"]$/g, '');
+    if (!secKey) throw bad('MOONPAY_NOT_CONFIGURED', 'MoonPay signing secret is not configured.');
+    const rawUrl = String(url || '').trim();
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw bad('INVALID_URL', 'Invalid MoonPay widget URL.');
+    }
+    const allowedHosts =
+      mpCfg.environment === 'production'
+        ? new Set(['buy.moonpay.com', 'sell.moonpay.com'])
+        : new Set(['buy-sandbox.moonpay.com', 'sell-sandbox.moonpay.com']);
+    if (parsed.protocol !== 'https:' || !allowedHosts.has(parsed.hostname)) {
+      throw bad('INVALID_ORIGIN', 'URL origin is not an allowed MoonPay host for this environment.');
+    }
+    if (orderId) {
+      const existing = this.db.get('SELECT id, user_id FROM onramp_orders WHERE id = ?', String(orderId));
+      if (!existing || existing.user_id !== user.id) {
+        throw notFound('ORDER_NOT_FOUND', 'On-ramp order not found.');
+      }
+    }
+    const signature = crypto.createHmac('sha256', secKey).update(parsed.search, 'utf8').digest('base64');
+    return { signature };
   }
 
   quoteBuy({ asset, fiatUsdCents, provider = null, paymentMethod = 'apple_pay' }) {

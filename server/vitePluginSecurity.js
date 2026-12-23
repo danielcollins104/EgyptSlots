@@ -4,25 +4,35 @@ import crypto from 'node:crypto';
 import { ApiRouter } from './apiRouter.js';
 import { createFinance } from './finance/index.js';
 
-function loadEnvLocal() {
-  try {
-    const envPath = path.resolve(process.cwd(), '.env.local');
-    if (!fs.existsSync(envPath)) return {};
-    const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
-    const out = {};
-    for (const line of lines) {
-      const idx = line.indexOf('=');
-      if (idx > 0) {
-        const key = line.slice(0, idx).trim();
-        const val = line.slice(idx + 1).trim();
-        out[key] = val;
-        if (!process.env[key]) process.env[key] = val;
+function loadEnvFiles() {
+  const out = {};
+  for (const filename of ['.env', '.env.local']) {
+    try {
+      const envPath = path.resolve(process.cwd(), filename);
+      if (!fs.existsSync(envPath)) continue;
+      const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#')) continue;
+        const idx = line.indexOf('=');
+        if (idx > 0) {
+          const key = line.slice(0, idx).trim();
+          let val = line.slice(idx + 1).trim();
+          if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+            val = val.slice(1, -1);
+          }
+          if (key === 'NODE_ENV') continue;
+          out[key] = val;
+          if (!process.env[key] || filename === '.env.local') {
+            process.env[key] = val;
+          }
+        }
       }
+    } catch {
+      // ignore missing/unreadable env file
     }
-    return out;
-  } catch {
-    return {};
   }
+  return out;
 }
 
 /**
@@ -30,18 +40,19 @@ function loadEnvLocal() {
  * Directly mounts the DC Enterprises Server-Authoritative Security Engine into Vite
  */
 export function securityApiPlugin() {
-  loadEnvLocal();
+  const fileEnv = loadEnvFiles();
   let router = null; // created lazily and ONLY for the dev server (never during `vite build`)
 
   return {
     name: 'security-api-plugin',
     configureServer(server) {
-      // Dev API: local SQLite file, sweepstakes & SC play enabled by default (override via .env.local).
+      // Dev API: local SQLite file, sweepstakes & SC play enabled by default (override via .env / .env.local).
       const finance = createFinance({
         env: {
-          DC_STORE_MODE: process.env.DC_STORE_MODE || 'sweepstakes',
-          DC_SC_PLAY_ENABLED: process.env.DC_SC_PLAY_ENABLED || 'true',
+          DC_STORE_MODE: fileEnv.DC_STORE_MODE || process.env.DC_STORE_MODE || 'sweepstakes',
+          DC_SC_PLAY_ENABLED: fileEnv.DC_SC_PLAY_ENABLED || process.env.DC_SC_PLAY_ENABLED || 'true',
           ...process.env,
+          ...fileEnv,
           NODE_ENV: 'development',
         },
         dbFile: './data/dev.db',

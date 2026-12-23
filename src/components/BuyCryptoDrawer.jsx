@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, CreditCard, ExternalLink, Lock, ShieldCheck, Smartphone, Landmark } from 'lucide-react';
 import { api, ApiError } from '../services/cashierApi';
+import { launchMoonPayOverlay } from '../services/moonpayOverlay';
 
 const METHOD_META = {
   apple_pay:  { label: 'Apple Pay',      sub: 'Instant · Biometric',      icon: Smartphone },
@@ -37,7 +38,11 @@ export default function BuyCryptoDrawer({
   const [order, setOrder] = useState(initialOrder);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const [overlayFallbackIframe, setOverlayFallbackIframe] = useState(false);
   const pollRef = useRef(null);
+  const moonpaySdkRef = useRef(null);
+  const autoOpenedOrderIdRef = useRef(null);
 
   const providers = options?.providers || [];
   const activeProv = providers.find((p) => p.id === provider) || providers[0] || null;
@@ -72,6 +77,64 @@ export default function BuyCryptoDrawer({
       .catch(() => { if (alive) setQuote(null); });
     return () => { alive = false; };
   }, [asset, amountUsd, activeProv?.id, paymentMethod, options?.minUsd]);
+
+  // Clean up active MoonPay overlay on unmount
+  useEffect(() => {
+    return () => {
+      try {
+        moonpaySdkRef.current?.close?.();
+      } catch {}
+      moonpaySdkRef.current = null;
+    };
+  }, []);
+
+  const openMoonPayOverlay = useCallback(async (targetOrder) => {
+    if (!targetOrder || targetOrder.provider !== 'moonpay') return;
+    setErr('');
+    setOverlayFallbackIframe(false);
+    try {
+      try {
+        moonpaySdkRef.current?.close?.();
+      } catch {}
+      const sdk = await launchMoonPayOverlay({
+        order: targetOrder,
+        moonpaySdkConfig: options?.moonpaySdk || null,
+        paymentMethod: targetOrder.paymentMethod || paymentMethod,
+        onTransactionCompleted: async () => {
+          setOverlayOpen(false);
+          try {
+            const d = await api.syncOnRampOrder(targetOrder.id);
+            if (d?.order) {
+              setOrder(d.order);
+              if (d.order.status === 'completed') onFunded?.(d.order);
+            }
+          } catch {}
+        },
+        onClose: () => {
+          setOverlayOpen(false);
+        },
+      });
+      moonpaySdkRef.current = sdk;
+      setOverlayOpen(true);
+    } catch {
+      // Graceful fallback to embedded iframe if MoonPay Web SDK script is blocked
+      setOverlayOpen(false);
+      setOverlayFallbackIframe(true);
+    }
+  }, [options?.moonpaySdk, paymentMethod, onFunded]);
+
+  // Auto-open the official MoonPay Overlay modal when a MoonPay checkout order becomes pending
+  useEffect(() => {
+    if (
+      order &&
+      order.provider === 'moonpay' &&
+      order.status === 'pending' &&
+      autoOpenedOrderIdRef.current !== order.id
+    ) {
+      autoOpenedOrderIdRef.current = order.id;
+      openMoonPayOverlay(order);
+    }
+  }, [order, openMoonPayOverlay]);
 
   // Poll active on-ramp order until webhook or direct MoonPay API sync credits the embedded wallet
   useEffect(() => {
@@ -136,13 +199,25 @@ export default function BuyCryptoDrawer({
   ).sort((a, b) => a - b).slice(0, 5);
 
   if (order) {
-    const isIframe = order.embedType === 'moonpay_iframe' && order.sessionUrl;
+    const isMoonPay = order.provider === 'moonpay' && Boolean(order.sessionUrl);
+    const isIframe = order.embedType === 'moonpay_iframe' && order.sessionUrl && overlayFallbackIframe;
     const isCompleted = order.status === 'completed';
     const isFailed = order.status === 'failed' || order.status === 'expired';
     return (
       <div className="cx-ramp-box">
         <div className="cx-row" style={{ justifyContent: 'space-between', marginTop: 0 }}>
-          <button type="button" className="cx-link-back" onClick={() => (initialOrder && onBack ? onBack() : setOrder(null))}>
+          <button
+            type="button"
+            className="cx-link-back"
+            onClick={() => {
+              try {
+                moonpaySdkRef.current?.close?.();
+              } catch {}
+              setOverlayOpen(false);
+              if (initialOrder && onBack) onBack();
+              else setOrder(null);
+            }}
+          >
             <ArrowLeft size={15} /> Change payment method
           </button>
           <span className={`cx-status ${order.status}`}>{order.status}</span>
@@ -155,6 +230,10 @@ export default function BuyCryptoDrawer({
           <p className="cx-guide-text">
             {isCompleted
               ? `Your $${order.fiatUsd.toFixed(2)} ${order.symbol} top-up arrived in your Casino Wallet! Tap the glowing button below to claim your coins.`
+              : isMoonPay && !overlayFallbackIframe
+              ? overlayOpen
+                ? `Complete your $${order.fiatUsd.toFixed(2)} payment in the MoonPay checkout overlay. Your balance updates automatically once finished.`
+                : `Tap "Open MoonPay Overlay Checkout" below to complete your $${order.fiatUsd.toFixed(2)} payment. Your balance updates automatically once finished.`
               : isIframe
               ? `Complete your $${order.fiatUsd.toFixed(2)} payment inside the highlighted box below. Your balance updates automatically once finished.`
               : order.sessionUrl
@@ -181,6 +260,30 @@ export default function BuyCryptoDrawer({
               {shortfallContext?.packageTitle
                 ? ` Tap below to finish your ${shortfallContext.packageTitle} coin pack.`
                 : ''}
+            </div>
+          )}
+
+          {isMoonPay && !overlayFallbackIframe && order.status === 'pending' && (
+            <div style={{ margin: '10px 0 0', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                className="cx-btn cx-btn-glow"
+                style={{ width: '100%' }}
+                onClick={() => openMoonPayOverlay(order)}
+              >
+                {overlayOpen ? 'Reopen MoonPay Overlay Checkout' : 'Open MoonPay Overlay Checkout'}
+              </button>
+              <div style={{ textAlign: 'center' }}>
+                <a
+                  className="cx-link-back"
+                  style={{ display: 'inline-flex', textDecoration: 'none' }}
+                  href={order.sessionUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Prefer a new tab? Open MoonPay checkout directly <ExternalLink size={14} />
+                </a>
+              </div>
             </div>
           )}
 
@@ -228,7 +331,7 @@ export default function BuyCryptoDrawer({
             <button type="button" className="cx-btn cx-btn-glow" style={{ width: '100%' }} onClick={() => onFunded?.(order)}>
               {shortfallContext?.packageTitle ? `Claim ${shortfallContext.packageTitle} Coins Now →` : 'Return to Wallet →'}
             </button>
-          ) : !isIframe && order.sessionUrl && order.status === 'pending' ? (
+          ) : !isMoonPay && !isIframe && order.sessionUrl && order.status === 'pending' ? (
             <a
               className="cx-btn cx-btn-glow"
               style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, textDecoration: 'none', width: '100%' }}

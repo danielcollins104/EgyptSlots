@@ -26854,3 +26854,326 @@ dialog::backdrop {
   font-weight: 800;
   cursor: pointer;
 }
+
+/* ============================================================================
+   CASINO AUDIO MIXER & SETTINGS PANEL (LUXURY GOLD & OBSIDIAN GLASS)
+   ============================================================================ */
+.audio-settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(5, 8, 18, 0.78);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+}
+
+.audio-settings-modal {
+  width: min(440px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: linear-gradient(165deg, rgba(16, 18, 38, 0.98) 0%, rgba(8, 10, 22, 0.98) 100%);
+  border: 1.5px solid rgba(255, 215, 0, 0.55);
+  border-radius: 18px;
+  padding: 18px 20px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85), 0 0 28px rgba(255, 215, 0, 0.16);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.audio-settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid rgba(255, 215, 0, 0.2);
+  padding-bottom: 12px;
+}
+
+.audio-settings-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.audio-settings-gold-icon {
+  color: #ffd700;
+  flex-shrink: 0;
+}
+
+.audio-settings-title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #fde047;
+}
+
+.audio-settings-subtitle {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  color: #94a3b8;
+}
+
+.audio-settings-close-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.audio-settings-close-btn:hover {
+  background: rgba(255, 215, 0, 0.18);
+  color: #ffd700;
+}
+
+.audio-settings-master-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.audio-mute-all-btn {
+  flex: 1;
+  min-height: 48px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 215, 0, 0.45);
+  background: rgba(255, 215, 0, 0.12);
+  color: #fef08a;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.audio-mute-all-btn.is-muted {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(220, 38, 38, 0.22);
+  color: #fecaca;
+}
+
+.audio-quick-pill-btn {
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  font-size: 0.76rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.audio-quick-pill-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.audio-settings-channels {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.audio-channel-row {
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: opacity 0.18s ease, border-color 0.18s ease;
+}
+
+.audio-channel-row.channel-muted {
+  opacity: 0.62;
+  border-color: rgba(248, 113, 113, 0.25);
+}
+
+.audio-channel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.audio-channel-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+.audio-channel-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.audio-channel-pct {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #38bdf8;
+  min-width: 46px;
+  text-align: right;
+}
+
+.audio-channel-mute-btn {
+  min-width: 38px;
+  min-height: 38px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 215, 0, 0.35);
+  background: rgba(255, 215, 0, 0.1);
+  color: #fde047;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.audio-channel-mute-btn.muted {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.audio-mixer-slider {
+  width: 100%;
+  height: 8px;
+  accent-color: #ffd700;
+  cursor: pointer;
+}
+
+.audio-settings-track-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.audio-track-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.audio-track-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.audio-track-name {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #e2e8f0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audio-track-sub {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #38bdf8;
+}
+
+.audio-track-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.audio-track-btn {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.audio-track-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.audio-settings-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.audio-reset-btn {
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.audio-done-btn {
+  min-height: 46px;
+  padding: 0 24px;
+  border-radius: 10px;
+  border: 1px solid #fde047;
+  background: linear-gradient(135deg, #f59e0b, #b45309);
+  color: #0f0718;
+  font-size: 0.84rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .audio-settings-modal {
+    padding: 16px;
+    border-radius: 16px;
+  }
+  .audio-channel-mute-btn,
+  .audio-track-btn {
+    min-width: 48px;
+    min-height: 48px;
+  }
+}

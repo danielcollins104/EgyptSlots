@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { BONUS_CONFIG, BONUS_JACKPOT_TIERS } from '../config/slotConfig';
 import { soundEngine } from '../audio/soundEngine';
+import { audioManager } from '../audio/AudioManager';
 import { api } from '../services/cashierApi';
 import PsdGoldNumber from './PsdGoldNumber';
 
@@ -909,13 +910,20 @@ export default function BonusGameModal({
           soundEngine.playAscensionCrash?.();
         } else if (pickedTile?.kind === 'key') {
           soundEngine.playBonusTrigger?.();
+          audioManager.bonus.playFeatureCue('vault_pick_special');
           spawnFloatingWinBurst(`🗝️ ${pickedTile.label}!`, 'BANK OR DESCEND DEEPER!', { variant: 'emerald', deltaCoins: delta });
         } else if (pickedTile?.kind === 'jackpot') {
           soundEngine.playWin(true);
           soundEngine.playThunderStrike?.();
+          audioManager.bonus.playFeatureCue('jackpot_hit', {
+            wager: effectiveBet,
+            payout: delta,
+            jackpotTier: pickedTile.jackpotId || 'major',
+          });
           spawnFloatingWinBurst(`+${formatAmt(delta)}`, `${pickedTile.label}!`, { isJackpot: true, variant: 'royal', deltaCoins: delta });
         } else {
           soundEngine.playBonusPick?.(false);
+          audioManager.bonus.playFeatureCue('vault_pick_safe');
           if (delta > 0) spawnFloatingWinBurst(`+${formatAmt(delta)}`, pickedTile?.label || 'RELIC!', { variant: 'gold', deltaCoins: delta });
         }
       } else if (action === 'use_shield') {
@@ -974,6 +982,7 @@ export default function BonusGameModal({
         setRaCashoutShower(true);
       } else {
         soundEngine.playAscensionStep?.(Math.max(0, b.state.gateIndex || 0));
+        audioManager.bonus.playFeatureCue('ascension_step', { step: b.state.gateIndex || 0 });
         setRaGateBurstStep(b.state.gateIndex);
         spawnFloatingWinBurst(
           `${b.state.currentMult}× GATE #${(b.state.gateIndex || 0) + 1}!`,
@@ -1037,13 +1046,20 @@ export default function BonusGameModal({
 
     if (prize.kind === 'multiplier') {
       soundEngine.playBonusPick(true);
+      audioManager.rewards.playMultiplierActivated(nextMult);
       setMultiplierBlaze(true);
       setTimeout(() => setMultiplierBlaze(false), 1400);
     } else if (prize.kind === 'extra_picks') {
       soundEngine.playBonusPick(true);
+      audioManager.bonus.playFeatureCue('vault_pick_special');
     } else if (prize.kind === 'jackpot') {
       soundEngine.playWin(true);
       soundEngine.playThunderStrike?.();
+      audioManager.bonus.playFeatureCue('jackpot_hit', {
+        wager: effectiveBet,
+        payout: unitsToCoins(srvPick?.awardedUnits ?? prize.baseCoins),
+        jackpotTier: prize.jackpotId || 'major',
+      });
       setWonJackpots((prev) => [...prev, prize.jackpotId]);
       setJackpotCelebration({
         label: prize.label,
@@ -1359,6 +1375,11 @@ export default function BonusGameModal({
         setHwCompleted(true);
         soundEngine.playThunderStrike?.();
         soundEngine.playWinCelebration('epic');
+        audioManager.bonus.playFeatureCue('jackpot_hit', {
+          wager: effectiveBet,
+          payout: srvFinalWin,
+          jackpotTier: 'grand',
+        });
         setWonJackpots((prev) => [...prev, 'grand']);
         spawnFloatingWinBurst(`+${formatAmt(grandBonus || srvFinalWin)}`, '15/15 GRAND JACKPOT!', {
           isJackpot: true,
@@ -1383,6 +1404,7 @@ export default function BonusGameModal({
         setHwRespinResetPop(true);
         setTimeout(() => setHwRespinResetPop(false), 950);
         soundEngine.playRespinReset();
+        audioManager.bonus.playFeatureCue('respin_reset');
         spawnFloatingWinBurst(
           `+${formatAmt(newWonCoins)}`,
           `${landedList.length} NEW ORB${landedList.length > 1 ? 'S' : ''} LOCKED! RESPINS → ${resetSpins}`,
@@ -1419,6 +1441,7 @@ export default function BonusGameModal({
         hwSpinsLeftRef.current = nextSpins;
         setHwSpinsLeft(nextSpins);
         soundEngine.playHoldAndWinLock();
+        audioManager.bonus.playFeatureCue('hold_lock');
         setHwBanner(
           `⚡ AUTO-SPINNING NEXT RESPIN... (${nextSpins} RESPIN${nextSpins === 1 ? '' : 'S'} REMAINING)`
         );

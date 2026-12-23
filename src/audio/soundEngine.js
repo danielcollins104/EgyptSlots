@@ -88,6 +88,12 @@ class SoundEngine {
     this.cooldowns = {};
     this.sfxPool = new Map();
 
+    // Dedicated cancellable anticipation voice bus (Huron ITPRA / Salimpoor dual-phase)
+    // Allows instant 25ms crossfade abort on Slam-Stop, Mute, or Reel Resolution
+    this.anticipationBusGain = null;
+    this.activeAnticipationNodes = new Set();
+    this.activeAnticipationStage = 0;
+
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
         if (document.hidden && this.ctx && this.ctx.state === 'running') {
@@ -284,6 +290,7 @@ class SoundEngine {
     this.muted = muted;
     tactileImpact.setMuted(muted);
     if (muted) {
+      this.stopAnticipationRiser({ resolve: 'abort' });
       this.stopAmbientDrone();
     }
   }
@@ -399,6 +406,7 @@ class SoundEngine {
    * velvet lock and a soft C5 harmonic bell.
    */
   playSlamStop() {
+    this.stopAnticipationRiser({ resolve: 'abort' });
     if (this.muted || !this._canPlay('slamStop', 100)) return;
     this.init();
     if (!this.ctx) return;
@@ -443,37 +451,302 @@ class SoundEngine {
   }
 
   /**
-   * DOPAMINE ANTICIPATION & FINAL-TILE SUSPENSE RISER
-   * Plays an accelerating tempo pulse roll + rising volume & harmonic pitch crescendo
-   * as the final reel spins longer in suspense waiting for the 3rd special tile.
+   * Routes a warm voice into the cancellable anticipation sub-bus so Slam-Stop,
+   * Mute, or Reel Lock-In can smoothly ramp down & disconnect all scheduled tension
+   * oscillators in ~25ms with zero phantom audio bleed.
    */
-  playAnticipationRiser(durationSec = 1.65) {
-    if (this.muted || !this._canPlay('anticipationRiser', 900)) return;
+  _playAnticipationVoice({
+    freq = 440,
+    startTime = 0,
+    duration = 0.28,
+    peakGain = 0.08,
+    type = 'sine',
+    endFreq = null,
+    filterCutoff = 2200,
+    attackSec = 0.01,
+    busGain = null,
+  }) {
+    if (!this.ctx || this.ctx.state === 'closed' || !busGain) return;
+    if (this.ctx.state === 'suspended') {
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (nowMs - this.lastResumeAttemptMs > 80) return;
+    }
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    const effectiveType = type === 'sawtooth' || type === 'square' ? 'triangle' : type;
+    const maxFreq = endFreq && endFreq > freq ? endFreq : freq;
+    const needsFilter = effectiveType !== 'sine' || filterCutoff < maxFreq * 1.4;
+
+    osc.type = effectiveType;
+    osc.frequency.setValueAtTime(freq, startTime);
+    if (endFreq && endFreq > 20) {
+      osc.frequency.exponentialRampToValueAtTime(endFreq, startTime + duration * 0.85);
+    }
+
+    gain.gain.setValueAtTime(0.0005, startTime);
+    gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(attackSec, duration * 0.25));
+    gain.gain.exponentialRampToValueAtTime(0.0005, startTime + duration);
+
+    const nodes = needsFilter ? [osc, this.ctx.createBiquadFilter(), gain] : [osc, gain];
+    if (needsFilter) {
+      const filter = nodes[1];
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(filterCutoff, startTime);
+      osc.connect(filter);
+      filter.connect(gain);
+    } else {
+      osc.connect(gain);
+    }
+
+    try {
+      gain.connect(busGain);
+    } catch (_) {}
+
+    const entry = { osc, nodes, cleaned: false };
+    this.activeAnticipationNodes.add(entry);
+
+    const cleanup = () => {
+      if (entry.cleaned) return;
+      entry.cleaned = true;
+      this.activeAnticipationNodes.delete(entry);
+      for (let i = 0; i < nodes.length; i++) {
+        try {
+          const n = nodes[i];
+          if (!n) continue;
+          if ('onended' in n) n.onended = null;
+          if (typeof n.disconnect === 'function') n.disconnect();
+        } catch (_) {}
+      }
+    };
+
+    if ('onended' in osc && this.ctx.state === 'running') {
+      osc.onended = cleanup;
+    } else {
+      const ms = Math.max(60, Math.ceil(((startTime - this.ctx.currentTime) + duration) * 1000) + 100);
+      setTimeout(cleanup, ms);
+    }
+
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.01);
+  }
+
+  /**
+   * Immediately cancels any active anticipation riser voices with a click-free 25ms
+   * fade and optionally plays the matching Huron/Salimpoor resolution cue:
+   *  - 'hit'   : Consonant C-Major / Solfeggio 528Hz harmonic bloom
+   *  - 'miss'  : Soft, grounded 220ms neutral exhale (zero fake hype / zero harsh buzzer)
+   *  - 'abort' : Silent instant fade (e.g. Slam-Stop or Mute)
+   */
+  stopAnticipationRiser({ resolve = 'abort' } = {}) {
+    const hadActive =
+      Boolean(this.anticipationBusGain) ||
+      this.activeAnticipationNodes.size > 0 ||
+      this.activeAnticipationStage > 0;
+
+    if (this.ctx && this.anticipationBusGain) {
+      const bus = this.anticipationBusGain;
+      this.anticipationBusGain = null;
+      try {
+        const now = this.ctx.currentTime;
+        bus.gain.cancelScheduledValues(now);
+        bus.gain.setValueAtTime(Math.max(0.0005, bus.gain.value || 1), now);
+        bus.gain.exponentialRampToValueAtTime(0.0005, now + 0.025);
+        setTimeout(() => {
+          try {
+            bus.disconnect();
+          } catch (_) {}
+        }, 45);
+      } catch (_) {
+        try {
+          bus.disconnect();
+        } catch (__) {}
+      }
+    }
+
+    if (this.activeAnticipationNodes.size > 0) {
+      const snapshot = Array.from(this.activeAnticipationNodes);
+      this.activeAnticipationNodes.clear();
+      const stopAt = this.ctx ? this.ctx.currentTime + 0.03 : 0;
+      snapshot.forEach((entry) => {
+        if (entry.cleaned) return;
+        entry.cleaned = true;
+        try {
+          if (entry.osc && typeof entry.osc.stop === 'function') {
+            entry.osc.stop(stopAt);
+          }
+        } catch (_) {}
+        setTimeout(() => {
+          for (let i = 0; i < entry.nodes.length; i++) {
+            try {
+              const n = entry.nodes[i];
+              if (n && typeof n.disconnect === 'function') n.disconnect();
+            } catch (_) {}
+          }
+        }, 45);
+      });
+    }
+
+    this.activeAnticipationStage = 0;
+
+    if (hadActive && !this.muted) {
+      if (resolve === 'hit') {
+        this.playAnticipationResolutionBloom();
+      } else if (resolve === 'miss') {
+        this.playAnticipationExhale();
+      }
+    }
+
+    return hadActive;
+  }
+
+  /**
+   * TIER-1 AMBIENT SHIMMER (Goal-Gradient / 3-of-a-Kind Micro-Cue)
+   * Brief, whisper-soft C-Maj9 harmonic shimmer signaling proximity without loud drama.
+   */
+  playMicroAnticipationShimmer() {
+    if (this.muted || !this._canPlay('microShimmer', 550)) return;
     this.init();
     if (!this.ctx) return;
 
-    tactileImpact.onAnticipationRiser();
     const now = this.ctx.currentTime;
-    // Extended ceiling covers the slow-mo tick reveal (cruise + landing ≈ 3.7s)
-    const totalSec = Math.max(0.6, Math.min(4.4, Number(durationSec) || 1.65));
-
-    // 1. Sustained rising harmonic tension pad that swells in volume over totalSec
-    const padNotes = [HARMONIC_SCALE.C4, HARMONIC_SCALE.G4, HARMONIC_SCALE.D5, HARMONIC_SCALE.E5];
-    padNotes.forEach((freq, idx) => {
+    const notes = [HARMONIC_SCALE.C5, HARMONIC_SCALE.G5, HARMONIC_SCALE.D6];
+    notes.forEach((freq, idx) => {
       this._playWarmNote({
         freq,
-        endFreq: freq * 1.12,
-        startTime: now + idx * 0.04,
-        duration: totalSec,
-        peakGain: 0.055 + idx * 0.012,
+        startTime: now + idx * 0.032,
+        duration: 0.24,
+        peakGain: 0.026 - idx * 0.004,
         type: 'sine',
-        filterCutoff: 1650,
-        attackSec: totalSec * 0.65,
+        filterCutoff: 1900,
+        attackSec: 0.018,
+      });
+    });
+  }
+
+  /**
+   * POSITIVE RPE RESOLUTION BLOOM (Salimpoor NAcc Release)
+   * Instant consonant C-Major / Solfeggio 528Hz harp-celesta release when a live
+   * anticipation threat lands its target symbol.
+   */
+  playAnticipationResolutionBloom() {
+    if (this.muted || !this._canPlay('anticipationBloom', 320)) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const bloom = [
+      HARMONIC_SCALE.C4,
+      HARMONIC_SCALE.E4,
+      HARMONIC_SCALE.G4,
+      HARMONIC_SCALE.SOLFEGGIO_528,
+      HARMONIC_SCALE.G5,
+      HARMONIC_SCALE.C6,
+    ];
+    bloom.forEach((freq, idx) => {
+      this._playWarmNote({
+        freq,
+        startTime: now + idx * 0.024,
+        duration: 0.42,
+        peakGain: 0.052 + (idx === 3 ? 0.014 : 0),
+        type: 'sine',
+        filterCutoff: 2600,
+        attackSec: 0.01,
+      });
+    });
+  }
+
+  /**
+   * CLEAN NEUTRAL EXHALE (Honest Tension Release on Missed Tease)
+   * Soft, grounded 220ms downward settle (G4 -> D4) that grants clean cognitive closure
+   * when an organic anticipation reel misses — zero deceptive cheer, zero harsh buzzer.
+   */
+  playAnticipationExhale() {
+    if (this.muted || !this._canPlay('anticipationExhale', 280)) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    this._playWarmNote({
+      freq: HARMONIC_SCALE.G4,
+      endFreq: HARMONIC_SCALE.D4,
+      startTime: now,
+      duration: 0.22,
+      peakGain: 0.034,
+      type: 'sine',
+      filterCutoff: 880,
+      attackSec: 0.016,
+    });
+    this._playWarmNote({
+      freq: HARMONIC_SCALE.C4,
+      endFreq: HARMONIC_SCALE.G3,
+      startTime: now + 0.02,
+      duration: 0.2,
+      peakGain: 0.024,
+      type: 'sine',
+      filterCutoff: 620,
+      attackSec: 0.018,
+    });
+  }
+
+  /**
+   * DOPAMINE ANTICIPATION & FINAL-TILE SUSPENSE RISER (Cancellable Bus)
+   * Plays an unresolved sus4/dominant tension pad (yearning to resolve to C-Major)
+   * + accelerating heartbeat pulse roll. Stage 2 (Apex Reel 5) transposes up a whole tone.
+   */
+  playAnticipationRiser(durationSec = 1.65, stage = 1) {
+    const safeStage = stage >= 2 ? 2 : 1;
+    // Allow immediate Stage 1 -> Stage 2 Apex escalation without cooldown block
+    const isEscalation = safeStage > this.activeAnticipationStage && this.activeAnticipationStage > 0;
+    if (this.muted || (!isEscalation && !this._canPlay('anticipationRiser', 450))) return;
+    this.init();
+    if (!this.ctx) return;
+
+    // Cleanly fade any prior riser voice before starting the new/escalated stage
+    if (this.anticipationBusGain || this.activeAnticipationNodes.size > 0) {
+      this.stopAnticipationRiser({ resolve: 'abort' });
+    }
+
+    tactileImpact.onAnticipationRiser();
+    const now = this.ctx.currentTime;
+    const totalSec = Math.max(0.55, Math.min(4.4, Number(durationSec) || 1.65));
+
+    // Create dedicated cancellable sub-bus for this anticipation sequence
+    const busGain = this.ctx.createGain();
+    busGain.gain.setValueAtTime(1.0, now);
+    const targetBus = this.masterFilter || this.ctx.destination;
+    if (targetBus && typeof busGain.connect === 'function') {
+      try {
+        busGain.connect(targetBus);
+      } catch (_) {}
+    }
+    this.anticipationBusGain = busGain;
+    this.activeAnticipationStage = safeStage;
+
+    // Whole-tone upward shift on Stage 2 (Apex Reel 5) creates musical heightening
+    const stagePitchMul = safeStage === 2 ? 1.12246 : 1.0;
+
+    // 1. Suspended Dominant Tension Pad (G3-C4-F4-D5 -> tonal gravity toward C-Major!)
+    const padNotes = [
+      HARMONIC_SCALE.G3,
+      HARMONIC_SCALE.C4,
+      HARMONIC_SCALE.F4,
+      HARMONIC_SCALE.D5,
+    ];
+    padNotes.forEach((freq, idx) => {
+      this._playAnticipationVoice({
+        freq: freq * stagePitchMul,
+        endFreq: freq * stagePitchMul * 1.08,
+        startTime: now + idx * 0.035,
+        duration: totalSec,
+        peakGain: (0.048 + idx * 0.01) * (safeStage === 2 ? 1.12 : 1.0),
+        type: 'sine',
+        filterCutoff: 1550 + safeStage * 220,
+        attackSec: totalSec * 0.58,
+        busGain,
       });
     });
 
-    // 2. Accelerating Tempo Heartbeat / Drum Roll + Rising Volume & Pitch Crescendo!
-    // Pulse intervals shrink from ~135ms down to ~42ms while gain ramps from 0.038 up to 0.145
+    // 2. Accelerating Tempo Heartbeat / Drum Roll + Rising Volume & Pitch Crescendo
     const scaleLadder = [
       HARMONIC_SCALE.C4,
       HARMONIC_SCALE.D4,
@@ -491,34 +764,33 @@ class SoundEngine {
     let stepIdx = 0;
     while (cursor < totalSec - 0.04 && stepIdx < 48) {
       const progress = Math.min(1, cursor / totalSec);
-      // Accelerating tempo: interval shrinks from 0.135s -> 0.042s
-      const stepInterval = 0.135 - progress * 0.093;
-      // Increasing volume: gain ramps 3.6x louder as the final tile approaches!
-      const pulseGain = 0.038 + Math.pow(progress, 1.35) * 0.11;
+      const stepInterval = (safeStage === 2 ? 0.118 : 0.135) - progress * 0.082;
+      const pulseGain = (0.036 + Math.pow(progress, 1.35) * 0.105) * (safeStage === 2 ? 1.08 : 1.0);
       const noteFreq =
-        scaleLadder[Math.min(scaleLadder.length - 1, Math.floor(progress * scaleLadder.length))];
+        scaleLadder[Math.min(scaleLadder.length - 1, Math.floor(progress * scaleLadder.length))] *
+        stagePitchMul;
 
-      // Low heartbeat thud that accelerates in tempo
-      this._playWarmNote({
-        freq: 72 + progress * 48,
+      this._playAnticipationVoice({
+        freq: (72 + progress * 48) * (safeStage === 2 ? 1.06 : 1.0),
         endFreq: 38,
         startTime: now + cursor,
         duration: Math.max(0.038, stepInterval * 0.82),
-        peakGain: pulseGain * 1.15,
+        peakGain: pulseGain * 1.12,
         type: 'triangle',
         filterCutoff: 320 + progress * 480,
         attackSec: 0.005,
+        busGain,
       });
 
-      // Shimmering harmonic pulse climbing in pitch & volume
-      this._playWarmNote({
-        freq: noteFreq,
+      this._playAnticipationVoice({
+        freq: Math.min(HARMONIC_SCALE.G6, noteFreq),
         startTime: now + cursor,
         duration: Math.max(0.045, stepInterval * 0.9),
-        peakGain: pulseGain * 0.78,
+        peakGain: pulseGain * 0.74,
         type: 'sine',
         filterCutoff: 1200 + progress * 1400,
         attackSec: 0.006,
+        busGain,
       });
 
       cursor += stepInterval;
@@ -1317,35 +1589,6 @@ class SoundEngine {
   playAscensionCashOut() {
     this.playSfxSample('coins', 0.5);
     this.playWinCelebration('big');
-  }
-
-  playSolarFireball() {
-    if (this.muted || !this._canPlay('solarFireball', 120)) return;
-    this.init();
-    if (!this.ctx) return;
-
-    tactileImpact.onSolarFireball();
-    const now = this.ctx.currentTime;
-    this._playWarmNote({
-      freq: HARMONIC_SCALE.G3 || 196,
-      endFreq: HARMONIC_SCALE.C5,
-      startTime: now,
-      duration: 0.28,
-      peakGain: 0.08,
-      type: 'triangle',
-      filterCutoff: 1500,
-      attackSec: 0.015,
-    });
-    this._playWarmNote({
-      freq: HARMONIC_SCALE.E4,
-      endFreq: HARMONIC_SCALE.G5,
-      startTime: now + 0.05,
-      duration: 0.24,
-      peakGain: 0.06,
-      type: 'sine',
-      filterCutoff: 1800,
-      attackSec: 0.012,
-    });
   }
 }
 
