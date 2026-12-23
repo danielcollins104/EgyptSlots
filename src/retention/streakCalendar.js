@@ -105,10 +105,26 @@ export function evaluateStreakContinuity(rawState, now = new Date()) {
       shieldUsedOnDate: today,
     };
     shieldSavedBanner = true;
-    return { state: protectedState, canClaimToday: true, shieldSavedBanner };
+    return { state: protectedState, canClaimToday: true, shieldSavedBanner, gentleStepBackBanner: false };
   }
 
-  // Missed too many days without shield -> fresh Day 1 cycle (shields remain!)
+  // Non-punitive Dynasty Streak Policy:
+  //  - Missing 1 day without a shield or 2-5 days (gap 2..6): gentle 1-day step-back instead of brutal Day-1 wipe!
+  //  - Missing 6+ days (gap >= 7): fresh welcoming cycle (shields always preserved!)
+  if (gap >= 2 && gap <= 6 && state.streakDay > 1) {
+    return {
+      state: {
+        ...state,
+        streakDay: Math.max(1, state.streakDay - 1),
+        shieldUsedOnDate: null,
+      },
+      canClaimToday: true,
+      shieldSavedBanner: false,
+      gentleStepBackBanner: true,
+    };
+  }
+
+  // Long absence -> fresh Day 1 cycle (shields remain!)
   return {
     state: {
       ...state,
@@ -117,6 +133,7 @@ export function evaluateStreakContinuity(rawState, now = new Date()) {
     },
     canClaimToday: true,
     shieldSavedBanner: false,
+    gentleStepBackBanner: false,
   };
 }
 
@@ -176,7 +193,8 @@ export function claimStreakDay(state, now = new Date()) {
 }
 
 export function buildStreakCalendarView(state, now = new Date()) {
-  const { state: checked, canClaimToday, shieldSavedBanner } = evaluateStreakContinuity(state, now);
+  const { state: checked, canClaimToday, shieldSavedBanner, gentleStepBackBanner = false } =
+    evaluateStreakContinuity(state, now);
   const nextClaimDay = canClaimToday ? (checked.streakDay % 7) + 1 : null;
   const completedInCycle = checked.streakDay === 7 && canClaimToday ? 0 : checked.streakDay;
 
@@ -196,6 +214,7 @@ export function buildStreakCalendarView(state, now = new Date()) {
     canClaimToday,
     nextClaimDay,
     shieldSavedBanner,
+    gentleStepBackBanner,
     days,
   };
 }

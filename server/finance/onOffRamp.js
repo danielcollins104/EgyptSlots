@@ -505,13 +505,24 @@ export class OnOffRampService {
 
   /**
    * Signs a MoonPay Web SDK overlay URL (`moonPaySdk.generateUrlForSigning()`)
-   * using the server's `MOONPAY_SECRET_KEY` after verifying the URL origin.
+   * using the server's `MOONPAY_SECRET_KEY` after verifying origin, key prefix,
+   * publishable key, and (when provided) server-side order parameters.
    */
   signMoonPayOverlayUrl(user, { url, orderId = null } = {}) {
     if (!user || user.status !== 'active') throw forbidden('ACCOUNT_INACTIVE', 'Account is not active.');
     const mpCfg = this.config.onOffRamp?.moonpay || {};
+    const isProd = mpCfg.environment === 'production';
+    const pubKey = String(mpCfg.publishableKey || '').trim().replace(/^['"]|['"]$/g, '');
     const secKey = String(mpCfg.secretKey || '').trim().replace(/^['"]|['"]$/g, '');
     if (!secKey) throw bad('MOONPAY_NOT_CONFIGURED', 'MoonPay signing secret is not configured.');
+    const expectedSec = isProd ? 'sk_live_' : 'sk_test_';
+    if (!secKey.startsWith(expectedSec)) {
+      throw new AppError(
+        502,
+        'MOONPAY_KEY_MISMATCH',
+        `MoonPay configuration mismatch: MOONPAY_SECRET_KEY must start with ${expectedSec} for ${isProd ? 'production' : 'sandbox'} mode.`
+      );
+    }
     const rawUrl = String(url || '').trim();
     let parsed;
     try {
@@ -519,17 +530,35 @@ export class OnOffRampService {
     } catch {
       throw bad('INVALID_URL', 'Invalid MoonPay widget URL.');
     }
-    const allowedHosts =
-      mpCfg.environment === 'production'
-        ? new Set(['buy.moonpay.com', 'sell.moonpay.com'])
-        : new Set(['buy-sandbox.moonpay.com', 'sell-sandbox.moonpay.com']);
+    const allowedHosts = isProd
+      ? new Set(['buy.moonpay.com', 'sell.moonpay.com'])
+      : new Set(['buy-sandbox.moonpay.com', 'sell-sandbox.moonpay.com']);
     if (parsed.protocol !== 'https:' || !allowedHosts.has(parsed.hostname)) {
       throw bad('INVALID_ORIGIN', 'URL origin is not an allowed MoonPay host for this environment.');
     }
+    if (!parsed.search || parsed.search.length <= 1) {
+      throw bad('INVALID_URL', 'MoonPay widget URL must include query parameters.');
+    }
+    if (parsed.searchParams.has('signature')) {
+      throw bad('ALREADY_SIGNED', 'MoonPay widget URL must not already contain a signature parameter.');
+    }
+    if (pubKey && parsed.searchParams.get('apiKey') !== pubKey) {
+      throw bad('INVALID_API_KEY', 'MoonPay widget URL apiKey does not match server configuration.');
+    }
     if (orderId) {
-      const existing = this.db.get('SELECT id, user_id FROM onramp_orders WHERE id = ?', String(orderId));
-      if (!existing || existing.user_id !== user.id) {
+      const existing = this.db.get('SELECT id, user_id, provider, metadata FROM onramp_orders WHERE id = ?', String(orderId));
+      if (!existing || existing.user_id !== user.id || existing.provider !== 'moonpay') {
         throw notFound('ORDER_NOT_FOUND', 'On-ramp order not found.');
+      }
+      const extId = parsed.searchParams.get('externalTransactionId');
+      if (extId && extId !== existing.id) {
+        throw bad('ORDER_MISMATCH', 'Widget externalTransactionId does not match order.');
+      }
+      let meta = {};
+      try { meta = JSON.parse(existing.metadata || '{}'); } catch {}
+      const reqAddr = parsed.searchParams.get('walletAddress');
+      if (meta.walletAddress && reqAddr && reqAddr !== meta.walletAddress) {
+        throw bad('WALLET_MISMATCH', 'Widget walletAddress does not match player embedded wallet.');
       }
     }
     const signature = crypto.createHmac('sha256', secKey).update(parsed.search, 'utf8').digest('base64');

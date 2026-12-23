@@ -1866,10 +1866,10 @@ assert(
   '3 persistent sequential 3-step Story Questlines (Pharaoh Trials) are configured'
 );
 assert(
-  WEEKLY_GRAND_DECREES.length === 3 &&
-    ROYAL_PASS_CONFIG.tiers.length === 10 &&
+  WEEKLY_GRAND_DECREES.length >= 4 &&
+    ROYAL_PASS_CONFIG.tiers.length === 15 &&
     ROYAL_PASS_CONFIG.premiumCostGc > 0,
-  '3 Weekly Grand Decrees and 10-tier GC-only Pharaoh Royal Pass are configured'
+  '4 Weekly Grand Decrees (incl. Casual tier) and 15-tier GC-only Pharaoh Royal Pass are configured'
 );
 const upgradedMissionsPanelSrc = fs.readFileSync(path.join(rootDir, 'src/components/MissionsPanel.jsx'), 'utf8');
 const upgradedBonusModalSrc = fs.readFileSync(path.join(rootDir, 'src/components/BonusGameModal.jsx'), 'utf8');

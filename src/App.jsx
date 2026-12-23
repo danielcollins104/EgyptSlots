@@ -30,6 +30,7 @@ import {
   User,
   Disc,
   Sliders,
+  ChevronDown,
 } from 'lucide-react';
 import {
   CASINO_BRAND,
@@ -459,6 +460,11 @@ export default function App() {
       const addedGC = res.granted?.gc || 0;
       const addedSC = res.granted?.sc || 0;
       const streakDays = res.granted?.streakDays || 1;
+      const graceNote = res.granted?.graceApplied
+        ? ' • 🛡️ SOLAR GRACE PROTECTED YOUR STREAK!'
+        : res.granted?.welcomeBackGc > 0
+        ? ` • 🌅 WELCOME BACK (+${Number(res.granted.welcomeBackGc).toLocaleString()} GC INCLUDED)!`
+        : '';
       setVipProg((prev) => ({ ...prev, dailyStreak: streakDays }));
       const streakLabel = streakDays > 1 ? ` (🔥 DAY ${streakDays} STREAK!)` : '';
       const parts = [];
@@ -466,7 +472,7 @@ export default function App() {
       if (addedGC > 0) parts.push(`+${addedGC.toLocaleString()} GC`);
       setFloatingWinText(`🪙 ${parts.join(' & ')}!`);
       setFloatingWinKey((k) => k + 1);
-      setStatusMessage(`FREE DAILY BONUS COIN CLAIMED${streakLabel}! ${parts.join(' & ')} CREDITED TO YOUR BALANCE!`);
+      setStatusMessage(`FREE DAILY BONUS COIN CLAIMED${streakLabel}! ${parts.join(' & ')} CREDITED TO YOUR BALANCE!${graceNote}`);
       audioManager.rewards.playAchievementUnlocked();
     } catch (err) {
       if (err instanceof ApiError && err.code === 'ALREADY_CLAIMED') {
@@ -723,7 +729,32 @@ export default function App() {
   const [winningCells, setWinningCells] = useState(EMPTY_WIN_CELLS);
   const [activeWinLineIdx, setActiveWinLineIdx] = useState(0);
   const [bigWinAmount, setBigWinAmount] = useState(0);
+  const [activeJackpotWin, setActiveJackpotWin] = useState(null);
+  const [liveJackpotPools, setLiveJackpotPools] = useState({ GC: null, SC: null });
   const [statusMessage, setStatusMessage] = useState(THEME_COPY.welcomeTicker);
+
+  // Sync authoritative live jackpot pools from server (ZERO fabricated local ticks)
+  useEffect(() => {
+    let alive = true;
+    const syncJackpots = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      api.jackpotState()
+        .then((res) => {
+          if (!alive || !res?.jackpots?.pools) return;
+          setLiveJackpotPools((prev) => ({
+            GC: res.jackpots.pools.GC || prev.GC,
+            SC: res.jackpots.pools.SC || prev.SC,
+          }));
+        })
+        .catch(() => {});
+    };
+    syncJackpots();
+    const poll = setInterval(syncJackpots, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(poll);
+    };
+  }, []);
 
   // Casino Game Juice & Physical Cabinet Feedback (direct DOM class toggle avoids 2x full-tree React re-renders per column slam)
   const cabinetBoxRef = useRef(null);
@@ -1225,6 +1256,25 @@ export default function App() {
   const [guardianStrikeEvent, setGuardianStrikeEvent] = useState(null);
   const landedSymbolsByColRef = useRef([null, null, null, null, null]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [rewardsHubOpen, setRewardsHubOpen] = useState(false);
+  const rewardsHubRef = useRef(null);
+  useEffect(() => {
+    if (!rewardsHubOpen) return undefined;
+    const onPointerDown = (e) => {
+      if (rewardsHubRef.current && !rewardsHubRef.current.contains(e.target)) {
+        setRewardsHubOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setRewardsHubOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [rewardsHubOpen]);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [responsibleGamingOpen, setResponsibleGamingOpen] = useState(false);
   const [experienceModalOpen, setExperienceModalOpen] = useState(false);
@@ -2193,6 +2243,28 @@ export default function App() {
     if (s.vip) {
       setVipProg((prev) => ({ ...prev, ...s.vip }));
     }
+    if (Array.isArray(s.jackpotPools)) {
+      const jpCur = s.currency || currencyMode;
+      setLiveJackpotPools((prev) => ({ ...prev, [jpCur]: s.jackpotPools }));
+    }
+    if (s.jackpotWin) {
+      const jp = s.jackpotWin;
+      setActiveJackpotWin(jp);
+      setBigWinAmount(jp.payout || 0);
+      setWinSplashAmount(0);
+      if (serverBalance) applyServerBalance(serverBalance);
+      audioManager.rewards.playOutcome({
+        wager: spinBet,
+        payout: jp.payout || finalTotalWin,
+        isJackpot: true,
+        jackpotTier: jp.tierId,
+      });
+      triggerCabinetImpact('mega');
+      triggerDualGuardianAcrobatics('climax', { showBadge: true, playAudio: false, intensity: 1.25 });
+      setStatusMessage(
+        `👑 ${jp.tierLabel} JACKPOT STRUCK! +${isSC ? `$${Number(jp.payout).toFixed(2)} SC` : `${Math.round(jp.payout).toLocaleString()} GC`} • RECEIPT ${jp.confirmationCode}`
+      );
+    }
     if (s.last50BonusBoost?.triggered) {
       const boostGc = Number(s.last50BonusBoost.amountGc || 500);
       soundEngine.playWinCelebration?.('super');
@@ -2320,7 +2392,7 @@ export default function App() {
       setWinSplashAmount(0);
       setBigWinAmount(0);
       setFloatingWinText(null);
-      audioManager.rewards.playOutcome({
+      const outcomeResult = audioManager.rewards.playOutcome({
         wager: spinBet,
         payout: finalTotalWin,
         isJackpot: confirmedJackpot,
@@ -2338,7 +2410,6 @@ export default function App() {
         if (isBigBase) {
           tactileImpact.onWinCelebration('big', { isTurbo: turboFlow });
         }
-        soundEngine.playWin(false);
         if (!shouldTriggerGuardianPowerUpSequence) {
           triggerDualGuardianAcrobatics(isBigBase || bonusCount >= 3 ? 'bigWin' : 'standardWin', {
             showBadge: isBigBase || bonusCount >= 3,
@@ -2346,8 +2417,8 @@ export default function App() {
             intensity: isBigBase ? 1.12 : 0.96,
           });
         }
-      } else if (spinOutcome.isPartialReturn) {
-        // Anti-LDW Ethical Calibration: understated soft chime & honest net-return display
+      } else if (spinOutcome.isPartialReturn && !outcomeResult) {
+        // Fallback Anti-LDW chime only if AudioManager did not already play outcomePartialReturn
         soundEngine.playPartialReturnChime?.();
       }
 
@@ -3207,7 +3278,7 @@ export default function App() {
       ambientMusicEngine.clearSuspense?.();
       audioManager.unlock();
       audioManager.spin.onSpinPressed();
-      soundEngine.playSpinStart();
+      tactileImpact.onSpinStart();
       experienceEventManager.emit('exp:spin_start', { currency: currencyMode, bet: currentBet });
 
       // Occasional crisp spin-start martial flourish (only for awakened Stage 1+ guardians!)
@@ -4010,177 +4081,209 @@ export default function App() {
           </button>
 
           <div className="sweepstakes-action-btns">
-            {canClaimDaily && (
-              <button
-                type="button"
-                className="dc-pay-btn daily-free-claim-btn daily-coin-topbar-btn"
-                disabled={claimingDaily}
-                onClick={() => {
-                  soundEngine.playButtonClick(780);
-                  handleClaimDailyBonus();
-                }}
-                title={
-                  !entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0
-                    ? `Click your Free Daily Bonus Coin to claim +${Number(dailyReward?.sc ?? 1).toFixed(2)} SC & +${Number(dailyReward?.gc ?? 2000).toLocaleString()} GC!`
-                    : `Click to claim your Free Daily Bonus (+${Number(dailyReward?.gc ?? 2000).toLocaleString()} GC)!`
-                }
-              >
-                <span className="daily-coin-chip-emblem" aria-hidden="true">
-                  {!entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0 ? '1SC' : 'GC'}
-                </span>
-                <div className="pay-btn-labels">
-                  <span className="pay-btn-primary">
-                    {claimingDaily ? 'CLAIMING...' : 'DAILY COIN'}
-                  </span>
-                  <span className="pay-btn-secondary">
-                    {!entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0
-                      ? `+${Number(dailyReward?.sc ?? 1).toFixed(2)} SC`
-                      : `+${Number(dailyReward?.gc ?? 2000).toLocaleString()} GC`}
-                  </span>
+            {(() => {
+              const rewardsReadyCount =
+                (canClaimDaily ? 1 : 0) +
+                (claimableMissionsCount > 0 || missions.comebackDue ? 1 : 0) +
+                (relicAlbum.view.actionBadgeCount > 0 ? 1 : 0) +
+                (solarCup.view.pendingWeeklyReward ? 1 : 0) +
+                (streakCalendar.view.canClaimToday ? 1 : 0);
+              return (
+                <div className="rewards-hub-anchor" ref={rewardsHubRef}>
+                  <button
+                    type="button"
+                    className={`dc-pay-btn rewards-hub-trigger ${rewardsReadyCount > 0 ? 'dc-has-alert' : ''} ${rewardsHubOpen ? 'is-open' : ''}`}
+                    onClick={() => {
+                      soundEngine.playButtonClick(720);
+                      setRewardsHubOpen((prev) => !prev);
+                    }}
+                    aria-expanded={rewardsHubOpen}
+                    aria-haspopup="menu"
+                    title="Open Rewards Hub: Daily Bonus, Missions, Relics, Solar Cup, 7-Day Streak & VIP Deals"
+                  >
+                    <Gift size={15} className="pay-btn-icon" />
+                    <div className="pay-btn-labels">
+                      <span className="pay-btn-primary">REWARDS</span>
+                      <span className="pay-btn-secondary">
+                        {canClaimDaily
+                          ? '+1 SC FREE'
+                          : rewardsReadyCount > 0
+                          ? `${rewardsReadyCount} READY`
+                          : `VIP LV.${vipProg?.level || 1}`}
+                      </span>
+                    </div>
+                    {rewardsReadyCount > 0 && (
+                      <span className="rewards-hub-badge" aria-label={`${rewardsReadyCount} rewards ready`}>
+                        {rewardsReadyCount}
+                      </span>
+                    )}
+                    <ChevronDown size={13} className={`rewards-hub-chevron ${rewardsHubOpen ? 'rotated' : ''}`} />
+                  </button>
+
+                  {rewardsHubOpen && (
+                    <div className="rewards-hub-popover" role="menu" aria-label="Rewards Hub">
+                      <div className="rewards-hub-header">
+                        <span className="rewards-hub-title">ROYAL REWARDS HUB</span>
+                        <span className="rewards-hub-vip-chip">VIP LV.{vipProg?.level || 1}</span>
+                      </div>
+
+                      {canClaimDaily && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="rewards-hub-item is-featured"
+                          disabled={claimingDaily}
+                          onClick={() => {
+                            soundEngine.playButtonClick(780);
+                            setRewardsHubOpen(false);
+                            handleClaimDailyBonus();
+                          }}
+                        >
+                          <span className="rewards-hub-icon emerald">
+                            {!entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0 ? '1SC' : 'GC'}
+                          </span>
+                          <div className="rewards-hub-meta">
+                            <strong>{claimingDaily ? 'Claiming Daily Coin...' : 'Claim Free Daily Bonus'}</strong>
+                            <span>
+                              {!entertainmentOnly && geoStatus?.scAllowed !== false && Number(dailyReward?.sc ?? 1) > 0
+                                ? `+${Number(dailyReward?.sc ?? 1).toFixed(2)} SC & +${Number(dailyReward?.gc ?? 2000).toLocaleString()} GC`
+                                : `+${Number(dailyReward?.gc ?? 2000).toLocaleString()} Gold Coins`}
+                            </span>
+                          </div>
+                          <span className="rewards-hub-pill ready">CLAIM</span>
+                        </button>
+                      )}
+
+                      <div className="rewards-hub-grid">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={`rewards-hub-item ${claimableMissionsCount > 0 || missions.comebackDue ? 'has-ready' : ''}`}
+                          onClick={() => {
+                            soundEngine.playButtonClick(740);
+                            setRewardsHubOpen(false);
+                            setMissionsModalOpen(true);
+                          }}
+                        >
+                          <span className="rewards-hub-icon gold"><Trophy size={15} /></span>
+                          <div className="rewards-hub-meta">
+                            <strong>Missions</strong>
+                            <span>
+                              {claimableMissionsCount > 0
+                                ? `${claimableMissionsCount} ready to claim`
+                                : `${completedMissionsCount}/${missions.view.list.length} completed`}
+                            </span>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={`rewards-hub-item ${relicAlbum.view.actionBadgeCount > 0 ? 'has-ready' : ''}`}
+                          onClick={() => {
+                            soundEngine.playButtonClick(760);
+                            setRewardsHubOpen(false);
+                            setRelicAlbumOpen(true);
+                            advanceFtueRef.current?.('meta');
+                          }}
+                        >
+                          <span className="rewards-hub-icon purple"><Gem size={15} /></span>
+                          <div className="rewards-hub-meta">
+                            <strong>Relic Album</strong>
+                            <span>
+                              {relicAlbum.view.canForge
+                                ? 'Ready to forge!'
+                                : `${relicAlbum.view.unlockedCount}/${relicAlbum.view.totalRelics} relics`}
+                            </span>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={`rewards-hub-item ${solarCup.view.pendingWeeklyReward ? 'has-ready' : ''}`}
+                          onClick={() => {
+                            soundEngine.playButtonClick(770);
+                            setRewardsHubOpen(false);
+                            setSolarCupOpen(true);
+                            advanceFtueRef.current?.('meta');
+                          }}
+                        >
+                          <span className="rewards-hub-icon gold"><Crown size={15} /></span>
+                          <div className="rewards-hub-meta">
+                            <strong>Solar Cup</strong>
+                            <span>
+                              {solarCup.view.pendingWeeklyReward
+                                ? 'Weekly reward ready!'
+                                : `Rank #${solarCup.view.playerRank}`}
+                            </span>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={`rewards-hub-item ${streakCalendar.view.canClaimToday ? 'has-ready' : ''}`}
+                          onClick={() => {
+                            soundEngine.playButtonClick(780);
+                            setRewardsHubOpen(false);
+                            setStreakCalendarOpen(true);
+                            advanceFtueRef.current?.('meta');
+                          }}
+                        >
+                          <span className="rewards-hub-icon emerald"><Flame size={15} /></span>
+                          <div className="rewards-hub-meta">
+                            <strong>7-Day Streak</strong>
+                            <span>
+                              {streakCalendar.view.canClaimToday
+                                ? `Claim Day ${streakCalendar.view.nextClaimDay}!`
+                                : `Day ${streakCalendar.view.streakDay}/7`}
+                            </span>
+                          </div>
+                        </button>
+                      </div>
+
+                      <div className="rewards-hub-footer-row">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="rewards-hub-footer-btn vip"
+                          onClick={() => {
+                            soundEngine.playButtonClick(760);
+                            setRewardsHubOpen(false);
+                            setVipPromoAdReason('vip_flash');
+                            setVipPromoAdOpen(true);
+                          }}
+                        >
+                          <Gift size={14} />
+                          <span>50% OFF VIP Deal</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="rewards-hub-footer-btn"
+                          onClick={() => {
+                            soundEngine.playButtonClick(540);
+                            setRewardsHubOpen(false);
+                            setPaymentModalTab('history');
+                            setPaymentModalOpen(true);
+                          }}
+                        >
+                          <History size={14} />
+                          <span>History</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </button>
-            )}
-
-            <button
-              type="button"
-              className="dc-pay-btn daily-missions-btn"
-              onClick={() => {
-                soundEngine.playButtonClick(740);
-                setMissionsModalOpen(true);
-              }}
-              title="Open Daily Royal Decrees (Missions) to claim bonus GC & SC rewards"
-              style={
-                claimableMissionsCount > 0 || missions.comebackDue
-                  ? {
-                      background: 'linear-gradient(135deg, #f59e0b, #b45309)',
-                      borderColor: '#fde68a',
-                      boxShadow: '0 0 14px rgba(245, 158, 11, 0.6)',
-                    }
-                  : undefined
-              }
-            >
-              <Trophy size={15} className="pay-btn-icon" />
-              <div className="pay-btn-labels">
-                <span className="pay-btn-primary">MISSIONS</span>
-                <span className="pay-btn-secondary">
-                  {claimableMissionsCount > 0
-                    ? `${claimableMissionsCount} READY!`
-                    : `${completedMissionsCount}/${missions.view.list.length} DONE`}
-                </span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              className="dc-pay-btn relic-album-btn"
-              onClick={() => {
-                soundEngine.playButtonClick(760);
-                setRelicAlbumOpen(true);
-                advanceFtueRef.current?.('meta');
-              }}
-              title={`Pharaoh's Sacred Relic Album — ${relicAlbum.view.unlockedCount}/${relicAlbum.view.totalRelics} Relics • ${relicAlbum.view.shards} Shards`}
-              style={
-                relicAlbum.view.actionBadgeCount > 0
-                  ? {
-                      background: 'linear-gradient(135deg, #7c3aed 0%, #0284c7 100%)',
-                      borderColor: '#fde68a',
-                      boxShadow: '0 0 14px rgba(124, 58, 237, 0.6)',
-                    }
-                  : undefined
-              }
-            >
-              <Gem size={15} className="pay-btn-icon" />
-              <div className="pay-btn-labels">
-                <span className="pay-btn-primary">RELICS</span>
-                <span className="pay-btn-secondary">
-                  {relicAlbum.view.canForge
-                    ? 'FORGE!'
-                    : `${relicAlbum.view.unlockedCount}/${relicAlbum.view.totalRelics}`}
-                </span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              className="dc-pay-btn solar-cup-btn"
-              onClick={() => {
-                soundEngine.playButtonClick(770);
-                setSolarCupOpen(true);
-                advanceFtueRef.current?.('meta');
-              }}
-              title={`Pharaoh's Solar Cup Weekly Leaderboard — Rank #${solarCup.view.playerRank} (${solarCup.view.division.name})`}
-              style={
-                solarCup.view.pendingWeeklyReward
-                  ? {
-                      background: 'linear-gradient(135deg, #d97706 0%, #0284c7 100%)',
-                      borderColor: '#fde68a',
-                      boxShadow: '0 0 14px rgba(245, 158, 11, 0.6)',
-                    }
-                  : undefined
-              }
-            >
-              <Crown size={15} className="pay-btn-icon" />
-              <div className="pay-btn-labels">
-                <span className="pay-btn-primary">CUP</span>
-                <span className="pay-btn-secondary">
-                  {solarCup.view.pendingWeeklyReward
-                    ? 'REWARD!'
-                    : `#${solarCup.view.playerRank}`}
-                </span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              className="dc-pay-btn streak-cal-btn"
-              onClick={() => {
-                soundEngine.playButtonClick(780);
-                setStreakCalendarOpen(true);
-                advanceFtueRef.current?.('meta');
-              }}
-              title={`7-Day Solar Streak Calendar — Day ${Math.max(1, streakCalendar.view.streakDay)} • ${streakCalendar.view.shields} Ankh Shield${streakCalendar.view.shields === 1 ? '' : 's'}`}
-              style={
-                streakCalendar.view.canClaimToday
-                  ? {
-                      background: 'linear-gradient(135deg, #059669 0%, #d97706 100%)',
-                      borderColor: '#fde68a',
-                      boxShadow: '0 0 14px rgba(16, 185, 129, 0.6)',
-                    }
-                  : undefined
-              }
-            >
-              <Flame size={15} className="pay-btn-icon" />
-              <div className="pay-btn-labels">
-                <span className="pay-btn-primary">STREAK</span>
-                <span className="pay-btn-secondary">
-                  {streakCalendar.view.canClaimToday
-                    ? `DAY ${streakCalendar.view.nextClaimDay}!`
-                    : `DAY ${streakCalendar.view.streakDay}/7`}
-                </span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              className="dc-pay-btn vip-flash-deal-btn"
-              onClick={() => {
-                soundEngine.playButtonClick(760);
-                setVipPromoAdReason('vip_flash');
-                setVipPromoAdOpen(true);
-              }}
-              title={`VIP Level ${vipProg?.level || 1} (${vipProg?.tierName || 'BRONZE INITIATE'}) • ${vipProg?.progressPct || 0}% to Next Level Drop! Click for 50% OFF VIP Deal`}
-            >
-              <Gift size={15} className="pay-btn-icon" />
-              <div className="pay-btn-labels">
-                <span className="pay-btn-primary">50% OFF</span>
-                <span className="pay-btn-secondary">VIP LV.{vipProg?.level || 1}</span>
-              </div>
-            </button>
+              );
+            })()}
 
             <button
               className={`dc-pay-btn buy-gc-btn ${currencyMode === 'SC' && sweepsCoins < 0.15 ? 'urgent-refill-pulse' : ''}`}
               onClick={() => {
                 soundEngine.playButtonClick(700);
+                setRewardsHubOpen(false);
                 setPaymentModalTab('store');
                 setPaymentModalOpen(true);
               }}
@@ -4197,6 +4300,7 @@ export default function App() {
               className="dc-pay-btn redeem-sc-btn"
               onClick={() => {
                 soundEngine.playButtonClick(800);
+                setRewardsHubOpen(false);
                 setPaymentModalTab('redeem');
                 setPaymentModalOpen(true);
               }}
@@ -4208,22 +4312,10 @@ export default function App() {
                 <span className="pay-btn-secondary">PRIZES</span>
               </div>
             </button>
-
-            <button
-              className="dc-action-btn tx-history-btn"
-              onClick={() => {
-                soundEngine.playButtonClick(540);
-                setPaymentModalTab('history');
-                setPaymentModalOpen(true);
-              }}
-              title="View Payment & Redemption History"
-            >
-              <History size={15} />
-            </button>
           </div>
         </div>
 
-        {/* Desktop Game Controls & Color Spectrum Switcher (Demo/Cheat buttons removed for server-authoritative security) */}
+        {/* Decluttered Desktop Controls (Utility modals live cleanly inside VIP Menu drawer) */}
         <div className="dc-topbar-actions desktop-actions">
           <button
             className={`dc-action-btn turbo-flow-btn ${turboFlow ? 'active-turbo' : ''}`}
@@ -4232,97 +4324,11 @@ export default function App() {
               setTurboFlow(!turboFlow);
             }}
             onMouseEnter={() => soundEngine.playButtonHover()}
-            title={turboFlow ? "Turbo Flow Active: Rapid Spins (Click to switch to Standard)" : "Enable Turbo Flow: Hypnotic Rapid Spins"}
+            title={turboFlow ? "Turbo Flow Active: Rapid Spins (Click to switch to Standard)" : "Enable Turbo Flow: Rapid Spins"}
           >
             <Zap size={15} className={turboFlow ? 'zap-turbo-active' : ''} />
             <span>{turboFlow ? 'TURBO ON' : 'TURBO'}</span>
           </button>
-
-          <button
-            className="dc-action-btn active-mode"
-            onClick={() => {
-              soundEngine.playButtonClick();
-              setNeonThemeIdx((p) => (p + 1) % COLOR_PALETTES.length);
-            }}
-            onMouseEnter={() => soundEngine.playButtonHover()}
-            title="Cycle Color Spectrum"
-          >
-            <Palette size={15} />
-            <span>{currentTheme.label}</span>
-          </button>
-
-          <button
-            className="dc-action-btn"
-            onClick={() => {
-              soundEngine.playButtonClick();
-              setPaytableInitialTab('symbols');
-              setPaytableOpen(true);
-            }}
-            onMouseEnter={() => soundEngine.playButtonHover()}
-            title="Open paytable and rules (P)"
-            aria-label="Open paytable and rules (P)"
-          >
-            <BookOpen size={15} />
-            <span>Paytable &amp; Rules</span>
-          </button>
-
-          <button
-            className="dc-action-btn"
-            onClick={() => {
-              soundEngine.playButtonClick(640);
-              setPaytableInitialTab('fairness');
-              setPaytableOpen(true);
-            }}
-            onMouseEnter={() => soundEngine.playButtonHover()}
-            title="Verify Provably Fair HMAC-SHA256 Seeds, Spin Receipts & Certified 80.0% RTP"
-            aria-label="Verify Provably Fair & RTP"
-          >
-            <ShieldCheck size={15} color="#4ade80" />
-            <span>Provably Fair</span>
-          </button>
-
-          <button
-            className="dc-action-btn"
-            onClick={() => {
-              soundEngine.playButtonClick(620);
-              setResponsibleGamingOpen(true);
-            }}
-            onMouseEnter={() => soundEngine.playButtonHover()}
-            title="Responsible Gaming: Session Reality Check, Deposit & Wager Limits, Cool-Off"
-            aria-label="Responsible Gaming & Player Limits"
-          >
-            <ShieldCheck size={15} color="#38bdf8" />
-            <span>RG Limits</span>
-          </button>
-
-          <button
-            className="dc-action-btn"
-            onClick={() => {
-              soundEngine.playButtonClick(650);
-              experienceEventManager.emit('exp:ui_tap');
-              setExperienceModalOpen(true);
-            }}
-            onMouseEnter={() => soundEngine.playButtonHover()}
-            title="Sensory, Accessibility, Reduced Motion & Session Goal Settings"
-            aria-label="Experience and Accessibility Settings"
-          >
-            <span>🎛️ Experience</span>
-          </button>
-
-          <button
-            className="dc-action-btn"
-            onClick={() => {
-              soundEngine.playButtonClick(680);
-              setKeyboardShortcutsOpen((prev) => !prev);
-            }}
-            onMouseEnter={() => soundEngine.playButtonHover()}
-            title="Keyboard shortcuts and foldable posture (?)"
-            aria-label="Keyboard shortcuts and foldable posture (?)"
-          >
-            <span style={{ fontWeight: 900, fontSize: '0.82rem' }}>?</span>
-          </button>
-
-          <AmbientMusicBar onOpenAudioSettings={() => setAudioSettingsOpen(true)} />
 
           <button
             className="dc-action-btn"
@@ -4367,23 +4373,6 @@ export default function App() {
             </div>
           ) : (
             <div className="topbar-auth-group">
-              {googleAuthAvailable && (
-                <button
-                  type="button"
-                  className="topbar-google-quick-btn"
-                  disabled={quickAuthBusy}
-                  onClick={handleDirectGoogleClick}
-                  title="Continue with Google in 1 tap"
-                >
-                  <svg width="15" height="15" viewBox="0 0 48 48" aria-hidden="true">
-                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-                  </svg>
-                  <span>Google</span>
-                </button>
-              )}
               <button
                 type="button"
                 className="topbar-auth-btn"
@@ -4392,10 +4381,24 @@ export default function App() {
                 title="Quick Sign In with Passkey, Google, or Email"
               >
                 <Lock size={13} />
-                <span>{quickAuthBusy ? 'SIGNING IN…' : 'SIGN IN / REGISTER'}</span>
+                <span>{quickAuthBusy ? 'SIGNING IN…' : 'SIGN IN'}</span>
               </button>
             </div>
           )}
+
+          <button
+            className={`dc-action-btn mobile-menu-toggle ${mobileMenuOpen ? 'active' : ''}`}
+            onClick={() => {
+              audioManager.playMenuNav();
+              setRewardsHubOpen(false);
+              setMobileMenuOpen(!mobileMenuOpen);
+            }}
+            aria-label="Toggle VIP Menu & Settings"
+            title="Open VIP Menu: Paytable, Provably Fair, Accessibility, RG Limits & Themes"
+          >
+            {mobileMenuOpen ? <X size={15} /> : <Menu size={15} />}
+            <span>VIP</span>
+          </button>
         </div>
 
         {/* Mobile Quick Action Buttons (Compact Viewport) */}
@@ -4936,10 +4939,41 @@ export default function App() {
                 setPaymentModalOpen(true);
               }}
             >
-              <DollarSign size={20} className="card-icon" color="#39ff14" />
+              <DollarSign size={20} className="card-icon" color="#34D399" />
               <div className="card-txt">
-                <strong style={{ color: '#39ff14' }}>Redeem Cash Prizes</strong>
+                <strong style={{ color: '#6EE7B7' }}>Redeem Cash Prizes</strong>
                 <small>Cash Out SC (1 SC = $1 USD)</small>
+              </div>
+            </button>
+            <button
+              type="button"
+              className="mobile-drawer-card"
+              onClick={() => {
+                soundEngine.playButtonClick(650);
+                experienceEventManager.emit('exp:ui_tap');
+                setMobileMenuOpen(false);
+                setExperienceModalOpen(true);
+              }}
+            >
+              <Sliders size={20} className="card-icon" color="#F5C85B" />
+              <div className="card-txt">
+                <strong style={{ color: '#F5C85B' }}>Experience &amp; Accessibility</strong>
+                <small>Reduced motion, colorblind palette &amp; haptics</small>
+              </div>
+            </button>
+            <button
+              type="button"
+              className="mobile-drawer-card"
+              onClick={() => {
+                soundEngine.playButtonClick(620);
+                setMobileMenuOpen(false);
+                setResponsibleGamingOpen(true);
+              }}
+            >
+              <ShieldCheck size={20} className="card-icon" color="#60A5FA" />
+              <div className="card-txt">
+                <strong style={{ color: '#93C5FD' }}>Responsible Gaming Limits</strong>
+                <small>Session checks, deposit caps &amp; cool-off</small>
               </div>
             </button>
             <button
@@ -5221,13 +5255,19 @@ export default function App() {
             intensity={flowStreak >= 3 ? 1.4 : 1.0}
           />
 
-          {/* 2026 Progressive Jackpot Display Marquee: Positioned JUST ABOVE the cabinet with ZERO tile obstruction */}
+          {/* Server-Authoritative 4-Tier Jackpot Display Marquee */}
           <div className="casino-jackpots-strip">
             <JackpotMarqueeBar
               currencyMode={currencyMode}
               currentBet={currentBet}
               isSpinning={isSpinning}
-              hasWin={winningLines.length > 0}
+              hasWin={winningLines.length > 0 || Boolean(activeJackpotWin)}
+              livePools={liveJackpotPools[currencyMode]}
+              activeJackpotTier={activeJackpotWin?.tierId || null}
+              onOpenRules={() => {
+                setPaytableInitialTab('jackpots');
+                setPaytableOpen(true);
+              }}
             />
           </div>
 
@@ -6115,7 +6155,7 @@ export default function App() {
           />
         )}
 
-        {/* Big Win / Mega Win / Ultra Win Celebration Pop-Up */}
+        {/* Big Win / Mega Win / Ultra Win & Confirmed Jackpot Celebration Pop-Up */}
         {bigWinAmount > 0 && (
           <BigWinPopup
             winCoins={bigWinAmount}
@@ -6123,12 +6163,15 @@ export default function App() {
             currencyMode={currencyMode}
             betAmount={Math.max(currentBet, currentLineBet * 15)}
             playerName={currentUser?.displayName || currentUser?.name || 'Pharaoh VIP'}
+            jackpotWin={activeJackpotWin}
             onClose={() => {
               setBigWinAmount(0);
+              setActiveJackpotWin(null);
               experienceEventManager.emit('exp:celebration_end');
             }}
             onClaimVipOffer={(wonAmt) => {
               setBigWinAmount(0);
+              setActiveJackpotWin(null);
               setVipPromoLastWin(wonAmt || bigWinAmount);
               setVipPromoAdReason('post_big_win');
               setVipPromoAdOpen(true);
@@ -6146,6 +6189,11 @@ export default function App() {
             currencyMode={currencyMode}
             sweepsCoins={sweepsCoinsRef.current ?? sweepsCoins}
             goldCoins={goldCoinsRef.current ?? goldCoins}
+            grandPoolAmount={
+              Array.isArray(liveJackpotPools.SC)
+                ? liveJackpotPools.SC.find((p) => p.id === 'grand')?.currentAmount ?? null
+                : null
+            }
             onSelectPackage={(pkg) => {
               setVipPromoAdOpen(false);
               setSelectedStorePackage(pkg);
@@ -6170,6 +6218,8 @@ export default function App() {
             onClose={() => setPaytableOpen(false)}
             level={level}
             currencyMode={currencyMode}
+            currentBet={currentBet}
+            livePools={liveJackpotPools[currencyMode]}
             initialTab={paytableInitialTab}
           />
         )}
@@ -6254,7 +6304,7 @@ export default function App() {
               padding: 'max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom))',
             }}
           >
-            <MissionsPanel api={missions} onClose={() => setMissionsModalOpen(false)} />
+            <MissionsPanel api={missions} vipProg={vipProg} onClose={() => setMissionsModalOpen(false)} />
           </div>
         )}
 
@@ -6391,6 +6441,8 @@ export default function App() {
             claimingDaily={claimingDaily}
             scAllowed={!entertainmentOnly && geoStatus?.scAllowed !== false}
             onClaimDailyBonus={handleClaimDailyBonus}
+            onClaimLast50Boost={handleClaimLast50Boost}
+            claimingLast50Boost={claimingLast50Boost}
             onSelectPackage={(pkg) => {
               setLowBalanceOfferOpen(false);
               setSelectedStorePackage(pkg);

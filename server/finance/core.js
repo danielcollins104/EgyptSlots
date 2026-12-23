@@ -5,6 +5,7 @@ import { PaymentService } from './payments.js';
 import { CryptoGateway } from './crypto.js';
 import { RedemptionService } from './redemptions.js';
 import { SpinService } from './spin.js';
+import { JackpotService } from './jackpotService.js';
 import { MissionsService } from './missionsService.js';
 import { AdminService } from './admin.js';
 import { createNowPaymentsPayouts } from './nowpayments.js';
@@ -32,7 +33,8 @@ export function createFinanceWithDb({ db, env = {}, config: configOverrides = {}
   const nowpaymentsPayouts = createNowPaymentsPayouts({ config, fetchImpl });
   const redemptions = new RedemptionService({ db, ledger, audit, accounts, config, gateway, nowpaymentsPayouts, embeddedWallet });
   const missions = new MissionsService({ db, ledger, accounts, audit, config });
-  const spins = new SpinService({ db, ledger, accounts, audit, missions, config });
+  const jackpots = new JackpotService({ db, ledger, audit, config });
+  const spins = new SpinService({ db, ledger, accounts, audit, missions, jackpots, config });
   const admin = new AdminService({ db, ledger, audit, accounts, payments, redemptions, gateway, config, nowpaymentsPayouts, embeddedWallet, onOffRamp });
   const google = new GoogleIdTokenVerifier({
     clientIds: [...(config.google?.clientIds || []), ...(config.google?.iosClientId ? [config.google.iosClientId] : [])],
@@ -42,6 +44,6 @@ export function createFinanceWithDb({ db, env = {}, config: configOverrides = {}
   const passkeys = new PasskeyAuthService({ db, accounts, audit, config });
   return {
     config, db, ledger, audit, accounts, payments, gateway, embeddedWallet, onOffRamp, cryptoCheckout,
-    redemptions, missions, spins, admin, nowpaymentsPayouts, google, passkeys,
+    redemptions, missions, jackpots, spins, admin, nowpaymentsPayouts, google, passkeys,
   };
 }

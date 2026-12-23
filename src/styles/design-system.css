@@ -1,0 +1,1614 @@
+/* ============================================================================
+   CASINO VISUAL DESIGN SYSTEM — "IMPERIAL OBSIDIAN & SOVEREIGN GOLD"
+   Single source of truth for color tokens, typography, visual hierarchy,
+   interaction states, responsive layouts, and WCAG 2.1 AA/AAA accessibility.
+   ============================================================================ */
+
+:root {
+  /* --------------------------------------------------------------------------
+     1. CORE COLOR PALETTE (Exact HEX Values — WCAG 2.1 AA/AAA Verified)
+     -------------------------------------------------------------------------- */
+
+  /* Backgrounds & Depth Surfaces (Low-glare obsidian-plum for symbol contrast) */
+  --bg-void: #090612;
+  --bg-surface-1: #130D24;
+  --bg-surface-2: #1D1536;
+  --bg-surface-3: #2A1F4A;
+  --bg-elevated: #231942;
+  --bg-overlay: rgba(7, 4, 15, 0.86);
+
+  /* Primary Brand — Sovereign Gold (Identity, Achievement, Primary CTA & GC) */
+  --gold-300: #FDE68A;
+  --gold-400: #F5C85B;
+  --gold-500: #E5B53B;
+  --gold-600: #C88F1A;
+  --gold-700: #9A6B0E;
+
+  /* Secondary Brand — Royal Amethyst / Deep Purple (Luxury Depth & VIP Chrome) */
+  --purple-300: #C4B5FD;
+  --purple-400: #A78BFA;
+  --purple-500: #8B5CF6;
+  --purple-700: #4C2380;
+  --purple-900: #1E1038;
+
+  /* Warm Amber — Celebration Accents (Win Tiers, Bonus Pulses, Warm Metallic) */
+  --amber-300: #FCD34D;
+  --amber-400: #FBBF24;
+  --amber-500: #F59E0B;
+  --amber-600: #D97706;
+
+  /* Semantic Status — Success & Sweeps Coins (SC) Emerald */
+  --success-300: #6EE7B7;
+  --success-400: #34D399;
+  --success-500: #10B981;
+  --success-600: #059669;
+  --success-900: #063B2C;
+
+  /* Semantic Status — Info & Navigation Sapphire Blue */
+  --info-300: #93C5FD;
+  --info-400: #60A5FA;
+  --info-500: #3B82F6;
+  --info-600: #2563EB;
+  --info-900: #11254A;
+
+  /* Semantic Status — Warning Amber */
+  --warning-300: #FCD34D;
+  --warning-500: #F59E0B;
+  --warning-900: #422006;
+
+  /* Semantic Status — Error, Critical Alerts & Grand Ruby */
+  --error-300: #FCA5A5;
+  --error-400: #F87171;
+  --error-500: #EF4444;
+  --error-900: #450A0A;
+  --crimson-300: #FDA4AF;
+  --crimson-400: #FB7185;
+  --crimson-500: #E11D48;
+
+  /* Text Hierarchy (All pairs >= 6.2:1 on dark surfaces; >= 10:1 on primary) */
+  --text-primary: #F8F4EC;
+  --text-secondary: #D6CCBD;
+  --text-muted: #A89DB8;
+  --text-on-gold: #120A1E;
+  --text-on-emerald: #042419;
+
+  /* Disabled States */
+  --disabled-bg: #1F1A2E;
+  --disabled-border: #3B3352;
+  --disabled-text: #857A99;
+
+  /* Borders & Dividers */
+  --border-subtle: rgba(229, 181, 59, 0.22);
+  --border-default: rgba(229, 181, 59, 0.42);
+  --border-strong: rgba(245, 200, 91, 0.78);
+  --border-purple: rgba(167, 139, 250, 0.34);
+
+  /* --------------------------------------------------------------------------
+     2. TYPOGRAPHY TOKENS
+     -------------------------------------------------------------------------- */
+  --font-display: 'Cinzel Decorative', 'Amarante', Georgia, serif;
+  --font-royal: 'Cinzel', Georgia, serif;
+  --font-ui: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+
+  /* --------------------------------------------------------------------------
+     3. ELEVATION, RADII, MOTION & Z-INDEX LAYERING
+     -------------------------------------------------------------------------- */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  --shadow-sm: 0 4px 12px rgba(4, 2, 10, 0.48);
+  --shadow-md: 0 10px 28px rgba(4, 2, 10, 0.68);
+  --shadow-lg: 0 20px 52px rgba(4, 2, 10, 0.85);
+  --shadow-gold-glow: 0 0 22px rgba(229, 181, 59, 0.32);
+  --shadow-emerald-glow: 0 0 20px rgba(16, 185, 129, 0.32);
+
+  --ease-snappy: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-luxury: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+  --dur-slow: 340ms;
+
+  /* Unified Z-Index Hierarchy (Floating banners ALWAYS sit below modals) */
+  --z-hud: 40;
+  --z-dock: 80;
+  --z-floating-banner: 220;
+  --z-coach: 240;
+  --z-toast: 300;
+  --z-modal-backdrop: 7500;
+  --z-modal-audio: 7600;
+  --z-modal-top: 8200;
+  --z-splash: 9999;
+
+  /* Legacy alias harmonization */
+  --pharaoh-dark: var(--bg-void);
+}
+
+/* Colorblind-Safe Okabe-Ito High-Contrast Semantic Override */
+html.dc-palette-cb {
+  --gold-400: #F0E442;
+  --gold-500: #E69F00;
+  --success-300: #93C5FD;
+  --success-400: #56B4E9;
+  --success-500: #0072B2;
+  --error-400: #E67E22;
+  --error-500: #D55E00;
+  --crimson-300: #FDBA74;
+  --crimson-500: #D55E00;
+  --purple-300: #F5B7D6;
+  --purple-500: #CC79A7;
+}
+
+/* ============================================================================
+   BASE TYPOGRAPHY & TABULAR NUMERALS
+   ============================================================================ */
+body {
+  background-color: var(--bg-void);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+}
+
+.mode-bal-val,
+.jackpot-tier-amount,
+.psd-stat-value,
+.psd-bet-subtext,
+.mobile-bal-number,
+.mobile-dock-val,
+.mobile-dock-subval,
+.mobile-dock-win-val,
+.callout-big-metric,
+.splash-preloader-pct,
+.audio-channel-pct,
+.meter-count,
+.exp-stats-grid strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+   SPLASH SCREEN / MAIN LOBBY ENTRY — COHESIVE SOVEREIGN GOLD & ROYAL PLUM
+   ============================================================================ */
+.ad-creative-splash-root {
+  background: radial-gradient(ellipse at 50% 25%, #241145 0%, var(--bg-surface-1) 48%, var(--bg-void) 100%) !important;
+}
+
+.ad-splash-laser-grid {
+  background-image:
+    radial-gradient(circle at 22% 18%, rgba(96, 165, 250, 0.14) 0%, transparent 46%),
+    radial-gradient(circle at 78% 18%, rgba(139, 92, 246, 0.18) 0%, transparent 46%),
+    radial-gradient(circle at 50% 88%, rgba(229, 181, 59, 0.14) 0%, transparent 52%) !important;
+}
+
+.ad-hero-artwork-img {
+  border: 1.5px solid var(--border-strong) !important;
+  box-shadow:
+    0 0 36px rgba(139, 92, 246, 0.28),
+    0 0 60px rgba(229, 181, 59, 0.18),
+    var(--shadow-lg) !important;
+}
+
+.ad-splash-bottom-deck {
+  max-width: 980px !important;
+}
+
+.ad-splash-bottom-deck .ad-side-callout {
+  width: clamp(168px, 21vw, 240px) !important;
+  padding: 10px 14px !important;
+  border-radius: var(--radius-lg) !important;
+  background: linear-gradient(155deg, rgba(29, 21, 54, 0.94), rgba(13, 9, 26, 0.96)) !important;
+  border: 1.5px solid var(--border-default) !important;
+  box-shadow: var(--shadow-md), inset 0 1px 0 rgba(253, 230, 138, 0.16) !important;
+  font-family: var(--font-ui) !important;
+  transition: transform var(--dur-base) var(--ease-snappy), border-color var(--dur-base) ease, box-shadow var(--dur-base) ease !important;
+}
+
+.ad-splash-bottom-deck .ad-side-callout.right-callout {
+  border-color: var(--border-purple) !important;
+}
+
+.ad-splash-bottom-deck .ad-side-callout:hover {
+  transform: translateY(-2px);
+  border-color: var(--gold-400) !important;
+  box-shadow: var(--shadow-md), var(--shadow-gold-glow) !important;
+}
+
+.callout-badge-header {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-family: var(--font-ui) !important;
+  font-size: 0.68rem !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.08em !important;
+  color: var(--gold-400) !important;
+  text-transform: uppercase;
+}
+
+.callout-big-metric {
+  font-family: var(--font-royal) !important;
+  font-size: clamp(1.05rem, 1.75vw, 1.42rem) !important;
+  font-weight: 900 !important;
+  color: var(--text-primary) !important;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65) !important;
+  line-height: 1.15 !important;
+  text-wrap: balance;
+  margin-top: 2px;
+}
+
+.callout-sub-label {
+  font-family: var(--font-ui) !important;
+  font-size: 0.74rem !important;
+  font-weight: 700 !important;
+  color: var(--success-300) !important;
+  margin-top: 3px !important;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.right-callout .callout-sub-label {
+  color: var(--info-300) !important;
+}
+
+.callout-fine-print {
+  font-family: var(--font-ui) !important;
+  font-size: 0.68rem !important;
+  color: var(--text-secondary) !important;
+  opacity: 0.95 !important;
+  margin-top: 3px;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.ad-enter-casino-btn {
+  padding: 13px 32px !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+  border: 2px solid var(--gold-300) !important;
+  background: linear-gradient(135deg, var(--gold-300) 0%, var(--gold-400) 35%, var(--gold-500) 75%, var(--gold-600) 100%) !important;
+  color: var(--text-on-gold) !important;
+  font-family: var(--font-royal) !important;
+  box-shadow:
+    0 0 28px rgba(229, 181, 59, 0.52),
+    0 10px 28px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75) !important;
+  transition: transform var(--dur-fast) var(--ease-snappy), box-shadow var(--dur-base) ease, filter var(--dur-fast) ease !important;
+}
+
+.ad-enter-casino-btn:hover {
+  transform: translateY(-2px) scale(1.03) !important;
+  filter: brightness(1.06);
+  box-shadow:
+    0 0 38px rgba(245, 200, 91, 0.72),
+    0 14px 34px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 #ffffff !important;
+}
+
+.ad-enter-casino-btn:active {
+  transform: scale(0.97) !important;
+}
+
+.cta-play-badge {
+  background: var(--text-on-gold) !important;
+  color: var(--gold-300) !important;
+}
+
+.cta-play-badge svg {
+  fill: var(--gold-300) !important;
+  color: var(--gold-300) !important;
+}
+
+.cta-tap-hint {
+  font-family: var(--font-ui) !important;
+  font-size: 0.72rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.14em !important;
+  color: var(--gold-300) !important;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8) !important;
+}
+
+.splash-preloader-header {
+  font-family: var(--font-ui) !important;
+  font-size: 0.72rem !important;
+}
+
+.splash-preloader-stage {
+  color: var(--text-primary) !important;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8) !important;
+}
+
+.splash-preloader-pct {
+  color: var(--gold-400) !important;
+  font-weight: 800;
+}
+
+.splash-preloader-track {
+  background: rgba(19, 13, 36, 0.92) !important;
+  border: 1px solid var(--border-default) !important;
+}
+
+.splash-preloader-fill {
+  background: linear-gradient(90deg, var(--purple-500) 0%, var(--gold-500) 65%, var(--gold-300) 100%) !important;
+}
+
+/* ============================================================================
+   TOP NAVIGATION BAR — 3-TIER VISUAL HIERARCHY & UNIFIED DARK LUXURY CHROME
+   ============================================================================ */
+.dc-casino-topbar {
+  background: linear-gradient(
+    90deg,
+    rgba(9, 6, 18, 0.97) 0%,
+    rgba(23, 15, 44, 0.96) 50%,
+    rgba(9, 6, 18, 0.97) 100%
+  ) !important;
+  border-bottom: 1.5px solid var(--border-default) !important;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.72) !important;
+  padding-left: max(10px, env(safe-area-inset-left, 10px));
+  padding-right: max(10px, env(safe-area-inset-right, 10px));
+  padding-top: max(4px, env(safe-area-inset-top, 4px));
+}
+
+.dc-crest-badge {
+  background: linear-gradient(135deg, var(--gold-300) 0%, var(--gold-500) 60%, var(--gold-600) 100%) !important;
+  border: 1.5px solid var(--gold-300) !important;
+  color: var(--text-on-gold) !important;
+  box-shadow: 0 0 14px rgba(229, 181, 59, 0.4) !important;
+}
+
+.dc-casino-name {
+  background: linear-gradient(90deg, var(--gold-300) 0%, var(--gold-400) 55%, var(--amber-400) 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+}
+
+.dc-creator-tag {
+  font-family: var(--font-ui) !important;
+  color: var(--text-secondary) !important;
+}
+
+/* Tier 1: Dual-Currency Balance Switcher (GC = Gold, SC = Emerald) */
+.sweepstakes-mode-switch-box {
+  background: rgba(9, 6, 18, 0.95) !important;
+  border: 1.5px solid var(--border-default) !important;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.72), var(--shadow-sm) !important;
+}
+
+.mode-switch-btn {
+  font-family: var(--font-ui) !important;
+  color: var(--text-secondary) !important;
+  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, box-shadow var(--dur-base) ease !important;
+}
+
+.mode-switch-btn:hover {
+  background: rgba(248, 244, 236, 0.06) !important;
+}
+
+.mode-switch-btn.gc-mode.active {
+  background: linear-gradient(135deg, rgba(200, 143, 26, 0.34) 0%, rgba(229, 181, 59, 0.18) 100%) !important;
+  border: 1.5px solid var(--gold-400) !important;
+  box-shadow: 0 0 14px rgba(229, 181, 59, 0.34), inset 0 1px 0 rgba(253, 230, 138, 0.4) !important;
+}
+
+.mode-switch-btn.sc-mode.active {
+  background: linear-gradient(135deg, rgba(5, 150, 105, 0.38) 0%, rgba(16, 185, 129, 0.2) 100%) !important;
+  border: 1.5px solid var(--success-400) !important;
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.34), inset 0 1px 0 rgba(110, 231, 183, 0.4) !important;
+}
+
+.mode-name {
+  font-family: var(--font-ui) !important;
+  font-weight: 700 !important;
+  color: var(--text-secondary) !important;
+}
+
+.mode-switch-btn.active .mode-name {
+  color: var(--text-primary) !important;
+}
+
+.mode-bal-val {
+  font-family: var(--font-ui) !important;
+  font-weight: 800 !important;
+  color: var(--text-primary) !important;
+}
+
+.mode-switch-btn.gc-mode.active .mode-bal-val {
+  color: var(--gold-300) !important;
+}
+
+.mode-switch-btn.sc-mode.active .mode-bal-val {
+  color: var(--success-300) !important;
+}
+
+.mode-badge-dot.gold {
+  background: var(--gold-400) !important;
+  box-shadow: 0 0 6px var(--gold-500) !important;
+}
+
+.mode-badge-dot.green {
+  background: var(--success-400) !important;
+  box-shadow: 0 0 6px var(--success-500) !important;
+}
+
+/* Tier 2: Cohesive Dark Royal Plum Meta Buttons (Fixes Browser-Default White Pills!) */
+.dc-pay-btn {
+  background: linear-gradient(180deg, var(--bg-surface-2) 0%, var(--bg-surface-1) 100%) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-ui) !important;
+  border-radius: 10px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 8px rgba(0, 0, 0, 0.45);
+  transition: transform var(--dur-fast) var(--ease-snappy), border-color var(--dur-fast) ease, background var(--dur-fast) ease, box-shadow var(--dur-base) ease !important;
+}
+
+.dc-pay-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, var(--bg-surface-3) 0%, var(--bg-surface-2) 100%) !important;
+  border-color: var(--gold-400) !important;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 12px rgba(229, 181, 59, 0.22);
+}
+
+.dc-pay-btn .pay-btn-icon {
+  color: var(--gold-400);
+  flex-shrink: 0;
+}
+
+.dc-pay-btn .pay-btn-primary {
+  font-family: var(--font-ui) !important;
+  font-weight: 800 !important;
+  color: var(--text-primary);
+}
+
+.dc-pay-btn .pay-btn-secondary {
+  font-family: var(--font-ui) !important;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+/* Semantic attention state when a meta feature has a claimable reward */
+.dc-pay-btn.dc-has-alert {
+  border-color: var(--amber-400) !important;
+  background: linear-gradient(135deg, rgba(76, 35, 128, 0.92) 0%, rgba(154, 107, 14, 0.55) 100%) !important;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.36), inset 0 1px 0 rgba(253, 230, 138, 0.35) !important;
+}
+
+.dc-pay-btn.dc-has-alert .pay-btn-secondary {
+  color: var(--gold-300) !important;
+  font-weight: 800 !important;
+}
+
+/* VIP Promo button — Royal Amethyst & Sovereign Gold accent */
+.dc-pay-btn.vip-flash-deal-btn {
+  background: linear-gradient(135deg, var(--purple-700) 0%, #34165E 100%) !important;
+  border-color: var(--purple-400) !important;
+}
+
+.dc-pay-btn.vip-flash-deal-btn .pay-btn-primary {
+  color: var(--gold-300) !important;
+}
+
+.dc-pay-btn.vip-flash-deal-btn .pay-btn-icon {
+  color: var(--gold-300) !important;
+}
+
+/* Tier 1 Primary Store CTA (GET COINS) — Sovereign Gold Metallic */
+.dc-pay-btn.buy-gc-btn,
+.landscape-quick-buy-btn {
+  background: linear-gradient(180deg, var(--gold-300) 0%, var(--gold-500) 65%, var(--gold-600) 100%) !important;
+  border: 1.5px solid var(--gold-300) !important;
+  color: var(--text-on-gold) !important;
+  box-shadow: 0 4px 14px rgba(229, 181, 59, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.65) !important;
+}
+
+.dc-pay-btn.buy-gc-btn .pay-btn-primary,
+.dc-pay-btn.buy-gc-btn .pay-btn-secondary,
+.dc-pay-btn.buy-gc-btn .pay-btn-icon,
+.landscape-quick-buy-btn {
+  color: var(--text-on-gold) !important;
+}
+
+/* Tier 1 Redeem CTA — High-Contrast Emerald */
+.dc-pay-btn.redeem-sc-btn {
+  background: linear-gradient(180deg, var(--success-400) 0%, var(--success-500) 65%, var(--success-600) 100%) !important;
+  border: 1.5px solid var(--success-300) !important;
+  color: var(--text-on-emerald) !important;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.45) !important;
+}
+
+.dc-pay-btn.redeem-sc-btn .pay-btn-primary,
+.dc-pay-btn.redeem-sc-btn .pay-btn-secondary,
+.dc-pay-btn.redeem-sc-btn .pay-btn-icon {
+  color: var(--text-on-emerald) !important;
+}
+
+/* Daily Coin Topbar Chip */
+.dc-pay-btn.daily-coin-topbar-btn {
+  background: linear-gradient(135deg, rgba(6, 59, 44, 0.94) 0%, rgba(29, 21, 54, 0.96) 100%) !important;
+  border: 1.5px solid var(--success-400) !important;
+}
+
+/* Tier 3: Utility Action Buttons */
+.dc-action-btn,
+.topbar-auth-btn,
+.mobile-auth-quick-btn {
+  font-family: var(--font-ui) !important;
+  background: var(--bg-surface-2) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+  transition: transform var(--dur-fast) var(--ease-snappy), border-color var(--dur-fast) ease, background var(--dur-fast) ease !important;
+}
+
+.dc-action-btn:hover:not(:disabled),
+.topbar-auth-btn:hover:not(:disabled),
+.mobile-auth-quick-btn:hover:not(:disabled) {
+  background: var(--bg-surface-3) !important;
+  border-color: var(--gold-400) !important;
+  color: var(--gold-300) !important;
+}
+
+.dc-action-btn.mobile-menu-toggle {
+  background: linear-gradient(135deg, var(--gold-400) 0%, var(--gold-600) 100%) !important;
+  border-color: var(--gold-300) !important;
+  color: var(--text-on-gold) !important;
+  font-weight: 800 !important;
+}
+
+/* ============================================================================
+   JACKPOT MARQUEE BAR — HIGH-CONTRAST LUMINOUS GEMSTONE TIERS
+   ============================================================================ */
+.jackpot-marquee-bar {
+  background: linear-gradient(180deg, rgba(19, 13, 36, 0.96) 0%, rgba(9, 6, 18, 0.98) 100%) !important;
+  border: 1.5px solid var(--border-default) !important;
+  box-shadow: var(--shadow-md), inset 0 1px 0 rgba(253, 230, 138, 0.14) !important;
+}
+
+.jackpot-tier-card {
+  background: linear-gradient(180deg, rgba(29, 21, 54, 0.9) 0%, rgba(13, 9, 26, 0.94) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  transition: border-color var(--dur-fast) ease, transform var(--dur-fast) var(--ease-snappy) !important;
+}
+
+.jackpot-tier-card.tier-mini {
+  border-color: rgba(52, 211, 153, 0.42) !important;
+}
+.jackpot-tier-card.tier-minor {
+  border-color: rgba(96, 165, 250, 0.45) !important;
+}
+.jackpot-tier-card.tier-major {
+  border-color: rgba(196, 181, 253, 0.48) !important;
+}
+.jackpot-tier-card.tier-grand {
+  border-color: rgba(251, 113, 133, 0.58) !important;
+  background: linear-gradient(180deg, rgba(69, 10, 26, 0.72) 0%, rgba(19, 13, 36, 0.96) 100%) !important;
+}
+
+.jackpot-tier-name {
+  font-family: var(--font-ui) !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.08em !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9) !important;
+}
+
+/* Luminous AA/AAA Gemstone Label Colors on Dark Obsidian Cards */
+.jackpot-tier-card.tier-mini .jackpot-tier-name {
+  color: var(--success-300) !important;
+}
+.jackpot-tier-card.tier-minor .jackpot-tier-name {
+  color: var(--info-300) !important;
+}
+.jackpot-tier-card.tier-major .jackpot-tier-name {
+  color: var(--purple-300) !important;
+}
+.jackpot-tier-card.tier-grand .jackpot-tier-name {
+  color: var(--crimson-300) !important;
+}
+
+.jackpot-tier-name small {
+  opacity: 0.92 !important;
+  color: var(--text-secondary) !important;
+  font-weight: 700 !important;
+}
+
+.jackpot-tier-amount {
+  font-family: var(--font-ui) !important;
+  font-weight: 900 !important;
+  color: var(--text-primary) !important;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95) !important;
+}
+
+.jackpot-tier-card.tier-grand .jackpot-tier-amount {
+  color: var(--gold-300) !important;
+}
+
+/* ============================================================================
+   SLOT CABINET SPIN BUTTON, BET CONTROLS & CURRENCY CONSISTENCY
+   ============================================================================ */
+.cabinet-arch-engraving {
+  font-family: var(--font-royal) !important;
+  color: var(--gold-300) !important;
+  border-color: var(--border-default) !important;
+  background: linear-gradient(90deg, rgba(13, 9, 26, 0.94), rgba(29, 21, 54, 0.94), rgba(13, 9, 26, 0.94)) !important;
+}
+
+/* Sovereign Gold Spin Button Aura (Replaces Acid-Lime #39ff14 Hover) */
+.psd-spin-button {
+  border-radius: 50%;
+}
+
+.psd-spin-button:hover:not(:disabled) {
+  transform: scale(1.06) !important;
+  filter: brightness(1.14) drop-shadow(0 0 22px rgba(245, 200, 91, 0.85)) !important;
+}
+
+.psd-spin-button:active:not(:disabled) {
+  transform: scale(0.93) translateY(2px) !important;
+  filter: brightness(1.22) drop-shadow(0 0 26px rgba(251, 191, 36, 0.95)) !important;
+}
+
+.psd-spin-button:disabled {
+  opacity: 0.55;
+  filter: grayscale(0.45);
+  cursor: not-allowed;
+}
+
+.psd-stat-value {
+  font-family: var(--font-ui) !important;
+  font-weight: 900 !important;
+  color: var(--text-primary) !important;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92) !important;
+}
+
+.psd-stat-value.win-display {
+  color: var(--gold-300) !important;
+}
+
+.psd-stat-value.coins-number {
+  color: var(--gold-400) !important;
+}
+
+.psd-bet-subtext {
+  font-family: var(--font-ui) !important;
+  color: var(--text-secondary) !important;
+  font-weight: 700 !important;
+}
+
+/* Unified Currency Badges: GC = Gold, SC = Emerald Everywhere */
+.psd-curr-badge {
+  font-family: var(--font-ui) !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.04em;
+  padding: 1px 5px !important;
+  border-radius: 4px !important;
+}
+
+.psd-curr-badge.gc-badge {
+  background: rgba(229, 181, 59, 0.22) !important;
+  color: var(--gold-300) !important;
+  border: 1px solid rgba(245, 200, 91, 0.6) !important;
+}
+
+.psd-curr-badge.sc-badge {
+  background: rgba(16, 185, 129, 0.22) !important;
+  color: var(--success-300) !important;
+  border: 1px solid rgba(52, 211, 153, 0.62) !important;
+}
+
+/* Bonus Collector & Verified Win / Hint Bar Readability */
+.scarab-collector-meter {
+  background: linear-gradient(135deg, rgba(19, 13, 36, 0.95), rgba(29, 21, 54, 0.95)) !important;
+  border: 1.5px solid var(--border-default) !important;
+}
+
+.meter-title {
+  font-family: var(--font-ui) !important;
+  font-weight: 800 !important;
+  color: var(--gold-300) !important;
+}
+
+.meter-count {
+  font-family: var(--font-ui) !important;
+  color: var(--text-secondary) !important;
+  font-weight: 700 !important;
+}
+
+.verified-win-pill,
+.payline-hint-pill {
+  font-family: var(--font-ui) !important;
+  background: rgba(19, 13, 36, 0.94) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--border-default) !important;
+}
+
+.status-ticker-bar,
+.casino-status-bar {
+  font-family: var(--font-ui) !important;
+  background: linear-gradient(90deg, rgba(13, 9, 26, 0.96), rgba(29, 21, 54, 0.96), rgba(13, 9, 26, 0.96)) !important;
+  border-color: var(--border-default) !important;
+  color: var(--text-primary) !important;
+}
+
+/* ============================================================================
+   DECLUTTERED REWARDS HUB POPOVER & CLEAN TOPBAR SPACING
+   ============================================================================ */
+.dc-casino-topbar {
+  overflow: visible !important;
+}
+
+/* Allow the unified VIP & Settings Drawer to open on all desktop widths too */
+@media (min-width: 1641px) and (min-height: 621px) {
+  .mobile-features-drawer {
+    display: block !important;
+    max-width: 560px;
+    left: auto !important;
+    right: 16px !important;
+    border-radius: var(--radius-lg) !important;
+  }
+}
+
+.rewards-hub-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.rewards-hub-trigger {
+  position: relative;
+  gap: 7px !important;
+  padding: 5px 12px !important;
+}
+
+.rewards-hub-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--success-500);
+  color: var(--text-on-emerald);
+  font-family: var(--font-ui);
+  font-size: 0.68rem;
+  font-weight: 900;
+  line-height: 1;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.55);
+}
+
+.rewards-hub-chevron {
+  color: var(--gold-300);
+  transition: transform var(--dur-fast) var(--ease-snappy);
+  flex-shrink: 0;
+}
+
+.rewards-hub-chevron.rotated {
+  transform: rotate(180deg);
+}
+
+.rewards-hub-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(368px, calc(100vw - 24px));
+  z-index: var(--z-modal-top);
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, var(--bg-surface-2) 0%, var(--bg-surface-1) 55%, var(--bg-void) 100%);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: var(--shadow-lg), var(--shadow-gold-glow);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-family: var(--font-ui);
+  animation: dcModalEnter var(--dur-fast) var(--ease-luxury) both;
+}
+
+.rewards-hub-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.rewards-hub-title {
+  font-family: var(--font-royal);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--gold-400);
+}
+
+.rewards-hub-vip-chip {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(139, 92, 246, 0.24);
+  border: 1px solid var(--border-purple);
+  color: var(--purple-300);
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
+.rewards-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.rewards-hub-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  background: rgba(19, 13, 36, 0.88);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  min-height: 48px;
+  font-family: var(--font-ui);
+  transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease, transform var(--dur-fast) var(--ease-snappy);
+}
+
+.rewards-hub-item:hover:not(:disabled) {
+  background: var(--bg-surface-3);
+  border-color: var(--gold-400);
+  transform: translateY(-1px);
+}
+
+.rewards-hub-item.is-featured {
+  background: linear-gradient(135deg, rgba(6, 59, 44, 0.92), rgba(29, 21, 54, 0.94));
+  border: 1.5px solid var(--success-400);
+}
+
+.rewards-hub-item.has-ready {
+  border-color: var(--amber-400);
+  background: linear-gradient(135deg, rgba(76, 35, 128, 0.45), rgba(29, 21, 54, 0.95));
+}
+
+.rewards-hub-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.66rem;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.rewards-hub-icon.gold {
+  background: rgba(229, 181, 59, 0.16);
+  border: 1px solid rgba(245, 200, 91, 0.42);
+  color: var(--gold-300);
+}
+
+.rewards-hub-icon.purple {
+  background: rgba(139, 92, 246, 0.2);
+  border: 1px solid var(--border-purple);
+  color: var(--purple-300);
+}
+
+.rewards-hub-icon.emerald {
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  color: var(--success-300);
+}
+
+.rewards-hub-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.rewards-hub-meta strong {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rewards-hub-meta span {
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rewards-hub-pill.ready {
+  margin-left: auto;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--success-500);
+  color: var(--text-on-emerald);
+  font-size: 0.66rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.rewards-hub-footer-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.rewards-hub-footer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--bg-surface-1);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rewards-hub-footer-btn:hover {
+  border-color: var(--gold-400);
+  color: var(--gold-300);
+}
+
+.rewards-hub-footer-btn.vip {
+  background: linear-gradient(135deg, var(--purple-700) 0%, #34165E 100%);
+  border-color: var(--purple-400);
+  color: var(--gold-300);
+}
+
+/* Suppress redundant floating Daily Bonus pill across all viewports (now cleanly surfaced in topbar Rewards Hub & mobile +1 SC chip) */
+.daily-bonus-coin-widget {
+  display: none !important;
+}
+
+/* FirstTimeCoach — Non-overlapping placement in open upper-left sky on desktop, zero cabinet/collector occlusion */
+.ftue-coach-pill {
+  z-index: var(--z-coach) !important;
+  top: calc(var(--topbar-h, 52px) + 50px) !important;
+  left: 14px !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: none !important;
+  width: min(304px, calc(100vw - 28px)) !important;
+  padding: 8px 11px !important;
+  border-radius: var(--radius-lg) !important;
+  background: linear-gradient(135deg, rgba(19, 13, 36, 0.96), rgba(29, 21, 54, 0.96)) !important;
+  border: 1.5px solid var(--border-strong) !important;
+  box-shadow: var(--shadow-lg), var(--shadow-gold-glow) !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-ui) !important;
+  flex-wrap: wrap !important;
+}
+
+.ftue-coach-icon {
+  display: none !important;
+}
+
+.ftue-coach-kicker {
+  font-family: var(--font-ui) !important;
+  color: var(--info-300) !important;
+  font-size: 0.65rem !important;
+}
+
+.ftue-coach-title {
+  font-family: var(--font-ui) !important;
+  color: var(--gold-300) !important;
+  font-size: 0.82rem !important;
+}
+
+.ftue-coach-body {
+  font-family: var(--font-ui) !important;
+  color: var(--text-secondary) !important;
+  font-size: 0.76rem !important;
+  line-height: 1.4 !important;
+}
+
+.ftue-coach-next-btn {
+  font-family: var(--font-ui) !important;
+  background: linear-gradient(180deg, var(--gold-300) 0%, var(--gold-500) 100%) !important;
+  color: var(--text-on-gold) !important;
+  min-height: 40px !important;
+  padding: 6px 14px !important;
+  font-size: 0.78rem !important;
+  font-weight: 800 !important;
+}
+
+.ftue-coach-skip-btn {
+  min-width: 40px !important;
+  min-height: 40px !important;
+  color: var(--text-secondary) !important;
+  border-color: var(--border-subtle) !important;
+}
+
+/* ============================================================================
+   MODALS, SETTINGS, PAYTABLE, AUTH & PROFILE HARMONIZATION
+   ============================================================================ */
+@keyframes dcModalEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-backdrop {
+  z-index: var(--z-modal-backdrop) !important;
+  background: var(--bg-overlay) !important;
+  padding: max(14px, env(safe-area-inset-top, 14px)) max(14px, env(safe-area-inset-right, 14px)) max(14px, env(safe-area-inset-bottom, 14px)) max(14px, env(safe-area-inset-left, 14px)) !important;
+}
+
+.audio-settings-backdrop {
+  z-index: var(--z-modal-audio) !important;
+  background: var(--bg-overlay) !important;
+}
+
+/* Replaces clashing neon magenta #ff00ff border on paytable & experience modals */
+.paytable-modal,
+.audio-settings-modal,
+.mobile-features-drawer {
+  background: linear-gradient(180deg, var(--bg-surface-2) 0%, var(--bg-surface-1) 42%, var(--bg-void) 100%) !important;
+  border: 1.5px solid var(--border-strong) !important;
+  box-shadow: var(--shadow-lg), var(--shadow-gold-glow) !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-ui) !important;
+  animation: dcModalEnter var(--dur-base) var(--ease-luxury) both;
+}
+
+.paytable-header,
+.audio-settings-header {
+  border-bottom: 1px solid var(--border-subtle) !important;
+}
+
+.paytable-casino-tag,
+.audio-settings-subtitle {
+  font-family: var(--font-ui) !important;
+  color: var(--text-muted) !important;
+  font-size: 0.75rem !important;
+  letter-spacing: 0.04em !important;
+}
+
+.paytable-title,
+.audio-settings-title {
+  font-family: var(--font-royal) !important;
+  color: var(--gold-400) !important;
+  letter-spacing: 0.06em !important;
+}
+
+.modal-close-btn,
+.audio-settings-close-btn {
+  min-width: 44px;
+  min-height: 44px;
+  background: var(--bg-surface-1) !important;
+  border: 1px solid var(--border-default) !important;
+  color: var(--text-primary) !important;
+}
+
+.modal-close-btn:hover,
+.audio-settings-close-btn:hover {
+  border-color: var(--gold-300) !important;
+  color: var(--gold-300) !important;
+  background: var(--bg-surface-3) !important;
+}
+
+/* Audio Mixer & Experience Settings Cards */
+.audio-channel-row,
+.exp-card {
+  background: rgba(19, 13, 36, 0.88) !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: var(--radius-md) !important;
+}
+
+.audio-channel-label,
+.exp-row label,
+.exp-sublabel {
+  font-family: var(--font-ui) !important;
+  color: var(--text-primary) !important;
+  text-transform: none !important;
+  letter-spacing: 0.01em !important;
+  font-weight: 600 !important;
+}
+
+.audio-channel-pct {
+  font-family: var(--font-ui) !important;
+  color: var(--info-300) !important;
+  font-weight: 800 !important;
+}
+
+.audio-mixer-slider,
+.exp-row input[type='range'] {
+  accent-color: var(--gold-400) !important;
+}
+
+.audio-mute-all-btn.is-active {
+  background: linear-gradient(135deg, rgba(229, 181, 59, 0.18), rgba(76, 35, 128, 0.34)) !important;
+  border-color: var(--border-default) !important;
+  color: var(--gold-300) !important;
+  font-family: var(--font-ui) !important;
+}
+
+.audio-mute-all-btn.is-muted {
+  background: var(--error-900) !important;
+  border-color: var(--error-400) !important;
+  color: var(--error-300) !important;
+  font-family: var(--font-ui) !important;
+}
+
+.audio-quick-pill-btn,
+.exp-pill,
+.exp-reset-btn {
+  font-family: var(--font-ui) !important;
+  background: var(--bg-surface-2) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text-secondary) !important;
+  min-height: 40px;
+}
+
+.exp-pill.active {
+  background: linear-gradient(135deg, var(--gold-400) 0%, var(--gold-500) 100%) !important;
+  border-color: var(--gold-300) !important;
+  color: var(--text-on-gold) !important;
+  font-weight: 800 !important;
+}
+
+.exp-card-title {
+  font-family: var(--font-ui) !important;
+  color: var(--gold-400) !important;
+  font-weight: 800 !important;
+}
+
+.exp-hint {
+  font-family: var(--font-ui) !important;
+  color: var(--text-muted) !important;
+  line-height: 1.45 !important;
+}
+
+.exp-done-btn,
+.audio-done-btn {
+  font-family: var(--font-ui) !important;
+  background: linear-gradient(180deg, var(--gold-300) 0%, var(--gold-500) 100%) !important;
+  color: var(--text-on-gold) !important;
+  border: 1px solid var(--gold-300) !important;
+  font-weight: 800 !important;
+  min-height: 44px;
+}
+
+.exp-stats-grid strong.pos {
+  color: var(--success-400) !important;
+}
+.exp-stats-grid strong.neg {
+  color: var(--error-400) !important;
+}
+
+/* ============================================================================
+   MOBILE FLOATING CONTROL DOCK — ERGONOMICS, CONTRAST & TOUCH TARGETS
+   ============================================================================ */
+.mobile-floating-control-dock {
+  background: linear-gradient(180deg, rgba(19, 13, 36, 0.98) 0%, rgba(9, 6, 18, 0.99) 100%) !important;
+  border-top: 1.5px solid var(--border-strong) !important;
+  box-shadow: 0 -8px 26px rgba(0, 0, 0, 0.82) !important;
+  padding-bottom: max(6px, env(safe-area-inset-bottom, 6px)) !important;
+  padding-left: max(8px, env(safe-area-inset-left, 8px)) !important;
+  padding-right: max(8px, env(safe-area-inset-right, 8px)) !important;
+  font-family: var(--font-ui) !important;
+}
+
+.mobile-dock-bal-card {
+  background: var(--bg-surface-2) !important;
+  border: 1px solid var(--border-default) !important;
+}
+
+.mobile-dock-bal-card.sc-mode-bal {
+  border-color: var(--success-400) !important;
+}
+
+.mobile-bal-currency-name,
+.mobile-dock-label {
+  font-family: var(--font-ui) !important;
+  color: var(--text-secondary) !important;
+  font-weight: 700 !important;
+}
+
+.mobile-bal-number {
+  font-family: var(--font-ui) !important;
+  color: var(--gold-300) !important;
+  font-weight: 900 !important;
+}
+
+.mobile-dock-bal-card.sc-mode-bal .mobile-bal-number {
+  color: var(--success-300) !important;
+}
+
+.mobile-dock-buy-btn {
+  background: linear-gradient(180deg, var(--gold-300) 0%, var(--gold-500) 100%) !important;
+  border: 1px solid var(--gold-300) !important;
+  color: var(--text-on-gold) !important;
+  gap: 6px !important;
+  padding: 4px 10px !important;
+}
+
+.mobile-dock-buy-btn .mobile-buy-icon {
+  flex-shrink: 0 !important;
+}
+
+.mobile-dock-buy-btn .mobile-buy-main,
+.mobile-dock-buy-btn .mobile-buy-sub {
+  white-space: nowrap !important;
+}
+
+.mobile-dock-buy-btn .mobile-buy-main,
+.mobile-dock-buy-btn .mobile-buy-sub,
+.mobile-dock-buy-btn .mobile-buy-icon {
+  color: var(--text-on-gold) !important;
+}
+
+.mobile-dock-vip-deal-btn {
+  background: linear-gradient(135deg, var(--purple-700) 0%, #34165E 100%) !important;
+  border: 1px solid var(--purple-400) !important;
+  color: var(--gold-300) !important;
+}
+
+.mobile-dock-spin-btn {
+  background: radial-gradient(circle at 32% 28%, var(--gold-300) 0%, var(--gold-500) 58%, var(--gold-600) 100%) !important;
+  border: 2.5px solid var(--gold-300) !important;
+  color: var(--text-on-gold) !important;
+  box-shadow: 0 0 22px rgba(229, 181, 59, 0.58), 0 6px 18px rgba(0, 0, 0, 0.85) !important;
+}
+
+.mobile-dock-spin-btn .dock-spin-text,
+.mobile-dock-spin-btn .dock-spin-icon {
+  color: var(--text-on-gold) !important;
+}
+
+.mobile-dock-spin-btn.spinning {
+  background: radial-gradient(circle at 32% 28%, var(--amber-300) 0%, var(--error-500) 85%) !important;
+  border-color: var(--error-300) !important;
+  color: var(--text-primary) !important;
+}
+
+.mobile-dock-spin-btn.spinning .dock-spin-text,
+.mobile-dock-spin-btn.spinning .dock-spin-icon {
+  color: var(--text-primary) !important;
+}
+
+/* ============================================================================
+   LEGAL FOOTER — CRISP ACCESSIBLE CONTRAST
+   ============================================================================ */
+.dc-legal-footer {
+  font-family: var(--font-ui) !important;
+  background: rgba(9, 6, 18, 0.96) !important;
+  border-top: 1px solid var(--border-subtle) !important;
+  color: var(--text-muted) !important;
+}
+
+.dc-legal-brand {
+  color: var(--text-muted) !important;
+  font-weight: 600;
+}
+
+.dc-legal-links button {
+  font-family: var(--font-ui) !important;
+  color: var(--text-secondary) !important;
+  font-weight: 600 !important;
+  text-transform: none !important;
+  letter-spacing: 0.01em !important;
+}
+
+.dc-legal-links button:hover {
+  color: var(--gold-300) !important;
+}
+
+.dc-legal-amoe {
+  color: var(--gold-400) !important;
+  font-weight: 700 !important;
+}
+
+/* ============================================================================
+   CONSISTENT ACCESSIBLE INTERACTION & DISABLED STATES
+   ============================================================================ */
+button:disabled,
+[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
+button:focus-visible,
+[role='button']:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2.5px solid var(--gold-300) !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 4px rgba(253, 230, 138, 0.28) !important;
+}
+
+/* ============================================================================
+   RESPONSIVE OPTIMIZATION — MOBILE PORTRAIT, LANDSCAPE & TABLET
+   ============================================================================ */
+
+/* Mobile Portrait (<= 680px): Readable Jackpots, Ergonomic Steppers, Non-Blocking Overlays */
+@media (max-width: 680px) and (orientation: portrait) {
+  .casino-jackpots-strip {
+    height: auto !important;
+    min-height: 36px !important;
+    max-height: none !important;
+    padding: 0 6px !important;
+  }
+
+  .casino-jackpots-strip .jackpot-marquee-bar {
+    min-height: 36px !important;
+    max-height: none !important;
+    padding: 3px 4px !important;
+  }
+
+  .casino-jackpots-strip .jackpot-marquee-items {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 4px !important;
+    padding: 2px !important;
+  }
+
+  .casino-jackpots-strip .jackpot-tier-card {
+    padding: 4px 8px !important;
+    gap: 6px !important;
+    border-radius: 8px !important;
+  }
+
+  .casino-jackpots-strip .jackpot-tier-name {
+    font-size: 0.62rem !important;
+    letter-spacing: 0.06em !important;
+    line-height: 1.15 !important;
+  }
+
+  .casino-jackpots-strip .jackpot-tier-amount {
+    font-size: 0.74rem !important;
+    line-height: 1.15 !important;
+  }
+
+  /* Keep floating Daily Bonus pill compact and tucked cleanly below topbar without hiding reels */
+  .daily-bonus-coin-widget {
+    top: calc(var(--topbar-h, 48px) + env(safe-area-inset-top, 0px) + 6px) !important;
+    left: 50% !important;
+    right: auto !important;
+    transform: translateX(-50%) !important;
+    width: calc(100vw - 16px) !important;
+    max-width: 390px !important;
+    padding: 5px 8px !important;
+  }
+
+  .daily-bonus-coin-medallion {
+    width: 32px !important;
+    height: 32px !important;
+  }
+
+  /* Dock FirstTimeCoach cleanly in the open band above the cabinet without covering reels or mobile controls */
+  .ftue-coach-pill {
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    top: calc(var(--topbar-h, 48px) + env(safe-area-inset-top, 0px) + 126px) !important;
+    bottom: auto !important;
+    width: calc(100vw - 18px) !important;
+    max-width: 396px !important;
+    padding: 7px 10px !important;
+    gap: 8px !important;
+    flex-wrap: nowrap !important;
+  }
+
+  .ftue-coach-icon {
+    display: none !important;
+  }
+
+  .ftue-coach-body {
+    font-size: 0.7rem !important;
+    line-height: 1.28 !important;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .ftue-coach-next-btn {
+    min-height: 36px !important;
+    padding: 4px 10px !important;
+    font-size: 0.72rem !important;
+  }
+
+  .ftue-coach-skip-btn {
+    min-width: 34px !important;
+    min-height: 36px !important;
+  }
+
+  /* Ensure ergonomic touch targets on narrow portrait phones (replaces 20px micro-steppers) */
+  .mobile-dock-btn.lines-stepper-btn,
+  .mobile-dock-btn.bet-stepper-btn {
+    min-width: 30px !important;
+    min-height: 34px !important;
+    font-size: 0.95rem !important;
+    font-weight: 800 !important;
+  }
+
+  .mobile-dock-spin-btn {
+    min-width: 56px !important;
+    min-height: 56px !important;
+  }
+}
+
+/* Mobile Landscape (height <= 560px): Unobstructed Reels & Zero Clipped Guardian Plaques */
+@media (orientation: landscape) and (max-height: 560px) {
+  .daily-bonus-coin-widget {
+    top: calc(var(--topbar-h, 40px) + env(safe-area-inset-top, 0px) + 4px) !important;
+    right: max(8px, env(safe-area-inset-right, 8px)) !important;
+    left: auto !important;
+    transform: none !important;
+    max-width: 300px !important;
+    padding: 3px 7px !important;
+    gap: 6px !important;
+  }
+
+  .daily-bonus-coin-medallion {
+    width: 28px !important;
+    height: 28px !important;
+  }
+
+  .daily-bonus-coin-sub {
+    display: none !important;
+  }
+
+  .daily-bonus-coin-cta {
+    padding: 4px 8px !important;
+    font-size: 0.64rem !important;
+  }
+
+  .ftue-coach-pill {
+    display: none !important;
+  }
+
+  .landscape-quick-buy-btn {
+    gap: 5px !important;
+    padding: 3px 9px !important;
+    white-space: nowrap !important;
+  }
+
+  .landscape-quick-buy-btn svg {
+    flex-shrink: 0 !important;
+  }
+
+  /* Keep jackpot tier labels legible in compact landscape */
+  .casino-jackpots-strip .jackpot-tier-name {
+    font-size: 0.56rem !important;
+  }
+
+  .casino-jackpots-strip .jackpot-tier-amount {
+    font-size: 0.68rem !important;
+  }
+
+  /* Prevent guardian plaques from clipping off left/right viewport edges */
+  .guardian-col {
+    padding-left: max(4px, env(safe-area-inset-left, 4px)) !important;
+    padding-right: max(4px, env(safe-area-inset-right, 4px)) !important;
+    overflow: hidden !important;
+  }
+
+  .guardian-stage-label,
+  .guardian-plaque-sub {
+    max-width: 100% !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+    font-size: 0.54rem !important;
+  }
+}
+
+/* Tablet Portrait & Landscape (681px..1180px): Balanced Spacing & Zero Brand Truncation */
+@media (min-width: 681px) and (max-width: 1180px) {
+  .casino-jackpots-strip .jackpot-tier-name {
+    font-size: 0.64rem !important;
+  }
+  .casino-jackpots-strip .jackpot-tier-amount {
+    font-size: 0.8rem !important;
+  }
+}
+
+@media (min-width: 681px) and (max-width: 1020px) {
+  .dc-brand-titles {
+    display: none !important;
+  }
+  .ftue-coach-pill {
+    top: calc(var(--topbar-h, 52px) + env(safe-area-inset-top, 0px) + 102px) !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    width: min(480px, calc(100vw - 32px)) !important;
+    flex-wrap: nowrap !important;
+  }
+}
+
+/* Clean mobile portrait spacing between brand avatar and balance pill */
+@media (max-width: 680px) and (orientation: portrait) {
+  .dc-casino-topbar {
+    gap: 6px !important;
+  }
+}
+
+/* ============================================================================
+   COMPREHENSIVE REDUCED MOTION & VISUAL INTENSITY CONTROLS
+   Honors BOTH OS prefers-reduced-motion AND in-app ExperienceSettingsModal
+   (.dc-reduced-motion on <html>). Eliminates flashing, strobe, and excessive motion.
+   ============================================================================ */
+@media (prefers-reduced-motion: reduce) {
+  html *,
+  html *::before,
+  html *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .splash-fx-sparks,
+  .ambient-sparks,
+  .cabinet-led-perimeter,
+  .jackpot-shimmer-sweep,
+  .spin-shockwave-ring,
+  .win-splash-rays,
+  .win-splash-sparks,
+  .win-splash-coins-particle-wrap,
+  .cta-shimmer-layer {
+    animation: none !important;
+    opacity: 0 !important;
+    display: none !important;
+  }
+}
+
+html.dc-reduced-motion *,
+html.dc-reduced-motion *::before,
+html.dc-reduced-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+html.dc-reduced-motion .splash-fx-sparks,
+html.dc-reduced-motion .ambient-sparks,
+html.dc-reduced-motion .cabinet-led-perimeter,
+html.dc-reduced-motion .jackpot-shimmer-sweep,
+html.dc-reduced-motion .spin-shockwave-ring,
+html.dc-reduced-motion .win-splash-rays,
+html.dc-reduced-motion .win-splash-sparks,
+html.dc-reduced-motion .win-splash-coins-particle-wrap,
+html.dc-reduced-motion .cta-shimmer-layer {
+  animation: none !important;
+  opacity: 0 !important;
+  display: none !important;
+}
+
+/* Minimal Visual FX Density Preference */
+html[data-visual-intensity='minimal'] .ambient-sparks,
+html[data-visual-intensity='minimal'] .splash-fx-sparks,
+html[data-visual-intensity='minimal'] .jackpot-shimmer-sweep,
+html[data-visual-intensity='minimal'] .cabinet-glass-glare {
+  opacity: 0.15 !important;
+  animation: none !important;
+}
+
+/* Neutral Partial-Return Visual Styling (Anti-LDW Honesty) */
+.win-splash-overlay.tier-return .win-splash-plaque {
+  border-color: var(--info-400) !important;
+  box-shadow: var(--shadow-md) !important;
+}

@@ -416,11 +416,25 @@ export class FinanceApiRouter {
     this._r('GET', '/api/game/history', P, ({ f, user }) => ({ spins: f.spins.history(user.id) }));
     this._r('GET', '/api/game/verify/:id', P, ({ f, user, params }) => ({ verification: f.spins.verifySpin(user.id, params.id) }));
 
-    // Daily Missions, Story Trials, Weekly Grand Decrees & Pharaoh's Royal Pass
+    // Server-Authoritative 4-Tier Jackpots (Live Progressive Pools, Transparent Math & Winner History)
+    this._r('GET', '/api/jackpots/state', { optionalAuth: true }, ({ f, query }) => ({
+      jackpots: f.jackpots.getPublicState({
+        betUnitsGC: query.betGC ? Number(query.betGC) : null,
+        betUnitsSC: query.betSC ? Math.round(Number(query.betSC) * 100) : null,
+      }),
+    }));
+    this._r('GET', '/api/jackpots/history', { optionalAuth: true }, ({ f, user, query }) => ({
+      ...f.jackpots.getHistory({ userId: user?.id || null, limit: query.limit ? Number(query.limit) : 25 }),
+    }));
+
+    // Daily Missions, Story Trials, Weekly Grand Decrees, Royal Pass & Dynasty Boutique
     this._r('GET', '/api/missions', P, ({ f, user, geo }) => f.missions.getState(user, { geo }));
     this._r('POST', '/api/missions/claim', P, ({ f, user, body, geo }) => f.missions.claim(user, body || {}, { geo }));
     this._r('POST', '/api/missions/royal-pass/upgrade', P, ({ f, user, geo }) => f.missions.upgradeRoyalPass(user, { geo }));
     this._r('POST', '/api/missions/buy-shield', P, ({ f, user, geo }) => f.missions.buyAnkhShield(user, { geo }));
+    this._r('POST', '/api/missions/cosmetics/unlock', P, ({ f, user, body, geo }) => f.missions.unlockCosmetic(user, body?.cosmeticId, { geo }));
+    this._r('POST', '/api/missions/relic-prestige', P, ({ f, user, geo }) => f.missions.ascendRelicPrestige(user, { geo }));
+    this._r('POST', '/api/missions/overflow-chest', P, ({ f, user, geo }) => f.missions.claimOverflowChest(user, { geo }));
 
     // Redemption center
     this._r('GET', '/api/redemptions/methods', {}, ({ f }) => ({ methods: f.redemptions.methods() }));
@@ -466,6 +480,7 @@ export class FinanceApiRouter {
     this._r('GET', '/api/admin/players/:id', S, ({ f, params }) => f.admin.playerOverview(params.id));
     this._r('GET', '/api/admin/players/:id/ledger', S, ({ f, params }) => ({ ledger: f.admin.playerLedger(params.id) }));
     this._r('GET', '/api/admin/reconciliation', F, ({ f }) => ({ report: f.admin.reconciliation() }));
+    this._r('GET', '/api/admin/jackpots/health', F, ({ f }) => ({ jackpots: f.jackpots.getAdminHealth() }));
     this._r('POST', '/api/admin/payments/:id/refund', FS, async ({ f, user, params, body }) => ({ refund: await f.payments.refundIntent(params.id, { reason: body.reason, actor: user.id }) }));
     this._r('POST', '/api/admin/payments/:id/nowpayments/sync', FS, async ({ f, user, params }) => f.payments.syncNowPaymentsIntent(params.id, { actor: user.id }));
     this._r('GET', '/api/admin/nowpayments/balance', F, async ({ f }) => ({ balances: await f.nowpaymentsPayouts.getBalance() }));

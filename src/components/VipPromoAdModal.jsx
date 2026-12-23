@@ -9,6 +9,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { SWEEPSTAKES_CONFIG, computeBonusSc } from '../config/sweepstakesConfig';
+import { JACKPOT_TIERS, getTierSeedUnits } from '../config/jackpotConfig';
 import { soundEngine } from '../audio/soundEngine';
 
 /**
@@ -24,20 +25,17 @@ export default function VipPromoAdModal({
   currencyMode = 'GC',
   sweepsCoins = 0,
   goldCoins = 0,
+  grandPoolAmount = null,
   onSelectPackage,
   onOpenFullStore,
 }) {
-  const [liveJackpot, setLiveJackpot] = useState(1254892.45);
   const [countdownSec, setCountdownSec] = useState(14 * 60 + 59);
   const [selectedIdx, setSelectedIdx] = useState(1); // Default to #1 Most Popular ($19.99)
 
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const tick = setInterval(() => {
-      setLiveJackpot((prev) => Number((prev + 0.37 + Math.random() * 1.45).toFixed(2)));
-    }, 150);
-    return () => clearInterval(tick);
-  }, [isOpen]);
+  // Honest server-synced Grand Progressive Pool (never fabricated client-side ticks!)
+  const grandTier = JACKPOT_TIERS.find((t) => t.id === 'grand');
+  const fallbackGrandSc = (grandTier ? getTierSeedUnits(grandTier, 'SC') : 187500) / 100;
+  const liveJackpot = Number.isFinite(grandPoolAmount) && grandPoolAmount > 0 ? grandPoolAmount : fallbackGrandSc;
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -240,7 +238,7 @@ export default function VipPromoAdModal({
 
           <div className="vip-compact-footer-row">
             <span className="vip-ad-cashout-bridge-card">
-              Jackpot Pool: ${liveJackpot.toLocaleString('en-US', { maximumFractionDigits: 0 })} • Goal: ${cashoutGoal} SC
+              Live SC Grand Pool: ${liveJackpot.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} SC • Goal: ${cashoutGoal} SC
             </span>
             <button
               type="button"

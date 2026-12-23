@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """
-Studio-Grade Casino Audio Synthesis & Mastering Pipeline
-Generates original, copyright-free, Las Vegas luxury meets Egyptian Temple audio
-assets for Egypt Slots: Pharaoh's Chakra Dynasty, then masters & normalizes them
-via ffmpeg to compact, universally compatible MP3 files (Chrome/Firefox/Safari/iOS/Android/Electron).
+Warm Luxury Casino Audio Synthesis & Mastering Pipeline (Zero-Twang Edition)
+Generates smooth, velvety, copyright-free audio assets for Egypt Slots:
+Pharaoh's Chakra Dynasty — inspired by modern penthouse Vegas cabinets:
+  - Warm Rhodes electric piano & velvet string pads (zero Karplus-Strong twang)
+  - Pure felt-mallet marimba & concert celesta (strictly harmonic overtones)
+  - Soft cushioned mechanical tactile taps (zero pitch-drop boing or harsh buzz)
+  - Warm French-horn / cinematic chord swells (zero nasal sawtooth brass)
+  - Mastered with ffmpeg warm low-pass EQ & soft peak limiting.
 """
 
 import math
@@ -11,7 +15,6 @@ import os
 import random
 import struct
 import subprocess
-import sys
 import wave
 
 SAMPLE_RATE = 44100
@@ -27,13 +30,13 @@ os.makedirs(MUSIC_DIR, exist_ok=True)
 os.makedirs(AMBIENCE_DIR, exist_ok=True)
 os.makedirs(TMP_DIR, exist_ok=True)
 
-# C-Major / D-Dorian / Egyptian Phrygian Dominant Luxury Palette (Hz)
+# Warm C-Major / Pentatonic / Lush Maj9 Luxury Palette (Hz)
 NOTES = {
-    'C2': 65.41, 'D2': 73.42, 'E2': 82.41, 'F2': 87.31, 'G2': 98.00, 'A2': 110.00, 'B2': 123.47,
-    'C3': 130.81, 'D3': 146.83, 'Eb3': 155.56, 'E3': 164.81, 'F3': 174.61, 'G3': 196.00, 'Ab3': 207.65, 'A3': 220.00, 'Bb3': 233.08, 'B3': 246.94,
-    'C4': 261.63, 'Db4': 277.18, 'D4': 293.66, 'Eb4': 311.13, 'E4': 329.63, 'F4': 349.23, 'Fs4': 369.99, 'G4': 392.00, 'Ab4': 415.30, 'A4': 440.00, 'Bb4': 466.16, 'B4': 493.88,
-    'C5': 523.25, 'S528': 528.00, 'Db5': 554.37, 'D5': 587.33, 'Eb5': 622.25, 'E5': 659.25, 'F5': 698.46, 'Fs5': 739.99, 'G5': 783.99, 'Ab5': 830.61, 'A5': 880.00, 'Bb5': 932.33, 'B5': 987.77,
-    'C6': 1046.50, 'D6': 1174.66, 'E6': 1318.51, 'F6': 1396.91, 'G6': 1567.98, 'A6': 1760.00, 'C7': 2093.00,
+    'C2': 65.41, 'D2': 73.42, 'E2': 82.41, 'F2': 87.31, 'G2': 98.00, 'A2': 110.00, 'Bb2': 116.54, 'B2': 123.47,
+    'C3': 130.81, 'D3': 146.83, 'Eb3': 155.56, 'E3': 164.81, 'F3': 174.61, 'G3': 196.00, 'A3': 220.00, 'Bb3': 233.08, 'B3': 246.94,
+    'C4': 261.63, 'D4': 293.66, 'E4': 329.63, 'F4': 349.23, 'G4': 392.00, 'A4': 440.00, 'Bb4': 466.16, 'B4': 493.88,
+    'C5': 523.25, 'S528': 528.00, 'D5': 587.33, 'E5': 659.25, 'F5': 698.46, 'G5': 783.99, 'A5': 880.00, 'B5': 987.77,
+    'C6': 1046.50, 'D6': 1174.66, 'E6': 1318.51, 'G6': 1567.98,
 }
 
 
@@ -53,96 +56,83 @@ def soft_clip(x, drive=1.0):
 
 def add_stereo_sample(left, right, idx, val, pan=0.0):
     if 0 <= idx < len(left):
-        # Constant-power pan law (-1 left .. +1 right)
         p = max(-1.0, min(1.0, pan))
         angle = (p + 1.0) * math.pi * 0.25
         left[idx] += val * math.cos(angle)
         right[idx] += val * math.sin(angle)
 
 
-def mix_bell(left, right, start_s, dur_s, freq, amp=0.35, pan=0.0, brightness=1.0, shimmer=0.0):
-    """FM + modal celesta / luxury metallic bell with warm decay and zero harshness."""
+def mix_velvet_marimba(left, right, start_s, dur_s, freq, amp=0.35, pan=0.0, warmth=1.0):
+    """Pure felt-mallet concert marimba / soft Rhodes key — zero string twang, zero buzz."""
     s0 = int(start_s * SAMPLE_RATE)
     n = int(dur_s * SAMPLE_RATE)
-    if n <= 0:
+    if n <= 0 or freq < 30:
         return
-    partials = [
-        (1.0, 1.0, 1.0),
-        (2.0, 0.34 * brightness, 1.5),
-        (2.998, 0.16 * brightness, 2.2),
-        (4.005, 0.08 * brightness, 3.0),
-        (5.40, 0.035 * brightness, 4.2),
-    ]
-    attack_s = min(0.006, dur_s * 0.12)
-    attack_n = max(1, int(attack_s * SAMPLE_RATE))
     two_pi = 2.0 * math.pi
+    atk = max(1, int(min(0.010, dur_s * 0.14) * SAMPLE_RATE))
+    # Strictly pure harmonic ratios (fundamental + soft octave + whisper 3rd)
+    p2 = 0.20 / max(0.6, warmth)
+    p3 = 0.05 / max(0.6, warmth)
     for i in range(n):
         idx = s0 + i
         if idx >= len(left):
             break
         t = i / SAMPLE_RATE
-        env_atk = min(1.0, i / attack_n)
-        val = 0.0
-        for ratio, weight, decay_mul in partials:
-            f = freq * ratio
-            if f > 9000:
-                continue
-            env = math.exp(-t * (4.2 * decay_mul) / max(0.08, dur_s))
-            mod = shimmer * math.sin(two_pi * 5.8 * t) * 0.004 * f if shimmer else 0.0
-            val += weight * env * math.sin(two_pi * (f + mod) * t)
-        # Subtle mallet woody strike transient
-        if t < 0.012:
-            strike = math.sin(two_pi * freq * 1.5 * t) * math.exp(-t * 280.0) * 0.18
-            val += strike
+        env_atk = 0.5 - 0.5 * math.cos(math.pi * min(1.0, i / atk))
+        e1 = math.exp(-t * (4.6 / max(0.10, dur_s)))
+        e2 = math.exp(-t * (11.0 / max(0.10, dur_s)))
+        e3 = math.exp(-t * (18.0 / max(0.10, dur_s)))
+        val = (
+            math.sin(two_pi * freq * t) * e1
+            + p2 * math.sin(two_pi * freq * 2.0 * t) * e2
+            + p3 * math.sin(two_pi * freq * 3.0 * t) * e3
+        )
         add_stereo_sample(left, right, idx, val * amp * env_atk, pan)
 
 
-def mix_harp_pluck(left, right, start_s, dur_s, freq, amp=0.32, pan=0.0, damping=0.996):
-    """Warm Karplus-Strong / additive hybrid concert harp pluck."""
-    s0 = int(start_s * SAMPLE_RATE)
-    n = int(dur_s * SAMPLE_RATE)
-    if n <= 0 or freq < 30:
-        return
-    period = max(2, int(round(SAMPLE_RATE / freq)))
-    rng = random.Random(int(freq * 1000) ^ s0)
-    # Warm filtered pluck excitation (no harsh white noise buzz)
-    buf = [0.0] * period
-    prev = 0.0
-    for j in range(period):
-        raw = (rng.random() * 2.0 - 1.0) * 0.45 + 0.55 * math.sin(2.0 * math.pi * j / period)
-        prev = prev * 0.55 + raw * 0.45
-        buf[j] = prev
-    # Remove DC
-    mean = sum(buf) / period
-    buf = [x - mean for x in buf]
-
-    attack_n = max(1, int(0.0035 * SAMPLE_RATE))
-    ptr = 0
-    for i in range(n):
-        idx = s0 + i
-        if idx >= len(left):
-            break
-        nxt = (ptr + 1) % period
-        sample = buf[ptr]
-        buf[ptr] = 0.5 * (buf[ptr] + buf[nxt]) * damping
-        ptr = nxt
-        env = min(1.0, i / attack_n) * math.exp(-i / (SAMPLE_RATE * max(0.15, dur_s * 0.55)))
-        add_stereo_sample(left, right, idx, sample * amp * env, pan)
-
-
-def mix_warm_pad_chord(left, right, start_s, dur_s, freqs, amp=0.22, pan=0.0, lfo_hz=0.22):
-    """Lush velvet electric-piano / Rhodes + string pad chord."""
+def mix_celesta(left, right, start_s, dur_s, freq, amp=0.30, pan=0.0, brightness=0.8):
+    """Silky concert celesta / glass vibraphone — pure harmonic partials, zero metallic twang."""
     s0 = int(start_s * SAMPLE_RATE)
     n = int(dur_s * SAMPLE_RATE)
     if n <= 0:
         return
-    atk = max(1, int(min(0.45, dur_s * 0.25) * SAMPLE_RATE))
-    rel = max(1, int(min(0.55, dur_s * 0.28) * SAMPLE_RATE))
+    two_pi = 2.0 * math.pi
+    atk = max(1, int(min(0.012, dur_s * 0.12) * SAMPLE_RATE))
+    # Pure harmonic overtones only (1x, 2x, 3x) — zero inharmonic rattle
+    partials = [
+        (1.0, 1.00, 1.0),
+        (2.0, 0.24 * brightness, 1.8),
+        (3.0, 0.06 * brightness, 3.0),
+    ]
+    for i in range(n):
+        idx = s0 + i
+        if idx >= len(left):
+            break
+        t = i / SAMPLE_RATE
+        env_atk = 0.5 - 0.5 * math.cos(math.pi * min(1.0, i / atk))
+        val = 0.0
+        for ratio, weight, dec_mul in partials:
+            f = freq * ratio
+            if f > 5200:
+                continue
+            env = math.exp(-t * (3.8 * dec_mul) / max(0.12, dur_s))
+            val += weight * env * math.sin(two_pi * f * t)
+        add_stereo_sample(left, right, idx, val * amp * env_atk, pan)
+
+
+def mix_warm_pad_chord(left, right, start_s, dur_s, freqs, amp=0.22, pan=0.0, lfo_hz=0.20):
+    """Lush velvet Rhodes / warm silk string pad chord."""
+    s0 = int(start_s * SAMPLE_RATE)
+    n = int(dur_s * SAMPLE_RATE)
+    if n <= 0:
+        return
+    atk = max(1, int(min(0.45, dur_s * 0.28) * SAMPLE_RATE))
+    rel = max(1, int(min(0.55, dur_s * 0.30) * SAMPLE_RATE))
     two_pi = 2.0 * math.pi
     per_voice = amp / max(1.0, math.sqrt(len(freqs)))
     for v_idx, f in enumerate(freqs):
-        v_pan = max(-0.7, min(0.7, pan + (v_idx - (len(freqs) - 1) * 0.5) * 0.18))
-        det = 1.0 + (0.0018 if v_idx % 2 == 0 else -0.0018)
+        v_pan = max(-0.6, min(0.6, pan + (v_idx - (len(freqs) - 1) * 0.5) * 0.16))
+        det = 1.0 + (0.0012 if v_idx % 2 == 0 else -0.0012)
         for i in range(n):
             idx = s0 + i
             if idx >= len(left):
@@ -153,113 +143,103 @@ def mix_warm_pad_chord(left, right, start_s, dur_s, freqs, amp=0.22, pan=0.0, lf
                 env = 0.5 - 0.5 * math.cos(math.pi * i / atk)
             elif i > n - rel:
                 env = 0.5 - 0.5 * math.cos(math.pi * (n - i) / rel)
-            trem = 0.88 + 0.12 * math.sin(two_pi * lfo_hz * t + v_idx)
+            trem = 0.90 + 0.10 * math.sin(two_pi * lfo_hz * t + v_idx)
             s = (
-                0.68 * math.sin(two_pi * f * t)
-                + 0.22 * math.sin(two_pi * f * det * t + 0.4)
-                + 0.10 * math.sin(two_pi * f * 2.0 * t) * math.exp(-t * 0.9)
+                0.76 * math.sin(two_pi * f * t)
+                + 0.18 * math.sin(two_pi * f * det * t + 0.4)
+                + 0.06 * math.sin(two_pi * f * 2.0 * t) * math.exp(-t * 1.1)
             )
             add_stereo_sample(left, right, idx, s * per_voice * env * trem, v_pan)
 
 
-def mix_velvet_kick(left, right, start_s, dur_s=0.18, f_start=118.0, f_end=42.0, amp=0.45, pan=0.0):
-    """Warm tactile sub-bass thump (Vegas cabinet feel, zero harsh click)."""
+def mix_velvet_thump(left, right, start_s, dur_s=0.14, f_start=92.0, f_end=44.0, amp=0.45, pan=0.0):
+    """Warm cushioned sub-bass felt thump (zero click, zero pitch-drop boing)."""
     s0 = int(start_s * SAMPLE_RATE)
     n = int(dur_s * SAMPLE_RATE)
     phase = 0.0
     two_pi = 2.0 * math.pi
-    atk = max(1, int(0.004 * SAMPLE_RATE))
+    atk = max(1, int(0.007 * SAMPLE_RATE))
     for i in range(n):
         idx = s0 + i
         if idx >= len(left):
             break
         u = i / max(1, n - 1)
-        freq = f_end + (f_start - f_end) * math.exp(-u * 6.5)
+        freq = f_end + (f_start - f_end) * math.exp(-u * 5.0)
         phase += two_pi * freq / SAMPLE_RATE
-        env = min(1.0, i / atk) * math.exp(-u * 4.8)
-        body = math.sin(phase) + 0.16 * math.sin(phase * 2.0) * math.exp(-u * 9.0)
+        env = (0.5 - 0.5 * math.cos(math.pi * min(1.0, i / atk))) * math.exp(-u * 5.2)
+        body = math.sin(phase)
         add_stereo_sample(left, right, idx, body * amp * env, pan)
 
 
-def mix_wood_click(left, right, start_s, dur_s=0.055, freq=420.0, amp=0.35, pan=0.0, metallic=0.15):
-    """Tactile luxury bezel / marble-and-gold click with subtle metallic body."""
+def mix_soft_tap(left, right, start_s, dur_s=0.038, freq=280.0, amp=0.32, pan=0.0):
+    """Refined damped felt-on-marble mechanical tap — stationary pitch, zero twang."""
     s0 = int(start_s * SAMPLE_RATE)
     n = int(dur_s * SAMPLE_RATE)
     two_pi = 2.0 * math.pi
-    atk = max(1, int(0.002 * SAMPLE_RATE))
-    rng = random.Random(int(freq * 97) ^ s0)
+    atk = max(1, int(0.003 * SAMPLE_RATE))
+    rng = random.Random(int(freq * 73) ^ s0)
     lp = 0.0
     for i in range(n):
         idx = s0 + i
         if idx >= len(left):
             break
         t = i / SAMPLE_RATE
-        u = i / max(1, n - 1)
-        f_inst = freq * (1.0 - 0.28 * u)
-        env = min(1.0, i / atk) * math.exp(-t * (55.0 / max(0.03, dur_s) * 0.06))
-        tone = math.sin(two_pi * f_inst * t)
-        over = metallic * math.sin(two_pi * f_inst * 2.71 * t) * math.exp(-t * 90.0)
-        noise = (rng.random() * 2.0 - 1.0)
-        lp = lp * 0.72 + noise * 0.28
-        trans = lp * math.exp(-t * 210.0) * 0.25
-        add_stereo_sample(left, right, idx, (tone + over + trans) * amp * env, pan)
+        env = min(1.0, i / atk) * math.exp(-t * (6.2 / max(0.025, dur_s)))
+        tone = 0.78 * math.sin(two_pi * freq * t) + 0.14 * math.sin(two_pi * freq * 2.0 * t) * math.exp(-t * 140.0)
+        noise = rng.random() * 2.0 - 1.0
+        lp = lp * 0.86 + noise * 0.14
+        trans = lp * math.exp(-t * 240.0) * 0.15
+        add_stereo_sample(left, right, idx, (tone + trans) * amp * env, pan)
 
 
-def mix_coin_clink(left, right, start_s, dur_s=0.36, base_freq=2150.0, amp=0.28, pan=0.0):
-    """Modal synthesis 24k gold coin clink with realistic inharmonic ringing."""
+def mix_gold_chip_chime(left, right, start_s, dur_s=0.18, freq=1046.5, amp=0.22, pan=0.0):
+    """Warm, clean crystalline coin/chip sparkle — strictly harmonic, never shrill or clangy."""
     s0 = int(start_s * SAMPLE_RATE)
     n = int(dur_s * SAMPLE_RATE)
     two_pi = 2.0 * math.pi
-    modes = [
-        (1.000, 1.00, 9.0),
-        (1.524, 0.58, 13.0),
-        (2.190, 0.34, 18.0),
-        (2.895, 0.16, 25.0),
-    ]
-    atk = max(1, int(0.0018 * SAMPLE_RATE))
+    atk = max(1, int(0.004 * SAMPLE_RATE))
     for i in range(n):
         idx = s0 + i
         if idx >= len(left):
             break
         t = i / SAMPLE_RATE
         e_atk = min(1.0, i / atk)
-        val = 0.0
-        for ratio, w, dec in modes:
-            f = base_freq * ratio
-            if f < 8500:
-                val += w * math.exp(-t * dec) * math.sin(two_pi * f * t)
-        add_stereo_sample(left, right, idx, val * amp * e_atk * 0.6, pan)
+        val = (
+            0.74 * math.exp(-t * 15.0) * math.sin(two_pi * freq * t)
+            + 0.20 * math.exp(-t * 24.0) * math.sin(two_pi * freq * 2.0 * t)
+            + 0.06 * math.exp(-t * 36.0) * math.sin(two_pi * freq * 3.0 * t)
+        )
+        add_stereo_sample(left, right, idx, val * amp * e_atk, pan)
 
 
-def mix_shaker(left, right, start_s, dur_s=0.048, amp=0.12, pan=0.0, seed=1):
-    """Silky band-passed velvet shaker."""
+def mix_velvet_shaker(left, right, start_s, dur_s=0.045, amp=0.09, pan=0.0, seed=1):
+    """Whisper-soft brushed velvet percussion pulse."""
     s0 = int(start_s * SAMPLE_RATE)
     n = int(dur_s * SAMPLE_RATE)
     rng = random.Random(seed ^ s0)
     lp1 = 0.0
     lp2 = 0.0
-    atk = max(1, int(0.005 * SAMPLE_RATE))
+    atk = max(1, int(0.008 * SAMPLE_RATE))
     for i in range(n):
         idx = s0 + i
         if idx >= len(left):
             break
         u = i / max(1, n - 1)
         x = rng.random() * 2.0 - 1.0
-        lp1 = lp1 * 0.55 + x * 0.45
-        lp2 = lp2 * 0.86 + lp1 * 0.14
-        hp = lp1 - lp2  # gentle bandpass around 1.8 - 4.5 kHz
-        env = min(1.0, i / atk) * math.exp(-u * 5.2)
-        add_stereo_sample(left, right, idx, hp * amp * env, pan)
+        lp1 = lp1 * 0.72 + x * 0.28
+        lp2 = lp2 * 0.92 + lp1 * 0.08
+        bp = lp1 - lp2
+        env = min(1.0, i / atk) * math.exp(-u * 5.6)
+        add_stereo_sample(left, right, idx, bp * amp * env, pan)
 
 
-def mix_brass_swell(left, right, start_s, dur_s, freq, amp=0.25, pan=0.0):
-    """Warm luxury Vegas horn/brass swell (bandlimited additive saw-triangle blend)."""
+def mix_warm_horn_swell(left, right, start_s, dur_s, freq, amp=0.22, pan=0.0):
+    """Warm orchestral French-horn / mellow pad swell — zero nasal sawtooth buzz."""
     s0 = int(start_s * SAMPLE_RATE)
     n = int(dur_s * SAMPLE_RATE)
     two_pi = 2.0 * math.pi
-    atk = max(1, int(min(0.08, dur_s * 0.25) * SAMPLE_RATE))
-    rel = max(1, int(min(0.16, dur_s * 0.35) * SAMPLE_RATE))
-    harmonics = [(1, 1.0), (2, 0.58), (3, 0.36), (4, 0.20), (5, 0.11), (6, 0.06)]
+    atk = max(1, int(min(0.14, dur_s * 0.30) * SAMPLE_RATE))
+    rel = max(1, int(min(0.22, dur_s * 0.36) * SAMPLE_RATE))
     for i in range(n):
         idx = s0 + i
         if idx >= len(left):
@@ -267,70 +247,66 @@ def mix_brass_swell(left, right, start_s, dur_s, freq, amp=0.25, pan=0.0):
         t = i / SAMPLE_RATE
         env = 1.0
         if i < atk:
-            env = i / atk
+            env = 0.5 - 0.5 * math.cos(math.pi * i / atk)
         elif i > n - rel:
-            env = (n - i) / rel
-        bright = 0.55 + 0.45 * min(1.0, t / max(0.06, dur_s * 0.35))
-        vib = 1.0 + 0.003 * math.sin(two_pi * 5.2 * t)
-        val = 0.0
-        for h, w in harmonics:
-            f = freq * h * vib
-            if f < 6000:
-                val += (w * (bright ** (h - 1))) * math.sin(two_pi * f * t)
-        add_stereo_sample(left, right, idx, val * amp * env * 0.5, pan)
+            env = 0.5 - 0.5 * math.cos(math.pi * (n - i) / rel)
+        bloom = 0.45 + 0.55 * min(1.0, t / max(0.10, dur_s * 0.4))
+        val = (
+            0.72 * math.sin(two_pi * freq * t)
+            + 0.22 * bloom * math.sin(two_pi * freq * 2.0 * t)
+            + 0.06 * bloom * math.sin(two_pi * freq * 3.0 * t)
+        )
+        add_stereo_sample(left, right, idx, val * amp * env, pan)
 
 
-def mix_sweep_whoosh(left, right, start_s, dur_s, f_start=260.0, f_end=1400.0, amp=0.18, pan_start=-0.35, pan_end=0.35):
-    """Silky filtered air + harmonic shimmer transition sweep."""
+def mix_silk_air_sweep(left, right, start_s, dur_s, f_start=180.0, f_end=640.0, amp=0.14, pan_start=-0.3, pan_end=0.3):
+    """Soft, warm velvet air whoosh — zero whistling or harsh high frequencies."""
     s0 = int(start_s * SAMPLE_RATE)
     n = int(dur_s * SAMPLE_RATE)
     rng = random.Random(s0 + int(f_start))
-    two_pi = 2.0 * math.pi
-    phase = 0.0
     lp = 0.0
+    lp2 = 0.0
     for i in range(n):
         idx = s0 + i
         if idx >= len(left):
             break
         u = i / max(1, n - 1)
-        env = math.sin(math.pi * u) ** 1.4
-        freq = f_start * ((f_end / max(20.0, f_start)) ** u)
-        phase += two_pi * freq / SAMPLE_RATE
-        alpha = min(0.85, max(0.04, freq / 5000.0))
+        env = math.sin(math.pi * u) ** 1.6
+        cutoff = f_start + (f_end - f_start) * u
+        alpha = min(0.22, max(0.015, cutoff / 7000.0))
         noise = rng.random() * 2.0 - 1.0
         lp = lp + alpha * (noise - lp)
-        val = 0.55 * lp + 0.45 * math.sin(phase)
+        lp2 = lp2 + alpha * (lp - lp2)
         pan = pan_start + (pan_end - pan_start) * u
-        add_stereo_sample(left, right, idx, val * amp * env, pan)
+        add_stereo_sample(left, right, idx, lp2 * amp * env * 2.2, pan)
 
 
 def apply_stereo_reverb(left, right, wet=0.22, decay=0.45):
-    """Lightweight studio Schroeder multi-tap stereo reverb with warm damping."""
+    """Warm, dark studio hall reverb (damped high frequencies so tails stay silky)."""
     n = len(left)
     out_l = list(left)
     out_r = list(right)
-    # Prime-length delay taps in samples (left/right decorrelated for lush stereo image)
     taps_l = [(1117, 0.42), (1693, 0.34), (2411, 0.26), (3329, 0.19), (4481, 0.13)]
     taps_r = [(1231, 0.42), (1823, 0.34), (2579, 0.26), (3517, 0.19), (4679, 0.13)]
     for delay, gain in taps_l:
-        g = gain * wet * decay * 1.8
+        g = gain * wet * decay * 1.65
         prev = 0.0
         for i in range(delay, n):
-            prev = prev * 0.42 + left[i - delay] * 0.58
+            prev = prev * 0.62 + left[i - delay] * 0.38
             out_l[i] += prev * g
-            out_r[i] += prev * g * 0.35
+            out_r[i] += prev * g * 0.38
     for delay, gain in taps_r:
-        g = gain * wet * decay * 1.8
+        g = gain * wet * decay * 1.65
         prev = 0.0
         for i in range(delay, n):
-            prev = prev * 0.42 + right[i - delay] * 0.58
+            prev = prev * 0.62 + right[i - delay] * 0.38
             out_r[i] += prev * g
-            out_l[i] += prev * g * 0.35
+            out_l[i] += prev * g * 0.38
     return out_l, out_r
 
 
 def make_seamless_loop(left, right, xfade_sec=0.6):
-    """Crossfades the tail into the head so looping is 100% click-free & seamless."""
+    """Equal-power cosine crossfade from tail into head for click-free looping."""
     xf = min(int(xfade_sec * SAMPLE_RATE), len(left) // 4)
     if xf <= 10:
         return left, right
@@ -338,7 +314,6 @@ def make_seamless_loop(left, right, xfade_sec=0.6):
     out_l = left[:out_len]
     out_r = right[:out_len]
     for i in range(xf):
-        # Equal-power cosine crossfade
         u = i / xf
         w_head = math.sin(u * math.pi * 0.5)
         w_tail = math.cos(u * math.pi * 0.5)
@@ -347,9 +322,8 @@ def make_seamless_loop(left, right, xfade_sec=0.6):
     return out_l, out_r
 
 
-def write_and_master(left, right, out_mp3, target_peak_db=-1.5, bitrate='128k', lowpass_hz=14000, is_loop=False):
-    """Writes 16-bit PCM WAV and masters to MP3 via ffmpeg with soft limiting & EQ warmth."""
-    # Normalize internal headroom gently before ffmpeg
+def write_and_master(left, right, out_mp3, target_peak_db=-2.0, bitrate='128k', lowpass_hz=4800):
+    """Writes 16-bit PCM WAV and masters to MP3 via ffmpeg with warm low-pass & soft limiter."""
     peak = max(1e-6, max(max(abs(x) for x in left), max(abs(x) for x in right)))
     target_lin = 10.0 ** (target_peak_db / 20.0)
     scale = min(1.8, target_lin / peak)
@@ -371,8 +345,8 @@ def write_and_master(left, right, out_mp3, target_peak_db=-1.5, bitrate='128k', 
         wf.setframerate(SAMPLE_RATE)
         wf.writeframes(pcm)
 
-    # ffmpeg mastering chain: warm lowpass, subtle highpass DC removal, soft limiter
-    af = f'highpass=f=28,lowpass=f={lowpass_hz},alimiter=limit=0.92:attack=3:release=40'
+    # Warm mastering filter: clean sub-30Hz cut, silky high-frequency warmth, gentle peak limiter
+    af = f'highpass=f=30,lowpass=f={lowpass_hz},alimiter=limit=0.90:attack=4:release=50'
     cmd = [
         'ffmpeg', '-y', '-loglevel', 'error',
         '-i', tmp_wav,
@@ -387,234 +361,210 @@ def write_and_master(left, right, out_mp3, target_peak_db=-1.5, bitrate='128k', 
 
 
 # ============================================================================
-# 1. INTERACTION & UI SOUNDS (MULTI-VARIATION ANTI-FATIGUE)
+# 1. INTERACTION & SPIN MECHANICS SOUNDS (SMOOTH VELVET, ZERO TWANG)
 # ============================================================================
 def build_ui_and_spin_sfx():
-    print('\n--- Generating Interaction, UI & Spin Mechanics SFX ---')
+    print('\n--- Generating Warm Velvet UI & Spin Mechanics SFX ---')
 
-    # 5 UI Button Click Variations (luxury tactile bezel clicks)
+    # 5 Soft Tactile Button Click Variations (warm felt-on-slate taps)
     ui_specs = [
-        (430.0, 0.048, 0.14),
-        (465.0, 0.045, 0.18),
-        (398.0, 0.052, 0.12),
-        (492.0, 0.044, 0.20),
-        (448.0, 0.050, 0.15),
+        (290.0, 0.036),
+        (312.0, 0.034),
+        (272.0, 0.038),
+        (328.0, 0.033),
+        (300.0, 0.036),
     ]
-    for i, (f, d, met) in enumerate(ui_specs, 1):
-        l, r = make_stereo(d + 0.03)
-        mix_wood_click(l, r, 0.0, d, f, amp=0.52, metallic=met)
-        mix_bell(l, r, 0.004, d * 0.9, f * 2.0, amp=0.08, brightness=0.5)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'ui_click_0{i}.mp3'), target_peak_db=-3.0, bitrate='96k', lowpass_hz=6500)
+    for i, (f, d) in enumerate(ui_specs, 1):
+        l, r = make_stereo(d + 0.025)
+        mix_soft_tap(l, r, 0.0, d, f, amp=0.45)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'ui_click_0{i}.mp3'), target_peak_db=-5.0, bitrate='96k', lowpass_hz=2200)
 
-    # 3 Weighted Spin Button Press Variations
-    spin_click_specs = [(290.0, 96.0), (312.0, 102.0), (275.0, 92.0)]
+    # 3 Weighted Luxury Spin Button Presses (soft sub cushion + subtle velvet tap)
+    spin_click_specs = [(240.0, 78.0), (255.0, 82.0), (228.0, 74.0)]
     for i, (click_f, sub_f) in enumerate(spin_click_specs, 1):
-        l, r = make_stereo(0.14)
-        mix_velvet_kick(l, r, 0.0, 0.095, f_start=sub_f, f_end=44.0, amp=0.55)
-        mix_wood_click(l, r, 0.002, 0.055, click_f, amp=0.38, metallic=0.22)
-        mix_bell(l, r, 0.008, 0.11, NOTES['C5'] * (0.98 + i * 0.015), amp=0.14, brightness=0.65)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'spin_click_0{i}.mp3'), target_peak_db=-2.5, bitrate='96k', lowpass_hz=7200)
+        l, r = make_stereo(0.11)
+        mix_velvet_thump(l, r, 0.0, 0.085, f_start=sub_f, f_end=44.0, amp=0.48)
+        mix_soft_tap(l, r, 0.002, 0.038, click_f, amp=0.26)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'spin_click_0{i}.mp3'), target_peak_db=-4.5, bitrate='96k', lowpass_hz=2000)
 
-    # Bet Increase (2 variations) & Bet Decrease (2 variations)
-    for i, base_pair in enumerate([(NOTES['E5'], NOTES['G5']), (NOTES['G5'], NOTES['C6'])], 1):
-        l, r = make_stereo(0.22)
-        mix_wood_click(l, r, 0.0, 0.04, 520.0, amp=0.28, metallic=0.3)
-        mix_bell(l, r, 0.004, 0.12, base_pair[0], amp=0.30, pan=-0.1, brightness=0.8)
-        mix_bell(l, r, 0.048, 0.15, base_pair[1], amp=0.34, pan=0.1, brightness=0.9)
-        l, r = apply_stereo_reverb(l, r, wet=0.14, decay=0.35)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'bet_up_0{i}.mp3'), target_peak_db=-2.5, bitrate='96k', lowpass_hz=8500)
-
-    for i, base_pair in enumerate([(NOTES['G5'], NOTES['E5']), (NOTES['E5'], NOTES['C5'])], 1):
-        l, r = make_stereo(0.22)
-        mix_wood_click(l, r, 0.0, 0.04, 380.0, amp=0.26, metallic=0.2)
-        mix_bell(l, r, 0.004, 0.12, base_pair[0], amp=0.28, pan=0.1, brightness=0.65)
-        mix_bell(l, r, 0.048, 0.15, base_pair[1], amp=0.26, pan=-0.1, brightness=0.55)
+    # Bet Increase (2 warm rising marimba double-notes) & Bet Decrease (2 warm falling)
+    for i, pair in enumerate([(NOTES['C5'], NOTES['E5']), (NOTES['E5'], NOTES['G5'])], 1):
+        l, r = make_stereo(0.20)
+        mix_velvet_marimba(l, r, 0.0, 0.11, pair[0], amp=0.28, pan=-0.08, warmth=1.2)
+        mix_velvet_marimba(l, r, 0.05, 0.13, pair[1], amp=0.32, pan=0.08, warmth=1.1)
         l, r = apply_stereo_reverb(l, r, wet=0.12, decay=0.32)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'bet_down_0{i}.mp3'), target_peak_db=-3.0, bitrate='96k', lowpass_hz=7500)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'bet_up_0{i}.mp3'), target_peak_db=-4.0, bitrate='96k', lowpass_hz=3200)
 
-    # Menu Navigation (2 variations) & Settings Toggle (2 variations)
-    for i, (f1, f2) in enumerate([(340.0, 740.0), (420.0, 880.0)], 1):
-        l, r = make_stereo(0.18)
-        mix_sweep_whoosh(l, r, 0.0, 0.13, f_start=f1, f_end=f2, amp=0.24, pan_start=-0.25, pan_end=0.25)
-        mix_bell(l, r, 0.02, 0.14, NOTES['G4'] if i == 1 else NOTES['A4'], amp=0.18, brightness=0.6)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'menu_nav_0{i}.mp3'), target_peak_db=-3.5, bitrate='96k', lowpass_hz=7000)
+    for i, pair in enumerate([(NOTES['G4'], NOTES['E4']), (NOTES['E4'], NOTES['C4'])], 1):
+        l, r = make_stereo(0.20)
+        mix_velvet_marimba(l, r, 0.0, 0.11, pair[0], amp=0.26, pan=0.08, warmth=1.3)
+        mix_velvet_marimba(l, r, 0.05, 0.13, pair[1], amp=0.26, pan=-0.08, warmth=1.3)
+        l, r = apply_stereo_reverb(l, r, wet=0.10, decay=0.30)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'bet_down_0{i}.mp3'), target_peak_db=-4.5, bitrate='96k', lowpass_hz=2800)
 
-    for i, freq in enumerate([560.0, 440.0], 1):
-        l, r = make_stereo(0.12)
-        mix_wood_click(l, r, 0.0, 0.036, freq, amp=0.42, metallic=0.28)
-        mix_wood_click(l, r, 0.028, 0.04, freq * (1.25 if i == 1 else 0.8), amp=0.30, metallic=0.22)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'settings_toggle_0{i}.mp3'), target_peak_db=-3.0, bitrate='96k', lowpass_hz=7200)
+    # Menu Navigation (2 soft silky air + warm marimba notes) & Settings Toggle (2 clean toggles)
+    for i, note in enumerate([NOTES['E4'], NOTES['G4']], 1):
+        l, r = make_stereo(0.16)
+        mix_silk_air_sweep(l, r, 0.0, 0.11, f_start=160.0, f_end=480.0, amp=0.14)
+        mix_velvet_marimba(l, r, 0.015, 0.12, note, amp=0.22, warmth=1.3)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'menu_nav_0{i}.mp3'), target_peak_db=-5.0, bitrate='96k', lowpass_hz=2600)
 
-    # Spin Initiation (3 variations)
+    for i, freq in enumerate([340.0, 270.0], 1):
+        l, r = make_stereo(0.09)
+        mix_soft_tap(l, r, 0.0, 0.030, freq, amp=0.36)
+        mix_soft_tap(l, r, 0.025, 0.032, freq * (1.15 if i == 1 else 0.88), amp=0.24)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'settings_toggle_0{i}.mp3'), target_peak_db=-5.0, bitrate='96k', lowpass_hz=2200)
+
+    # Spin Initiation (3 whisper-soft velvet sub-thump + warm silk breath — ZERO twang!)
     for i, root in enumerate([NOTES['C4'], NOTES['D4'], NOTES['E4']], 1):
-        l, r = make_stereo(0.32)
-        mix_velvet_kick(l, r, 0.0, 0.13, f_start=86.0 + i * 4, f_end=40.0, amp=0.52)
-        mix_sweep_whoosh(l, r, 0.01, 0.24, f_start=210.0, f_end=680.0, amp=0.20, pan_start=-0.3, pan_end=0.3)
-        mix_harp_pluck(l, r, 0.015, 0.26, root, amp=0.22, pan=-0.15)
-        mix_harp_pluck(l, r, 0.055, 0.24, root * 1.5, amp=0.20, pan=0.15)
-        l, r = apply_stereo_reverb(l, r, wet=0.18, decay=0.4)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'spin_init_0{i}.mp3'), target_peak_db=-2.5, bitrate='112k', lowpass_hz=6800)
+        l, r = make_stereo(0.24)
+        mix_velvet_thump(l, r, 0.0, 0.11, f_start=76.0 + i * 3, f_end=42.0, amp=0.45)
+        mix_silk_air_sweep(l, r, 0.01, 0.19, f_start=140.0, f_end=420.0, amp=0.12)
+        mix_velvet_marimba(l, r, 0.015, 0.17, root, amp=0.14, pan=-0.10, warmth=1.5)
+        l, r = apply_stereo_reverb(l, r, wet=0.12, decay=0.32)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'spin_init_0{i}.mp3'), target_peak_db=-4.5, bitrate='112k', lowpass_hz=2200)
 
-    # Reel Acceleration (2 variations)
-    for i, f_hi in enumerate([480.0, 540.0], 1):
-        l, r = make_stereo(0.38)
-        mix_sweep_whoosh(l, r, 0.0, 0.34, f_start=120.0, f_end=f_hi, amp=0.26, pan_start=-0.4, pan_end=0.4)
-        for k in range(4):
-            mix_wood_click(l, r, 0.04 + k * 0.068, 0.025, 190.0 + k * 25, amp=0.12, pan=-0.3 + k * 0.2, metallic=0.1)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'reel_accel_0{i}.mp3'), target_peak_db=-4.0, bitrate='96k', lowpass_hz=4500)
+    # Reel Acceleration (2 whisper-soft silky low-passed air swells)
+    for i, f_hi in enumerate([340.0, 390.0], 1):
+        l, r = make_stereo(0.28)
+        mix_silk_air_sweep(l, r, 0.0, 0.25, f_start=110.0, f_end=f_hi, amp=0.16, pan_start=-0.35, pan_end=0.35)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'reel_accel_0{i}.mp3'), target_peak_db=-7.0, bitrate='96k', lowpass_hz=1800)
 
-    # Continuous Reel Spinning Seamless Loop (silky, low-fatigue luxury servo purr + gentle escapement)
+    # Continuous Reel Spinning Seamless Loop (ultra-silky low-passed warm velvet hum — zero annoying ticks!)
     loop_raw_dur = 2.4
     l, r = make_stereo(loop_raw_dur)
     two_pi = 2.0 * math.pi
     rng = random.Random(2026)
     lp_l = 0.0
     lp_r = 0.0
-    # Silky warm low-frequency velvet hum + rhythmic soft felt pulses (16 pulses per loop = smooth motion)
     for i in range(len(l)):
         t = i / SAMPLE_RATE
         hum = (
-            0.16 * math.sin(two_pi * 65.41 * t)
-            + 0.09 * math.sin(two_pi * 130.81 * t + 0.5)
-            + 0.04 * math.sin(two_pi * 196.00 * t)
+            0.14 * math.sin(two_pi * 65.41 * t)
+            + 0.06 * math.sin(two_pi * 130.81 * t + 0.5)
         )
-        # Soft felt flutter modulation (smooth 8.33 Hz reel rotation)
-        mod = 0.72 + 0.28 * math.sin(two_pi * (20.0 / loop_raw_dur) * t)
+        mod = 0.80 + 0.20 * math.sin(two_pi * (12.0 / loop_raw_dur) * t)
         nl = rng.random() * 2.0 - 1.0
         nr = rng.random() * 2.0 - 1.0
-        lp_l = lp_l * 0.94 + nl * 0.06
-        lp_r = lp_r * 0.94 + nr * 0.06
-        l[i] = (hum + lp_l * 0.22) * mod
-        r[i] = (hum + lp_r * 0.22) * mod
-    # Add ultra-soft dampened wooden escapement ticks at exact integer subdivisions
-    num_ticks = 24
-    step_s = (loop_raw_dur - 0.4) / num_ticks
-    for k in range(num_ticks + 4):
-        t_pos = k * step_s
-        if t_pos < loop_raw_dur - 0.05:
-            pan = math.sin(k * 0.7) * 0.28
-            mix_wood_click(l, r, t_pos, 0.022, 165.0 + (k % 4) * 14.0, amp=0.14, pan=pan, metallic=0.05)
-    l, r = make_seamless_loop(l, r, xfade_sec=0.4)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'reel_spin_loop.mp3'), target_peak_db=-6.0, bitrate='112k', lowpass_hz=2600, is_loop=True)
+        lp_l = lp_l * 0.965 + nl * 0.035
+        lp_r = lp_r * 0.965 + nr * 0.035
+        l[i] = (hum + lp_l * 0.24) * mod
+        r[i] = (hum + lp_r * 0.24) * mod
+    l, r = make_seamless_loop(l, r, xfade_sec=0.45)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'reel_spin_loop.mp3'), target_peak_db=-10.0, bitrate='96k', lowpass_hz=900)
 
-    # 5 Individual Reel Stopping Variations (ascending C-Major Pentatonic velvet mechanical locks)
+    # 5 Individual Reel Stops (warm, cushioned velvet cabinet locks ascending softly in C3 pentatonic)
     reel_notes = [NOTES['C3'], NOTES['D3'], NOTES['E3'], NOTES['G3'], NOTES['A3']]
     for i, f_bass in enumerate(reel_notes, 1):
-        l, r = make_stereo(0.20)
-        mix_velvet_kick(l, r, 0.0, 0.125, f_start=f_bass * 0.85, f_end=44.0, amp=0.58)
-        mix_wood_click(l, r, 0.002, 0.062, f_bass * 1.95, amp=0.40, metallic=0.18)
-        mix_harp_pluck(l, r, 0.008, 0.16, f_bass * 2.0, amp=0.16, damping=0.988)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'reel_stop_0{i}.mp3'), target_peak_db=-2.0, bitrate='96k', lowpass_hz=5500)
+        l, r = make_stereo(0.15)
+        mix_velvet_thump(l, r, 0.0, 0.11, f_start=max(72.0, f_bass * 0.65), f_end=44.0, amp=0.52)
+        mix_velvet_marimba(l, r, 0.004, 0.11, f_bass, amp=0.22, warmth=1.6)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'reel_stop_0{i}.mp3'), target_peak_db=-3.5, bitrate='96k', lowpass_hz=1500)
 
-    # 3 Special Symbol Landing Accents (Scatter / Wild / Awakener crystalline gold chimes)
+    # 3 Special Symbol Landing Accents (warm velvet sub + pure stationary celesta bell — zero screech/twang!)
     special_notes = [
         (NOTES['C5'], NOTES['G5']),
-        (NOTES['E5'], NOTES['B5']),
+        (NOTES['E5'], NOTES['G5']),
         (NOTES['G5'], NOTES['C6']),
     ]
     for i, (n1, n2) in enumerate(special_notes, 1):
-        l, r = make_stereo(0.55)
-        mix_velvet_kick(l, r, 0.0, 0.16, f_start=110.0 + i * 12, f_end=36.0, amp=0.52)
-        mix_bell(l, r, 0.008, 0.44, n1, amp=0.42, pan=-0.12, brightness=1.05, shimmer=0.8)
-        mix_bell(l, r, 0.035, 0.48, n2, amp=0.38, pan=0.12, brightness=1.1, shimmer=1.0)
-        l, r = apply_stereo_reverb(l, r, wet=0.26, decay=0.48)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'symbol_land_special_0{i}.mp3'), target_peak_db=-1.8, bitrate='128k', lowpass_hz=9500)
+        l, r = make_stereo(0.50)
+        mix_velvet_thump(l, r, 0.0, 0.15, f_start=96.0 + i * 8, f_end=40.0, amp=0.48)
+        mix_celesta(l, r, 0.008, 0.42, n1, amp=0.34, pan=-0.10, brightness=0.75)
+        mix_celesta(l, r, 0.032, 0.44, n2, amp=0.28, pan=0.10, brightness=0.70)
+        l, r = apply_stereo_reverb(l, r, wet=0.22, decay=0.45)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'symbol_land_special_0{i}.mp3'), target_peak_db=-2.5, bitrate='128k', lowpass_hz=4200)
 
-    # Neutral Outcomes (strictly non-celebratory!)
-    # 1) Net loss subtle grounded settle
-    l, r = make_stereo(0.22)
-    mix_velvet_kick(l, r, 0.0, 0.11, f_start=82.0, f_end=48.0, amp=0.25)
-    mix_wood_click(l, r, 0.01, 0.06, 220.0, amp=0.14, metallic=0.05)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'outcome_loss_neutral.mp3'), target_peak_db=-9.0, bitrate='96k', lowpass_hz=1800)
+    # Neutral Outcomes (soft, grounded, non-celebratory)
+    l, r = make_stereo(0.18)
+    mix_velvet_thump(l, r, 0.0, 0.10, f_start=74.0, f_end=48.0, amp=0.22)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'outcome_loss_neutral.mp3'), target_peak_db=-10.0, bitrate='96k', lowpass_hz=1200)
 
-    # 2) Break-even neutral balanced chime
-    l, r = make_stereo(0.36)
-    mix_bell(l, r, 0.0, 0.24, NOTES['G4'], amp=0.26, pan=-0.08, brightness=0.55)
-    mix_bell(l, r, 0.08, 0.26, NOTES['G4'], amp=0.22, pan=0.08, brightness=0.5)
-    l, r = apply_stereo_reverb(l, r, wet=0.14, decay=0.35)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'outcome_breakeven.mp3'), target_peak_db=-5.5, bitrate='96k', lowpass_hz=4200)
+    l, r = make_stereo(0.32)
+    mix_velvet_marimba(l, r, 0.0, 0.22, NOTES['G4'], amp=0.24, pan=-0.06, warmth=1.3)
+    mix_velvet_marimba(l, r, 0.09, 0.22, NOTES['G4'], amp=0.20, pan=0.06, warmth=1.3)
+    l, r = apply_stereo_reverb(l, r, wet=0.12, decay=0.32)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'outcome_breakeven.mp3'), target_peak_db=-6.0, bitrate='96k', lowpass_hz=2400)
 
-    # 3) Anti-LDW partial return (0 < payout < wager): understated soft wooden pluck, NEVER fanfare
-    l, r = make_stereo(0.34)
-    mix_harp_pluck(l, r, 0.0, 0.22, NOTES['G4'], amp=0.24, pan=-0.1, damping=0.985)
-    mix_harp_pluck(l, r, 0.08, 0.22, NOTES['D4'], amp=0.20, pan=0.1, damping=0.985)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'outcome_partial_return.mp3'), target_peak_db=-6.5, bitrate='96k', lowpass_hz=3600)
+    # Anti-LDW partial return (soft two-note warm marimba settle — zero twang, zero fake win hype)
+    l, r = make_stereo(0.30)
+    mix_velvet_marimba(l, r, 0.0, 0.18, NOTES['G4'], amp=0.22, pan=-0.08, warmth=1.4)
+    mix_velvet_marimba(l, r, 0.08, 0.20, NOTES['E4'], amp=0.18, pan=0.08, warmth=1.4)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'outcome_partial_return.mp3'), target_peak_db=-7.0, bitrate='96k', lowpass_hz=2200)
 
 
 # ============================================================================
-# 2. REWARD, WIN TIER & EVENT SOUNDS
+# 2. REWARD, WIN TIER & CELEBRATION SOUNDS (LUSH RHODES & CELESTA)
 # ============================================================================
 def build_reward_sfx():
-    print('\n--- Generating Reward, Win Tier & Celebration SFX ---')
+    print('\n--- Generating Lush Luxury Reward & Celebration SFX ---')
 
-    # Small Net Win (3 distinct C-Major luxury motifs)
+    # Small Net Win (3 warm Rhodes + celesta C-Major motifs)
     small_motifs = [
         [NOTES['C5'], NOTES['E5'], NOTES['G5']],
         [NOTES['D5'], NOTES['G5'], NOTES['C6']],
         [NOTES['E5'], NOTES['G5'], NOTES['C6']],
     ]
     for i, notes in enumerate(small_motifs, 1):
-        l, r = make_stereo(0.95)
-        mix_warm_pad_chord(l, r, 0.0, 0.72, [NOTES['C4'], NOTES['G4']], amp=0.18)
+        l, r = make_stereo(0.88)
+        mix_warm_pad_chord(l, r, 0.0, 0.68, [NOTES['C4'], NOTES['G4']], amp=0.18)
         for k, f in enumerate(notes):
-            t0 = k * 0.085
-            pan = (k - 1) * 0.22
-            mix_harp_pluck(l, r, t0, 0.45, f, amp=0.34, pan=pan)
-            mix_bell(l, r, t0 + 0.008, 0.48, f, amp=0.30, pan=-pan * 0.5, brightness=0.85, shimmer=0.4)
-        mix_coin_clink(l, r, 0.20, 0.28, 2240.0 + i * 110, amp=0.18, pan=0.25)
-        l, r = apply_stereo_reverb(l, r, wet=0.24, decay=0.45)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'win_small_0{i}.mp3'), target_peak_db=-2.0, bitrate='128k', lowpass_hz=11000)
+            t0 = k * 0.082
+            pan = (k - 1) * 0.18
+            mix_velvet_marimba(l, r, t0, 0.42, f, amp=0.30, pan=pan, warmth=1.1)
+            mix_celesta(l, r, t0 + 0.008, 0.45, f, amp=0.24, pan=-pan * 0.5, brightness=0.75)
+        l, r = apply_stereo_reverb(l, r, wet=0.22, decay=0.44)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'win_small_0{i}.mp3'), target_peak_db=-2.5, bitrate='128k', lowpass_hz=4800)
 
-    # Medium Net Win (3 richer ascending arpeggios + coin flourish)
+    # Medium Net Win (3 rich warm ascending Rhodes/celesta cascades)
     med_motifs = [
         [NOTES['C4'], NOTES['E4'], NOTES['G4'], NOTES['C5'], NOTES['E5'], NOTES['G5']],
         [NOTES['C4'], NOTES['G4'], NOTES['B4'], NOTES['C5'], NOTES['D5'], NOTES['G5']],
         [NOTES['E4'], NOTES['G4'], NOTES['C5'], NOTES['D5'], NOTES['E5'], NOTES['C6']],
     ]
     for i, notes in enumerate(med_motifs, 1):
-        l, r = make_stereo(1.65)
-        mix_velvet_kick(l, r, 0.0, 0.22, f_start=98.0, f_end=48.0, amp=0.38)
-        mix_warm_pad_chord(l, r, 0.02, 1.35, [NOTES['C3'], NOTES['G3'], NOTES['E4'], NOTES['B4']], amp=0.24)
+        l, r = make_stereo(1.55)
+        mix_velvet_thump(l, r, 0.0, 0.20, f_start=88.0, f_end=46.0, amp=0.35)
+        mix_warm_pad_chord(l, r, 0.02, 1.30, [NOTES['C3'], NOTES['G3'], NOTES['E4'], NOTES['B4']], amp=0.24)
         for k, f in enumerate(notes):
-            t0 = 0.02 + k * 0.08
-            pan = -0.35 + (k / max(1, len(notes) - 1)) * 0.7
-            mix_harp_pluck(l, r, t0, 0.55, f, amp=0.34, pan=pan)
-            mix_bell(l, r, t0 + 0.01, 0.62, f, amp=0.30, pan=pan * 0.6, brightness=0.95, shimmer=0.6)
+            t0 = 0.02 + k * 0.078
+            pan = -0.30 + (k / max(1, len(notes) - 1)) * 0.60
+            mix_velvet_marimba(l, r, t0, 0.50, f, amp=0.30, pan=pan, warmth=1.05)
+            mix_celesta(l, r, t0 + 0.01, 0.58, f, amp=0.26, pan=pan * 0.5, brightness=0.82)
         for c in range(3):
-            mix_coin_clink(l, r, 0.42 + c * 0.09, 0.30, 2100.0 + c * 260 + i * 80, amp=0.20, pan=-0.3 + c * 0.3)
-        l, r = apply_stereo_reverb(l, r, wet=0.28, decay=0.52)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'win_medium_0{i}.mp3'), target_peak_db=-1.5, bitrate='128k', lowpass_hz=12000)
+            mix_gold_chip_chime(l, r, 0.44 + c * 0.09, 0.22, [NOTES['C6'], NOTES['D6'], NOTES['E6']][c], amp=0.14, pan=-0.25 + c * 0.25)
+        l, r = apply_stereo_reverb(l, r, wet=0.26, decay=0.50)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'win_medium_0{i}.mp3'), target_peak_db=-2.0, bitrate='128k', lowpass_hz=5200)
 
-    # Large Net Win (2 grand Vegas brass + harp cascade + gold rain celebrations)
+    # Large Net Win (2 grand warm orchestral pad + celesta cascade celebrations)
     large_chords = [
         ([NOTES['C4'], NOTES['E4'], NOTES['G4'], NOTES['B4'], NOTES['C5'], NOTES['D5'], NOTES['E5'], NOTES['G5'], NOTES['C6']], [NOTES['C3'], NOTES['G3'], NOTES['E4'], NOTES['B4'], NOTES['D5']]),
         ([NOTES['G4'], NOTES['C5'], NOTES['D5'], NOTES['E5'], NOTES['G5'], NOTES['A5'], NOTES['B5'], NOTES['C6'], NOTES['E6']], [NOTES['C3'], NOTES['E3'], NOTES['G3'], NOTES['C4'], NOTES['G4']]),
     ]
     for i, (arp, chord) in enumerate(large_chords, 1):
-        l, r = make_stereo(2.8)
-        mix_velvet_kick(l, r, 0.0, 0.28, f_start=115.0, f_end=42.0, amp=0.52)
-        mix_velvet_kick(l, r, 0.42, 0.24, f_start=105.0, f_end=45.0, amp=0.40)
-        mix_warm_pad_chord(l, r, 0.0, 2.4, chord, amp=0.28)
-        mix_brass_swell(l, r, 0.04, 0.95, NOTES['C4'], amp=0.22, pan=-0.28)
-        mix_brass_swell(l, r, 0.06, 0.95, NOTES['G4'], amp=0.22, pan=0.28)
-        mix_brass_swell(l, r, 0.55, 1.45, NOTES['C5'], amp=0.24, pan=0.0)
+        l, r = make_stereo(2.7)
+        mix_velvet_thump(l, r, 0.0, 0.26, f_start=98.0, f_end=42.0, amp=0.46)
+        mix_velvet_thump(l, r, 0.44, 0.22, f_start=92.0, f_end=44.0, amp=0.36)
+        mix_warm_pad_chord(l, r, 0.0, 2.35, chord, amp=0.30)
+        mix_warm_horn_swell(l, r, 0.04, 1.0, NOTES['C4'], amp=0.22, pan=-0.24)
+        mix_warm_horn_swell(l, r, 0.06, 1.0, NOTES['G4'], amp=0.22, pan=0.24)
+        mix_warm_horn_swell(l, r, 0.52, 1.5, NOTES['C5'], amp=0.22, pan=0.0)
         for k, f in enumerate(arp):
-            t0 = 0.03 + k * 0.085
-            pan = -0.45 + (k / (len(arp) - 1)) * 0.9
-            mix_harp_pluck(l, r, t0, 0.72, f, amp=0.34, pan=pan)
-            mix_bell(l, r, t0 + 0.015, 0.85, f, amp=0.32, pan=-pan * 0.5, brightness=1.05, shimmer=0.9)
-        for c in range(6):
-            mix_coin_clink(l, r, 0.52 + c * 0.11, 0.34, 2000.0 + (c % 4) * 320, amp=0.22, pan=-0.45 + c * 0.18)
-        l, r = apply_stereo_reverb(l, r, wet=0.32, decay=0.58)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'win_large_0{i}.mp3'), target_peak_db=-1.2, bitrate='128k', lowpass_hz=13000)
+            t0 = 0.03 + k * 0.082
+            pan = -0.40 + (k / (len(arp) - 1)) * 0.80
+            mix_velvet_marimba(l, r, t0, 0.65, f, amp=0.28, pan=pan, warmth=1.0)
+            mix_celesta(l, r, t0 + 0.015, 0.78, f, amp=0.28, pan=-pan * 0.5, brightness=0.88)
+        for c in range(5):
+            mix_gold_chip_chime(l, r, 0.56 + c * 0.12, 0.26, [NOTES['G5'], NOTES['A5'], NOTES['C6'], NOTES['D6'], NOTES['E6']][c], amp=0.16, pan=-0.36 + c * 0.18)
+        l, r = apply_stereo_reverb(l, r, wet=0.30, decay=0.55)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'win_large_0{i}.mp3'), target_peak_db=-1.6, bitrate='128k', lowpass_hz=5600)
 
-    # Major Jackpot Fanfare (unmistakable royal casino fanfare — ONLY for genuine jackpots!)
-    l, r = make_stereo(4.2)
-    mix_velvet_kick(l, r, 0.0, 0.32, f_start=128.0, f_end=38.0, amp=0.60)
-    mix_velvet_kick(l, r, 0.45, 0.28, f_start=115.0, f_end=40.0, amp=0.48)
-    mix_velvet_kick(l, r, 0.90, 0.34, f_start=128.0, f_end=38.0, amp=0.62)
-    mix_sweep_whoosh(l, r, 0.0, 0.48, f_start=260.0, f_end=2400.0, amp=0.24)
-    # Triumphant royal fanfare cadence: C5 -> G4 -> C5 -> E5 -> G5 -> C6!
+    # Major Jackpot Fanfare (majestic warm cinematic horn + lush Maj9 + celesta fanfare)
+    l, r = make_stereo(4.0)
+    mix_velvet_thump(l, r, 0.0, 0.30, f_start=106.0, f_end=38.0, amp=0.52)
+    mix_velvet_thump(l, r, 0.45, 0.25, f_start=98.0, f_end=40.0, amp=0.42)
+    mix_velvet_thump(l, r, 0.90, 0.32, f_start=108.0, f_end=38.0, amp=0.54)
+    mix_silk_air_sweep(l, r, 0.0, 0.45, f_start=180.0, f_end=900.0, amp=0.18)
     fanfare = [
         (0.06, 0.36, NOTES['C5']),
         (0.28, 0.24, NOTES['G4']),
@@ -624,237 +574,217 @@ def build_reward_sfx():
         (1.22, 1.95, NOTES['C6']),
     ]
     for t0, dur, f in fanfare:
-        mix_brass_swell(l, r, t0, dur, f * 0.5, amp=0.28, pan=-0.25)
-        mix_brass_swell(l, r, t0 + 0.01, dur, f, amp=0.26, pan=0.25)
-        mix_bell(l, r, t0, dur + 0.35, f, amp=0.34, brightness=1.15, shimmer=1.0)
-    mix_warm_pad_chord(l, r, 0.90, 2.9, [NOTES['C3'], NOTES['G3'], NOTES['C4'], NOTES['E4'], NOTES['G4'], NOTES['B4'], NOTES['D5']], amp=0.34)
-    # Shimmering harp glissando + gold rain cascade
+        mix_warm_horn_swell(l, r, t0, dur, f * 0.5, amp=0.26, pan=-0.22)
+        mix_warm_horn_swell(l, r, t0 + 0.01, dur, f, amp=0.24, pan=0.22)
+        mix_celesta(l, r, t0, dur + 0.35, f, amp=0.30, brightness=0.90)
+    mix_warm_pad_chord(l, r, 0.88, 2.8, [NOTES['C3'], NOTES['G3'], NOTES['C4'], NOTES['E4'], NOTES['G4'], NOTES['B4'], NOTES['D5']], amp=0.34)
     gliss = [NOTES['C4'], NOTES['D4'], NOTES['E4'], NOTES['G4'], NOTES['A4'], NOTES['C5'], NOTES['D5'], NOTES['E5'], NOTES['G5'], NOTES['A5'], NOTES['C6'], NOTES['E6']]
     for k, f in enumerate(gliss):
-        mix_harp_pluck(l, r, 1.18 + k * 0.055, 0.9, f, amp=0.30, pan=-0.55 + (k / len(gliss)) * 1.1)
-    for c in range(10):
-        mix_coin_clink(l, r, 1.15 + c * 0.14, 0.38, 1980.0 + (c % 5) * 290, amp=0.22, pan=math.sin(c * 1.3) * 0.55)
-    l, r = apply_stereo_reverb(l, r, wet=0.35, decay=0.62)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'jackpot_major.mp3'), target_peak_db=-1.0, bitrate='160k', lowpass_hz=14000)
+        mix_celesta(l, r, 1.18 + k * 0.055, 0.85, f, amp=0.24, pan=-0.48 + (k / len(gliss)) * 0.96, brightness=0.85)
+    l, r = apply_stereo_reverb(l, r, wet=0.32, decay=0.60)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'jackpot_major.mp3'), target_peak_db=-1.4, bitrate='160k', lowpass_hz=6000)
 
-    # Bonus Activation (mystical Egyptian portal opening + royal chord)
-    l, r = make_stereo(2.2)
-    mix_velvet_kick(l, r, 0.0, 0.32, f_start=120.0, f_end=34.0, amp=0.58)
-    mix_sweep_whoosh(l, r, 0.0, 0.72, f_start=180.0, f_end=1950.0, amp=0.26, pan_start=-0.5, pan_end=0.5)
-    portal_notes = [NOTES['D4'], NOTES['F4'], NOTES['A4'], NOTES['C5'], NOTES['E5'], NOTES['A5']]
-    mix_warm_pad_chord(l, r, 0.12, 1.85, [NOTES['D3'], NOTES['A3'], NOTES['F4'], NOTES['C5']], amp=0.28)
-    for k, f in enumerate(portal_notes):
-        mix_harp_pluck(l, r, 0.14 + k * 0.09, 0.85, f, amp=0.34, pan=-0.4 + k * 0.16)
-        mix_bell(l, r, 0.16 + k * 0.09, 0.90, f, amp=0.28, pan=0.4 - k * 0.16, brightness=1.0, shimmer=0.8)
-    l, r = apply_stereo_reverb(l, r, wet=0.34, decay=0.6)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'bonus_activate.mp3'), target_peak_db=-1.4, bitrate='128k', lowpass_hz=13000)
-
-    # Free Spins Activation (high-energy ascending solar ignition)
+    # Bonus Activation (warm regal portal bloom — lush chords + pure celesta)
     l, r = make_stereo(2.1)
+    mix_velvet_thump(l, r, 0.0, 0.30, f_start=98.0, f_end=36.0, amp=0.50)
+    mix_silk_air_sweep(l, r, 0.0, 0.65, f_start=150.0, f_end=780.0, amp=0.18, pan_start=-0.45, pan_end=0.45)
+    portal_notes = [NOTES['D4'], NOTES['F4'], NOTES['A4'], NOTES['C5'], NOTES['E5'], NOTES['A5']]
+    mix_warm_pad_chord(l, r, 0.10, 1.80, [NOTES['D3'], NOTES['A3'], NOTES['F4'], NOTES['C5']], amp=0.28)
+    for k, f in enumerate(portal_notes):
+        mix_velvet_marimba(l, r, 0.14 + k * 0.088, 0.72, f, amp=0.28, pan=-0.35 + k * 0.14, warmth=1.1)
+        mix_celesta(l, r, 0.16 + k * 0.088, 0.82, f, amp=0.24, pan=0.35 - k * 0.14, brightness=0.85)
+    l, r = apply_stereo_reverb(l, r, wet=0.30, decay=0.56)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'bonus_activate.mp3'), target_peak_db=-1.8, bitrate='128k', lowpass_hz=5200)
+
+    # Free Spins Activation (uplifting solar chord ascent)
+    l, r = make_stereo(2.0)
     for k in range(3):
-        mix_velvet_kick(l, r, k * 0.16, 0.18, f_start=110.0 + k * 15, f_end=42.0, amp=0.48)
-    mix_sweep_whoosh(l, r, 0.05, 0.65, f_start=320.0, f_end=2600.0, amp=0.24)
+        mix_velvet_thump(l, r, k * 0.16, 0.16, f_start=92.0 + k * 10, f_end=42.0, amp=0.42)
+    mix_silk_air_sweep(l, r, 0.05, 0.58, f_start=200.0, f_end=920.0, amp=0.18)
     fs_notes = [NOTES['C4'], NOTES['E4'], NOTES['G4'], NOTES['C5'], NOTES['D5'], NOTES['E5'], NOTES['G5'], NOTES['C6']]
     for k, f in enumerate(fs_notes):
-        mix_bell(l, r, 0.10 + k * 0.075, 0.72, f, amp=0.34, pan=-0.45 + k * 0.13, brightness=1.1, shimmer=0.9)
-    mix_brass_swell(l, r, 0.55, 1.25, NOTES['C5'], amp=0.25, pan=-0.2)
-    mix_brass_swell(l, r, 0.58, 1.25, NOTES['G5'], amp=0.22, pan=0.2)
-    l, r = apply_stereo_reverb(l, r, wet=0.30, decay=0.55)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'free_spins_activate.mp3'), target_peak_db=-1.4, bitrate='128k', lowpass_hz=13500)
-
-    # Multiplier Activation (energetic crystalline power-up)
-    l, r = make_stereo(0.95)
-    mix_sweep_whoosh(l, r, 0.0, 0.28, f_start=400.0, f_end=2200.0, amp=0.18)
-    for k, f in enumerate([NOTES['E5'], NOTES['G5'], NOTES['B5'], NOTES['E6']]):
-        mix_bell(l, r, 0.03 + k * 0.065, 0.45, f, amp=0.34, pan=-0.3 + k * 0.2, brightness=1.15, shimmer=1.0)
-    l, r = apply_stereo_reverb(l, r, wet=0.25, decay=0.45)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'multiplier_activate.mp3'), target_peak_db=-2.0, bitrate='128k', lowpass_hz=12500)
-
-    # Achievement Unlocked (distinctive noble luxury badge chime)
-    l, r = make_stereo(1.45)
-    mix_warm_pad_chord(l, r, 0.0, 1.15, [NOTES['F3'], NOTES['C4'], NOTES['A4']], amp=0.20)
-    for k, (t0, f) in enumerate([(0.0, NOTES['F4']), (0.11, NOTES['A4']), (0.22, NOTES['C5']), (0.36, NOTES['F5'])]):
-        mix_bell(l, r, t0, 0.65, f, amp=0.36, pan=-0.25 + k * 0.17, brightness=0.95, shimmer=0.6)
-        mix_harp_pluck(l, r, t0 + 0.01, 0.52, f, amp=0.24, pan=0.25 - k * 0.17)
+        mix_celesta(l, r, 0.10 + k * 0.072, 0.68, f, amp=0.30, pan=-0.40 + k * 0.11, brightness=0.88)
+    mix_warm_horn_swell(l, r, 0.52, 1.25, NOTES['C5'], amp=0.24, pan=-0.18)
+    mix_warm_horn_swell(l, r, 0.55, 1.25, NOTES['G5'], amp=0.20, pan=0.18)
     l, r = apply_stereo_reverb(l, r, wet=0.28, decay=0.52)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'achievement_unlocked.mp3'), target_peak_db=-1.8, bitrate='128k', lowpass_hz=12000)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'free_spins_activate.mp3'), target_peak_db=-1.8, bitrate='128k', lowpass_hz=5500)
 
-    # Collection Completed (sacred temple relic completion cadence)
-    l, r = make_stereo(2.0)
-    mix_velvet_kick(l, r, 0.0, 0.24, f_start=108.0, f_end=42.0, amp=0.44)
-    mix_warm_pad_chord(l, r, 0.05, 1.75, [NOTES['C3'], NOTES['G3'], NOTES['C4'], NOTES['E4'], NOTES['G4']], amp=0.26)
+    # Multiplier Activation (clean ascending celesta shimmer)
+    l, r = make_stereo(0.88)
+    mix_silk_air_sweep(l, r, 0.0, 0.24, f_start=240.0, f_end=820.0, amp=0.14)
+    for k, f in enumerate([NOTES['E5'], NOTES['G5'], NOTES['B5'], NOTES['E6']]):
+        mix_celesta(l, r, 0.03 + k * 0.062, 0.42, f, amp=0.30, pan=-0.28 + k * 0.18, brightness=0.90)
+    l, r = apply_stereo_reverb(l, r, wet=0.22, decay=0.44)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'multiplier_activate.mp3'), target_peak_db=-2.2, bitrate='128k', lowpass_hz=5400)
+
+    # Achievement Unlocked (noble luxury F-Major badge chord)
+    l, r = make_stereo(1.40)
+    mix_warm_pad_chord(l, r, 0.0, 1.10, [NOTES['F3'], NOTES['C4'], NOTES['A4']], amp=0.22)
+    for k, (t0, f) in enumerate([(0.0, NOTES['F4']), (0.11, NOTES['A4']), (0.22, NOTES['C5']), (0.35, NOTES['F5'])]):
+        mix_velvet_marimba(l, r, t0, 0.55, f, amp=0.28, pan=-0.22 + k * 0.15, warmth=1.05)
+        mix_celesta(l, r, t0 + 0.01, 0.62, f, amp=0.26, pan=0.22 - k * 0.15, brightness=0.82)
+    l, r = apply_stereo_reverb(l, r, wet=0.26, decay=0.50)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'achievement_unlocked.mp3'), target_peak_db=-2.0, bitrate='128k', lowpass_hz=5000)
+
+    # Collection Completed
+    l, r = make_stereo(1.90)
+    mix_velvet_thump(l, r, 0.0, 0.22, f_start=92.0, f_end=42.0, amp=0.40)
+    mix_warm_pad_chord(l, r, 0.05, 1.65, [NOTES['C3'], NOTES['G3'], NOTES['C4'], NOTES['E4'], NOTES['G4']], amp=0.26)
     col_notes = [NOTES['G4'], NOTES['A4'], NOTES['C5'], NOTES['D5'], NOTES['E5'], NOTES['G5'], NOTES['C6']]
     for k, f in enumerate(col_notes):
-        mix_harp_pluck(l, r, 0.05 + k * 0.095, 0.72, f, amp=0.34, pan=-0.42 + k * 0.14)
-        mix_bell(l, r, 0.07 + k * 0.095, 0.78, f, amp=0.28, brightness=1.0, shimmer=0.7)
-    l, r = apply_stereo_reverb(l, r, wet=0.32, decay=0.56)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'collection_completed.mp3'), target_peak_db=-1.6, bitrate='128k', lowpass_hz=12500)
+        mix_velvet_marimba(l, r, 0.05 + k * 0.092, 0.65, f, amp=0.28, pan=-0.38 + k * 0.12, warmth=1.05)
+        mix_celesta(l, r, 0.07 + k * 0.092, 0.72, f, amp=0.24, brightness=0.85)
+    l, r = apply_stereo_reverb(l, r, wet=0.28, decay=0.54)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'collection_completed.mp3'), target_peak_db=-1.8, bitrate='128k', lowpass_hz=5200)
 
-    # Special Event Completed (triumphant brass + sparkle resolution)
-    l, r = make_stereo(2.1)
-    mix_velvet_kick(l, r, 0.0, 0.26, f_start=116.0, f_end=40.0, amp=0.48)
-    mix_brass_swell(l, r, 0.04, 0.65, NOTES['G4'], amp=0.22, pan=-0.2)
-    mix_brass_swell(l, r, 0.32, 1.45, NOTES['C5'], amp=0.26, pan=0.0)
-    mix_brass_swell(l, r, 0.34, 1.45, NOTES['E5'], amp=0.22, pan=0.25)
+    # Special Event Completed
+    l, r = make_stereo(2.0)
+    mix_velvet_thump(l, r, 0.0, 0.24, f_start=98.0, f_end=40.0, amp=0.42)
+    mix_warm_horn_swell(l, r, 0.04, 0.65, NOTES['G4'], amp=0.22, pan=-0.20)
+    mix_warm_horn_swell(l, r, 0.32, 1.40, NOTES['C5'], amp=0.24, pan=0.0)
+    mix_warm_horn_swell(l, r, 0.34, 1.40, NOTES['E5'], amp=0.20, pan=0.22)
     for k, f in enumerate([NOTES['C5'], NOTES['E5'], NOTES['G5'], NOTES['B5'], NOTES['C6']]):
-        mix_bell(l, r, 0.18 + k * 0.09, 0.85, f, amp=0.32, pan=-0.35 + k * 0.18, brightness=1.05, shimmer=0.8)
-    for c in range(4):
-        mix_coin_clink(l, r, 0.72 + c * 0.11, 0.32, 2150.0 + c * 240, amp=0.20, pan=-0.3 + c * 0.2)
-    l, r = apply_stereo_reverb(l, r, wet=0.30, decay=0.55)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'special_event_completed.mp3'), target_peak_db=-1.5, bitrate='128k', lowpass_hz=13000)
+        mix_celesta(l, r, 0.18 + k * 0.088, 0.80, f, amp=0.28, pan=-0.32 + k * 0.16, brightness=0.88)
+    l, r = apply_stereo_reverb(l, r, wet=0.28, decay=0.52)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'special_event_completed.mp3'), target_peak_db=-1.8, bitrate='128k', lowpass_hz=5400)
 
 
 # ============================================================================
-# 3. ADDITIONAL LUXURY EFFECTS (COINS, CHIMES, SPARKLES, TRANSITIONS)
+# 3. ADDITIONAL LUXURY EFFECTS (WARM COINS, CHIMES, SPARKLES, TRANSITIONS)
 # ============================================================================
 def build_extra_effects():
-    print('\n--- Generating Coin, Chime, Sparkle & Transition Effects ---')
+    print('\n--- Generating Silky Coin, Chime, Sparkle & Transition Effects ---')
 
-    # 4 Coin Collection Variations
-    coin_freqs = [2080.0, 2290.0, 2480.0, 2670.0]
-    for i, bf in enumerate(coin_freqs, 1):
-        l, r = make_stereo(0.40)
-        mix_coin_clink(l, r, 0.0, 0.32, bf, amp=0.42, pan=-0.08 if i % 2 else 0.08)
-        mix_bell(l, r, 0.008, 0.24, NOTES['C6'] if i > 2 else NOTES['G5'], amp=0.14, brightness=0.8)
-        l, r = apply_stereo_reverb(l, r, wet=0.16, decay=0.38)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'coin_collect_0{i}.mp3'), target_peak_db=-2.5, bitrate='96k', lowpass_hz=10500)
+    # 4 Warm Pentatonic Gold Chip/Coin Collection Variations (zero shrill clanging)
+    coin_notes = [NOTES['C5'], NOTES['E5'], NOTES['G5'], NOTES['C6']]
+    for i, cf in enumerate(coin_notes, 1):
+        l, r = make_stereo(0.24)
+        mix_gold_chip_chime(l, r, 0.0, 0.20, cf, amp=0.34, pan=-0.06 if i % 2 else 0.06)
+        l, r = apply_stereo_reverb(l, r, wet=0.14, decay=0.35)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'coin_collect_0{i}.mp3'), target_peak_db=-4.0, bitrate='96k', lowpass_hz=4200)
 
-    # 2 Metallic Chimes
+    # 2 Warm Concert Chimes
     for i, chord in enumerate([(NOTES['G5'], NOTES['C6'], NOTES['E6']), (NOTES['A5'], NOTES['D6'], NOTES['G6'])], 1):
-        l, r = make_stereo(0.95)
+        l, r = make_stereo(0.90)
         for k, f in enumerate(chord):
-            mix_bell(l, r, k * 0.045, 0.78, f, amp=0.30, pan=-0.25 + k * 0.25, brightness=1.1, shimmer=1.0)
-        l, r = apply_stereo_reverb(l, r, wet=0.30, decay=0.55)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'metallic_chime_0{i}.mp3'), target_peak_db=-2.5, bitrate='112k', lowpass_hz=12000)
+            mix_celesta(l, r, k * 0.045, 0.72, f, amp=0.26, pan=-0.22 + k * 0.22, brightness=0.82)
+        l, r = apply_stereo_reverb(l, r, wet=0.26, decay=0.50)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'metallic_chime_0{i}.mp3'), target_peak_db=-3.0, bitrate='112k', lowpass_hz=5000)
 
-    # 2 Gold Sparkle Effects
+    # 2 Soft Gold Sparkle Shimmers
     for i, seq in enumerate([
-        [NOTES['C6'], NOTES['D6'], NOTES['E6'], NOTES['G6'], NOTES['C7']],
-        [NOTES['G5'], NOTES['A5'], NOTES['C6'], NOTES['E6'], NOTES['G6']],
+        [NOTES['C5'], NOTES['E5'], NOTES['G5'], NOTES['C6'], NOTES['E6']],
+        [NOTES['G5'], NOTES['A5'], NOTES['C6'], NOTES['D6'], NOTES['E6']],
     ], 1):
-        l, r = make_stereo(0.85)
+        l, r = make_stereo(0.80)
         for k, f in enumerate(seq):
-            mix_bell(l, r, k * 0.055, 0.42, f, amp=0.26, pan=-0.45 + k * 0.22, brightness=1.05, shimmer=1.2)
-        l, r = apply_stereo_reverb(l, r, wet=0.32, decay=0.55)
-        write_and_master(l, r, os.path.join(SFX_DIR, f'gold_sparkle_0{i}.mp3'), target_peak_db=-3.0, bitrate='112k', lowpass_hz=13000)
+            mix_celesta(l, r, k * 0.055, 0.40, f, amp=0.22, pan=-0.38 + k * 0.19, brightness=0.82)
+        l, r = apply_stereo_reverb(l, r, wet=0.28, decay=0.52)
+        write_and_master(l, r, os.path.join(SFX_DIR, f'gold_sparkle_0{i}.mp3'), target_peak_db=-3.5, bitrate='112k', lowpass_hz=5200)
 
     # Celebration Burst
-    l, r = make_stereo(1.35)
-    mix_velvet_kick(l, r, 0.0, 0.24, f_start=122.0, f_end=42.0, amp=0.50)
-    mix_sweep_whoosh(l, r, 0.0, 0.45, f_start=300.0, f_end=2600.0, amp=0.22)
-    for k in range(6):
-        mix_coin_clink(l, r, 0.12 + k * 0.08, 0.34, 2040.0 + k * 190, amp=0.24, pan=-0.4 + k * 0.16)
+    l, r = make_stereo(1.25)
+    mix_velvet_thump(l, r, 0.0, 0.22, f_start=98.0, f_end=42.0, amp=0.44)
+    mix_silk_air_sweep(l, r, 0.0, 0.42, f_start=200.0, f_end=880.0, amp=0.16)
     for k, f in enumerate([NOTES['C5'], NOTES['E5'], NOTES['G5'], NOTES['C6']]):
-        mix_bell(l, r, 0.08 + k * 0.06, 0.70, f, amp=0.28, brightness=1.1, shimmer=0.9)
-    l, r = apply_stereo_reverb(l, r, wet=0.30, decay=0.55)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'celebration_burst.mp3'), target_peak_db=-1.5, bitrate='128k', lowpass_hz=13000)
+        mix_celesta(l, r, 0.07 + k * 0.058, 0.65, f, amp=0.26, pan=-0.30 + k * 0.20, brightness=0.88)
+    for k in range(4):
+        mix_gold_chip_chime(l, r, 0.18 + k * 0.09, 0.24, [NOTES['G5'], NOTES['A5'], NOTES['C6'], NOTES['E6']][k], amp=0.18, pan=-0.30 + k * 0.20)
+    l, r = apply_stereo_reverb(l, r, wet=0.28, decay=0.52)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'celebration_burst.mp3'), target_peak_db=-2.0, bitrate='128k', lowpass_hz=5200)
 
-    # Reward Reveal
-    l, r = make_stereo(1.05)
-    mix_sweep_whoosh(l, r, 0.0, 0.36, f_start=260.0, f_end=1500.0, amp=0.20)
-    for k, f in enumerate([NOTES['G4'], NOTES['B4'], NOTES['D5'], NOTES['G5']]):
-        mix_harp_pluck(l, r, 0.14 + k * 0.06, 0.62, f, amp=0.32, pan=-0.3 + k * 0.2)
-    mix_bell(l, r, 0.34, 0.62, NOTES['C6'], amp=0.30, brightness=1.0, shimmer=0.8)
-    l, r = apply_stereo_reverb(l, r, wet=0.28, decay=0.5)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'reward_reveal.mp3'), target_peak_db=-2.0, bitrate='128k', lowpass_hz=12000)
+    # Reward Reveal (warm welcoming Rhodes + celesta bloom)
+    l, r = make_stereo(0.95)
+    mix_silk_air_sweep(l, r, 0.0, 0.30, f_start=180.0, f_end=640.0, amp=0.14)
+    for k, f in enumerate([NOTES['C4'], NOTES['E4'], NOTES['G4'], NOTES['C5']]):
+        mix_velvet_marimba(l, r, 0.08 + k * 0.055, 0.52, f, amp=0.26, pan=-0.24 + k * 0.16, warmth=1.15)
+    mix_celesta(l, r, 0.28, 0.56, NOTES['G5'], amp=0.24, brightness=0.80)
+    l, r = apply_stereo_reverb(l, r, wet=0.24, decay=0.48)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'reward_reveal.mp3'), target_peak_db=-2.8, bitrate='128k', lowpass_hz=4600)
 
     # Musical Transition
-    l, r = make_stereo(1.20)
-    mix_sweep_whoosh(l, r, 0.0, 0.85, f_start=180.0, f_end=1650.0, amp=0.24, pan_start=-0.5, pan_end=0.5)
-    mix_warm_pad_chord(l, r, 0.12, 0.95, [NOTES['C4'], NOTES['G4'], NOTES['D5']], amp=0.24)
-    mix_harp_pluck(l, r, 0.22, 0.65, NOTES['E5'], amp=0.24, pan=-0.2)
-    mix_harp_pluck(l, r, 0.36, 0.65, NOTES['G5'], amp=0.24, pan=0.2)
-    l, r = apply_stereo_reverb(l, r, wet=0.32, decay=0.55)
-    write_and_master(l, r, os.path.join(SFX_DIR, 'music_transition.mp3'), target_peak_db=-2.5, bitrate='128k', lowpass_hz=11500)
+    l, r = make_stereo(1.10)
+    mix_silk_air_sweep(l, r, 0.0, 0.72, f_start=150.0, f_end=720.0, amp=0.18, pan_start=-0.45, pan_end=0.45)
+    mix_warm_pad_chord(l, r, 0.10, 0.88, [NOTES['C4'], NOTES['G4'], NOTES['D5']], amp=0.24)
+    mix_celesta(l, r, 0.20, 0.58, NOTES['E5'], amp=0.20, pan=-0.18, brightness=0.78)
+    mix_celesta(l, r, 0.34, 0.58, NOTES['G5'], amp=0.20, pan=0.18, brightness=0.78)
+    l, r = apply_stereo_reverb(l, r, wet=0.28, decay=0.52)
+    write_and_master(l, r, os.path.join(SFX_DIR, 'music_transition.mp3'), target_peak_db=-3.0, bitrate='128k', lowpass_hz=4500)
 
 
 # ============================================================================
-# 4. SEAMLESS LOOPING MUSIC & CASINO AMBIENCE TRACKS
+# 4. SEAMLESS LOOPING MUSIC & CASINO AMBIENCE (WARM RHODES LOUNGE, ZERO TWANG)
 # ============================================================================
 def build_music_and_ambience():
-    print('\n--- Generating Seamless Looping Music & Casino Ambience ---')
+    print('\n--- Generating Warm Seamless Looping Music & Casino Ambience ---')
 
-    # A. Bonus-Round Background Music (16-bar / 108 BPM luxury Egyptian lounge groove, seamless loop)
-    bpm = 108.0
+    # A. Bonus-Round Background Music (8-bar / 104 BPM smooth velvet Rhodes lounge groove)
+    bpm = 104.0
     beat = 60.0 / bpm
     bars = 8
     xfade = beat * 2.0
     total_raw = bars * 4 * beat + xfade
     l, r = make_stereo(total_raw)
     prog = [
-        ([NOTES['D3'], NOTES['A3'], NOTES['F4'], NOTES['C5']], NOTES['D2'], [NOTES['D5'], NOTES['F5'], NOTES['A5'], NOTES['G5']]),
-        ([NOTES['Bb3'], NOTES['F4'], NOTES['A4'], NOTES['D5']], NOTES['Bb2'] if 'Bb2' in NOTES else NOTES['A2'], [NOTES['F5'], NOTES['E5'], NOTES['D5'], NOTES['C5']]),
-        ([NOTES['G3'], NOTES['D4'], NOTES['F4'], NOTES['A4']], NOTES['G2'], [NOTES['D5'], NOTES['E5'], NOTES['F5'], NOTES['A5']]),
-        ([NOTES['A3'], NOTES['E4'], NOTES['G4'], NOTES['C5']], NOTES['A2'], [NOTES['E5'], NOTES['G5'], NOTES['A5'], NOTES['E5']]),
+        ([NOTES['D3'], NOTES['A3'], NOTES['F4'], NOTES['C5']], NOTES['D2'], [NOTES['F4'], NOTES['A4'], NOTES['C5'], NOTES['A4']]),
+        ([NOTES['Bb3'], NOTES['F4'], NOTES['A4'], NOTES['D5']], NOTES['Bb2'], [NOTES['F4'], NOTES['A4'], NOTES['D5'], NOTES['C5']]),
+        ([NOTES['G3'], NOTES['D4'], NOTES['F4'], NOTES['A4']], NOTES['G2'], [NOTES['D4'], NOTES['F4'], NOTES['A4'], NOTES['G4']]),
+        ([NOTES['A3'], NOTES['E4'], NOTES['G4'], NOTES['C5']], NOTES['A2'], [NOTES['E4'], NOTES['G4'], NOTES['C5'], NOTES['G4']]),
     ]
     for bar in range(bars + 1):
-        ch_notes, bass_f, arp = prog[bar % len(prog)]
+        ch_notes, bass_f, melody = prog[bar % len(prog)]
         t_bar = bar * 4 * beat
         if t_bar >= total_raw - 0.1:
             break
-        mix_warm_pad_chord(l, r, t_bar, 4.1 * beat, ch_notes, amp=0.22, lfo_hz=0.28)
+        mix_warm_pad_chord(l, r, t_bar, 4.15 * beat, ch_notes, amp=0.24, lfo_hz=0.24)
+        mix_warm_pad_chord(l, r, t_bar, 3.8 * beat, [bass_f * 2.0], amp=0.14, lfo_hz=0.15)
         for b in range(4):
             tb = t_bar + b * beat
             if tb >= total_raw - 0.05:
                 break
             if b in (0, 2):
-                mix_velvet_kick(l, r, tb, 0.22, f_start=98.0, f_end=42.0, amp=0.34)
-            if b == 0:
-                mix_harp_pluck(l, r, tb, 1.4 * beat, bass_f * 2.0, amp=0.24, pan=-0.15)
-            mix_shaker(l, r, tb + 0.5 * beat, 0.045, amp=0.10, pan=0.28 if b % 2 == 0 else -0.28, seed=bar * 10 + b)
-            # Luxury celesta / harp rhythmic motif
-            mix_harp_pluck(l, r, tb, 0.85 * beat, arp[b], amp=0.19, pan=-0.3 + b * 0.2)
+                mix_velvet_thump(l, r, tb, 0.20, f_start=86.0, f_end=42.0, amp=0.30)
+            mix_velvet_shaker(l, r, tb + 0.5 * beat, 0.042, amp=0.08, pan=0.24 if b % 2 == 0 else -0.24, seed=bar * 10 + b)
+            mix_velvet_marimba(l, r, tb, 0.90 * beat, melody[b], amp=0.16, pan=-0.22 + b * 0.15, warmth=1.25)
             if b in (1, 3):
-                mix_bell(l, r, tb + 0.5 * beat, 0.55 * beat, arp[(b + 1) % 4], amp=0.12, pan=0.25 - b * 0.15, brightness=0.8)
+                mix_celesta(l, r, tb + 0.5 * beat, 0.65 * beat, melody[(b + 1) % 4] * 2.0, amp=0.09, pan=0.22 - b * 0.14, brightness=0.72)
     l, r = apply_stereo_reverb(l, r, wet=0.26, decay=0.52)
     l, r = make_seamless_loop(l, r, xfade_sec=xfade)
-    write_and_master(l, r, os.path.join(MUSIC_DIR, 'bonus_chamber_loop.mp3'), target_peak_db=-2.5, bitrate='128k', lowpass_hz=12500, is_loop=True)
+    write_and_master(l, r, os.path.join(MUSIC_DIR, 'bonus_chamber_loop.mp3'), target_peak_db=-2.8, bitrate='128k', lowpass_hz=4600)
 
-    # B. High-Energy Free-Spins Background Music (8-bar / 124 BPM kinetic Vegas pulse, seamless loop)
-    bpm = 124.0
+    # B. High-Energy Free-Spins Background Music (8-bar / 120 BPM warm kinetic Vegas pulse)
+    bpm = 120.0
     beat = 60.0 / bpm
     bars = 8
     xfade = beat * 2.0
     total_raw = bars * 4 * beat + xfade
     l, r = make_stereo(total_raw)
     fs_prog = [
-        ([NOTES['C3'], NOTES['G3'], NOTES['E4'], NOTES['B4']], NOTES['C2'], [NOTES['C5'], NOTES['E5'], NOTES['G5'], NOTES['B5'], NOTES['C6'], NOTES['G5'], NOTES['E5'], NOTES['D5']]),
-        ([NOTES['A2'], NOTES['E3'], NOTES['C4'], NOTES['G4']], NOTES['A2'], [NOTES['A4'], NOTES['C5'], NOTES['E5'], NOTES['G5'], NOTES['A5'], NOTES['E5'], NOTES['C5'], NOTES['E5']]),
-        ([NOTES['F2'], NOTES['C3'], NOTES['A3'], NOTES['E4']], NOTES['F2'], [NOTES['F4'], NOTES['A4'], NOTES['C5'], NOTES['E5'], NOTES['G5'], NOTES['E5'], NOTES['C5'], NOTES['A4']]),
-        ([NOTES['G2'], NOTES['D3'], NOTES['B3'], NOTES['F4']], NOTES['G2'], [NOTES['G4'], NOTES['B4'], NOTES['D5'], NOTES['G5'], NOTES['B5'], NOTES['G5'], NOTES['D5'], NOTES['B4']]),
+        ([NOTES['C3'], NOTES['G3'], NOTES['E4'], NOTES['B4']], [NOTES['C5'], NOTES['E5'], NOTES['G5'], NOTES['E5']]),
+        ([NOTES['A2'], NOTES['E3'], NOTES['C4'], NOTES['G4']], [NOTES['A4'], NOTES['C5'], NOTES['E5'], NOTES['C5']]),
+        ([NOTES['F2'], NOTES['C3'], NOTES['A3'], NOTES['E4']], [NOTES['F4'], NOTES['A4'], NOTES['C5'], NOTES['A4']]),
+        ([NOTES['G2'], NOTES['D3'], NOTES['B3'], NOTES['F4']], [NOTES['G4'], NOTES['B4'], NOTES['D5'], NOTES['B4']]),
     ]
     for bar in range(bars + 1):
-        ch_notes, bass_f, arp8 = fs_prog[bar % len(fs_prog)]
+        ch_notes, arp4 = fs_prog[bar % len(fs_prog)]
         t_bar = bar * 4 * beat
         if t_bar >= total_raw - 0.1:
             break
-        mix_warm_pad_chord(l, r, t_bar, 4.05 * beat, ch_notes, amp=0.21, lfo_hz=0.45)
+        mix_warm_pad_chord(l, r, t_bar, 4.10 * beat, ch_notes, amp=0.24, lfo_hz=0.40)
         for b in range(4):
             tb = t_bar + b * beat
             if tb >= total_raw - 0.05:
                 break
-            # Four-on-the-floor warm casino pulse kick
-            mix_velvet_kick(l, r, tb, 0.17, f_start=112.0, f_end=44.0, amp=0.42 if b in (0, 2) else 0.32)
-            # Off-beat silky shaker & rim
-            mix_shaker(l, r, tb + 0.5 * beat, 0.042, amp=0.14, pan=-0.35 if b % 2 == 0 else 0.35, seed=100 + bar * 8 + b)
-            if b in (1, 3):
-                mix_wood_click(l, r, tb, 0.04, 520.0, amp=0.16, pan=0.22 if b == 1 else -0.22, metallic=0.25)
-            # 8th-note kinetic harp + sparkle arpeggio
-            for sub in range(2):
-                ts = tb + sub * 0.5 * beat
-                if ts >= total_raw - 0.05:
-                    break
-                f_note = arp8[(b * 2 + sub) % len(arp8)]
-                pan = -0.38 + ((b * 2 + sub) / 7.0) * 0.76
-                mix_harp_pluck(l, r, ts, 0.52 * beat, f_note, amp=0.21, pan=pan)
-                if sub == 0:
-                    mix_bell(l, r, ts, 0.45 * beat, f_note, amp=0.13, pan=-pan * 0.5, brightness=0.95)
+            mix_velvet_thump(l, r, tb, 0.16, f_start=96.0, f_end=44.0, amp=0.38 if b in (0, 2) else 0.28)
+            mix_velvet_shaker(l, r, tb + 0.5 * beat, 0.040, amp=0.10, pan=-0.30 if b % 2 == 0 else 0.30, seed=100 + bar * 8 + b)
+            mix_velvet_marimba(l, r, tb, 0.65 * beat, arp4[b], amp=0.18, pan=-0.28 + b * 0.18, warmth=1.15)
+            mix_celesta(l, r, tb + 0.5 * beat, 0.55 * beat, arp4[(b + 1) % 4], amp=0.11, pan=0.28 - b * 0.18, brightness=0.78)
     l, r = apply_stereo_reverb(l, r, wet=0.24, decay=0.48)
     l, r = make_seamless_loop(l, r, xfade_sec=xfade)
-    write_and_master(l, r, os.path.join(MUSIC_DIR, 'free_spins_energy_loop.mp3'), target_peak_db=-2.0, bitrate='128k', lowpass_hz=13500, is_loop=True)
+    write_and_master(l, r, os.path.join(MUSIC_DIR, 'free_spins_energy_loop.mp3'), target_peak_db=-2.4, bitrate='128k', lowpass_hz=5000)
 
-    # C. Jackpot Celebration Music (4-bar / 128 BPM jubilant golden casino celebration loop)
-    bpm = 128.0
+    # C. Jackpot Celebration Music (4-bar / 124 BPM triumphant warm casino celebration loop)
+    bpm = 124.0
     beat = 60.0 / bpm
     bars = 4
     xfade = beat * 1.5
@@ -871,28 +801,26 @@ def build_music_and_ambience():
         t_bar = bar * 4 * beat
         if t_bar >= total_raw - 0.1:
             break
-        mix_warm_pad_chord(l, r, t_bar, 4.0 * beat, ch_notes, amp=0.24, lfo_hz=0.5)
-        mix_brass_swell(l, r, t_bar, 1.8 * beat, br1, amp=0.22, pan=-0.26)
-        mix_brass_swell(l, r, t_bar + 2.0 * beat, 1.9 * beat, br2, amp=0.22, pan=0.26)
+        mix_warm_pad_chord(l, r, t_bar, 4.05 * beat, ch_notes, amp=0.26, lfo_hz=0.45)
+        mix_warm_horn_swell(l, r, t_bar, 1.85 * beat, br1, amp=0.20, pan=-0.24)
+        mix_warm_horn_swell(l, r, t_bar + 2.0 * beat, 1.90 * beat, br2, amp=0.20, pan=0.24)
         for b in range(4):
             tb = t_bar + b * beat
             if tb >= total_raw - 0.05:
                 break
-            mix_velvet_kick(l, r, tb, 0.16, f_start=118.0, f_end=42.0, amp=0.45)
-            mix_shaker(l, r, tb + 0.5 * beat, 0.04, amp=0.14, pan=0.3 if b % 2 else -0.3, seed=300 + bar * 4 + b)
-            mix_bell(l, r, tb, 0.65 * beat, ch_notes[b % len(ch_notes)] * 2.0, amp=0.22, pan=-0.3 + b * 0.2, brightness=1.1, shimmer=0.8)
-            mix_coin_clink(l, r, tb + 0.5 * beat, 0.25, 2150.0 + ((bar * 4 + b) % 4) * 230, amp=0.11, pan=0.35 - b * 0.22)
+            mix_velvet_thump(l, r, tb, 0.16, f_start=102.0, f_end=42.0, amp=0.40)
+            mix_velvet_shaker(l, r, tb + 0.5 * beat, 0.038, amp=0.10, pan=0.26 if b % 2 else -0.26, seed=300 + bar * 4 + b)
+            mix_celesta(l, r, tb, 0.65 * beat, ch_notes[b % len(ch_notes)] * 2.0, amp=0.18, pan=-0.26 + b * 0.18, brightness=0.82)
     l, r = apply_stereo_reverb(l, r, wet=0.28, decay=0.52)
     l, r = make_seamless_loop(l, r, xfade_sec=xfade)
-    write_and_master(l, r, os.path.join(MUSIC_DIR, 'jackpot_celebration_loop.mp3'), target_peak_db=-1.8, bitrate='128k', lowpass_hz=13500, is_loop=True)
+    write_and_master(l, r, os.path.join(MUSIC_DIR, 'jackpot_celebration_loop.mp3'), target_peak_db=-2.2, bitrate='128k', lowpass_hz=5400)
 
-    # D. Subtle Casino Lounge Ambience (14-second seamless luxury room tone + distant crystalline shimmer)
+    # D. Subtle Casino Lounge Ambience (14-second warm room air + distant soft celesta shimmer)
     amb_raw = 14.0
     xfade_amb = 2.0
     l, r = make_stereo(amb_raw)
     rng = random.Random(777)
     two_pi = 2.0 * math.pi
-    # Pink-ish warm luxury casino floor murmur (heavily low-passed brown/pink room air — calming & velvety)
     b0 = b1 = b2 = 0.0
     c0 = c1 = c2 = 0.0
     for i in range(len(l)):
@@ -900,36 +828,31 @@ def build_music_and_ambience():
         wl = rng.random() * 2.0 - 1.0
         wr = rng.random() * 2.0 - 1.0
         b0 = 0.996 * b0 + wl * 0.015
-        b1 = 0.985 * b1 + wl * 0.025
-        b2 = 0.940 * b2 + wl * 0.030
+        b1 = 0.986 * b1 + wl * 0.022
+        b2 = 0.945 * b2 + wl * 0.024
         c0 = 0.996 * c0 + wr * 0.015
-        c1 = 0.985 * c1 + wr * 0.025
-        c2 = 0.940 * c2 + wr * 0.030
-        swell = 0.78 + 0.22 * math.sin(two_pi * (1.0 / (amb_raw - xfade_amb)) * t)
-        # Ultra-subtle temple hall C2/G2 airy room resonance
-        room = 0.035 * math.sin(two_pi * 65.41 * t) + 0.02 * math.sin(two_pi * 98.0 * t + 1.1)
-        l[i] = (b0 + b1 * 0.6 + b2 * 0.25 + room) * swell
-        r[i] = (c0 + c1 * 0.6 + c2 * 0.25 + room) * swell
-    # Distant soft luxury floor sparkles / muffled glass-and-chime echoes
+        c1 = 0.986 * c1 + wr * 0.022
+        c2 = 0.945 * c2 + wr * 0.024
+        swell = 0.80 + 0.20 * math.sin(two_pi * (1.0 / (amb_raw - xfade_amb)) * t)
+        room = 0.030 * math.sin(two_pi * 65.41 * t) + 0.018 * math.sin(two_pi * 98.0 * t + 1.1)
+        l[i] = (b0 + b1 * 0.55 + b2 * 0.20 + room) * swell
+        r[i] = (c0 + c1 * 0.55 + c2 * 0.20 + room) * swell
     amb_events = [
-        (1.4, NOTES['C5'], -0.55),
-        (3.6, NOTES['G5'], 0.50),
-        (5.9, NOTES['E5'], -0.35),
-        (8.2, NOTES['D5'], 0.45),
-        (10.5, NOTES['G5'], -0.45),
+        (1.6, NOTES['C5'], -0.50),
+        (4.2, NOTES['G5'], 0.45),
+        (7.1, NOTES['E5'], -0.35),
+        (10.0, NOTES['G5'], 0.40),
     ]
     for t0, f, pan in amb_events:
-        mix_bell(l, r, t0, 1.6, f, amp=0.055, pan=pan, brightness=0.45, shimmer=0.4)
-    mix_coin_clink(l, r, 4.8, 0.35, 2200.0, amp=0.028, pan=0.65)
-    mix_coin_clink(l, r, 9.7, 0.35, 2450.0, amp=0.025, pan=-0.65)
-    l, r = apply_stereo_reverb(l, r, wet=0.42, decay=0.65)
+        mix_celesta(l, r, t0, 1.5, f, amp=0.045, pan=pan, brightness=0.45)
+    l, r = apply_stereo_reverb(l, r, wet=0.40, decay=0.62)
     l, r = make_seamless_loop(l, r, xfade_sec=xfade_amb)
-    write_and_master(l, r, os.path.join(AMBIENCE_DIR, 'casino_lounge_ambience.mp3'), target_peak_db=-8.0, bitrate='96k', lowpass_hz=3200, is_loop=True)
+    write_and_master(l, r, os.path.join(AMBIENCE_DIR, 'casino_lounge_ambience.mp3'), target_peak_db=-9.0, bitrate='96k', lowpass_hz=2200)
 
 
 if __name__ == '__main__':
     print('============================================================')
-    print('  CASINO AUDIO LIBRARY GENERATOR & FFMPEG MASTERING SUITE   ')
+    print('  WARM LUXURY CASINO AUDIO GENERATOR (ZERO-TWANG EDITION)   ')
     print('============================================================')
     build_ui_and_spin_sfx()
     build_reward_sfx()
@@ -939,4 +862,4 @@ if __name__ == '__main__':
         os.rmdir(TMP_DIR)
     except OSError:
         pass
-    print('\nDone! All audio assets generated and mastered successfully.')
+    print('\nDone! All warm luxury audio assets generated and mastered.')

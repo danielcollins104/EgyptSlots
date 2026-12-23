@@ -5,6 +5,13 @@ import {
   WEEKLY_GRAND_DECREES,
   findTierById,
 } from '../../src/retention/missions.js';
+import {
+  COSMETIC_BOUTIQUE_CATALOG,
+  DYNASTY_TIERS,
+  RELIC_PRESTIGE_CONFIG,
+  SEASON_OVERFLOW_CONFIG,
+  getDynastyTierForLevel,
+} from '../../src/config/economyConfig.js';
 import { AppError, bad, nowIso } from './ledger.js';
 
 function utcDateKey(d = new Date()) {
@@ -169,6 +176,11 @@ export class MissionsService {
     const passPremClaimed = safeJson(prog.pass_premium_claimed_json, {});
     const unlockedAuras = safeJson(prog.unlocked_auras_json, []);
     const gcOnly = Boolean(this.config.store?.entertainmentOnly || !scAllowed);
+    const gsRow = this.db.get('SELECT vip_level FROM player_game_state WHERE user_id = ?', userId);
+    const dynastyTier = getDynastyTierForLevel(gsRow?.vip_level || 1);
+    const ownedCosmetics = Array.isArray(storyState.cosmetics) ? storyState.cosmetics : [];
+    const relicPrestigeRank = Number(storyState.relicPrestigeRank || 0);
+    const overflowClaimed = Number(storyState.overflowClaimed || 0);
 
     // 1. Escalating 3-Tier Daily Decrees (preserving backward-compatible Tier I fields)
     const list = MISSIONS_CONFIG.missions.map((m) => {
@@ -286,13 +298,27 @@ export class MissionsService {
     });
     const nextTier = ROYAL_PASS_CONFIG.tiers.find((t) => passXp < t.xpRequired) || ROYAL_PASS_CONFIG.tiers[ROYAL_PASS_CONFIG.tiers.length - 1];
 
+    const maxTierXp = ROYAL_PASS_CONFIG.tiers[ROYAL_PASS_CONFIG.tiers.length - 1].xpRequired;
+    const overflowTotalEarned =
+      passXp > maxTierXp
+        ? Math.floor((passXp - maxTierXp) / SEASON_OVERFLOW_CONFIG.xpPerOverflowChest)
+        : 0;
+    const overflowClaimable = Math.max(0, overflowTotalEarned - overflowClaimed);
+
+    const cosmeticsCatalog = COSMETIC_BOUTIQUE_CATALOG.map((item) => ({
+      ...item,
+      owned: ownedCosmetics.includes(item.id),
+      tierUnlocked: dynastyTier.tier >= item.minDynastyTier,
+    }));
+
     // Badge counter: total immediately claimable rewards across all tabs
     const claimableCount =
       list.filter((m) => m.claimable).length +
       (allTier1Claimed && !trioClaimed ? 1 : 0) +
       weeklyList.filter((w) => w.claimable).length +
       storyList.reduce((acc, q) => acc + q.steps.filter((s) => s.claimable).length, 0) +
-      passTiers.reduce((acc, t) => acc + (t.freeClaimable ? 1 : 0) + (t.premiumClaimable ? 1 : 0), 0);
+      passTiers.reduce((acc, t) => acc + (t.freeClaimable ? 1 : 0) + (t.premiumClaimable ? 1 : 0), 0) +
+      overflowClaimable;
 
     return {
       date: today,
@@ -313,6 +339,7 @@ export class MissionsService {
         currentTier: currentPassTier,
         maxTier: ROYAL_PASS_CONFIG.tiers.length,
         nextTierXp: nextTier.xpRequired,
+        maxTierXp,
         isPremium,
         premiumCostGc: ROYAL_PASS_CONFIG.premiumCostGc,
         ankhShields: Number(prog.ankh_shields ?? ROYAL_PASS_CONFIG.startingAnkhShields),
@@ -320,7 +347,18 @@ export class MissionsService {
         maxAnkhShields: ROYAL_PASS_CONFIG.maxAnkhShields,
         totalHardClears: Number(prog.total_hard_clears || 0),
         unlockedAuras: Array.isArray(unlockedAuras) ? unlockedAuras : [],
+        overflowClaimed,
+        overflowClaimable,
+        overflowXpStep: SEASON_OVERFLOW_CONFIG.xpPerOverflowChest,
+        overflowReward: SEASON_OVERFLOW_CONFIG.overflowReward,
         tiers: passTiers,
+      },
+      dynasty: {
+        currentTier: dynastyTier,
+        tiers: DYNASTY_TIERS,
+        relicPrestigeRank,
+        relicPrestigeConfig: RELIC_PRESTIGE_CONFIG,
+        cosmetics: cosmeticsCatalog,
       },
       claimableCount,
       scRemainingToday: gcOnly ? 0 : Math.max(0, (SC_DAILY_CAP_CENTS - (row.sc_awarded_cents || 0)) / 100),
@@ -397,6 +435,7 @@ export class MissionsService {
       anubisCharge = 0,
       bastetCharge = 0,
       dualApex = false,
+      passXpBonusPct = 0,
     }
   ) {
     const today = utcDateKey();
@@ -445,8 +484,9 @@ export class MissionsService {
     if (winStreak === 3) sm.streaks3xCount = (sm.streaks3xCount || 0) + 1;
     if (winRatio >= 50) sm.sovereignFeats = (sm.sovereignFeats || 0) + 1;
 
-    // Small steady Pass XP trickle (+5 spin / +12 win) so Royal Pass bar visibly advances every spin!
-    const spinPassXp = winUnits > 0 ? 12 : 5;
+    // Calibrated 30-day seasonal Pass XP trickle (+3 spin / +7 win, boosted by Dynasty Tier synergy)
+    const baseSpinPassXp = winUnits > 0 ? 7 : 3;
+    const spinPassXp = Math.max(1, Math.round(baseSpinPassXp * (1 + Math.max(0, passXpBonusPct) / 100)));
     const nextPassXp = Number(prog.pass_xp || 0) + spinPassXp;
     const storyJsonStr = JSON.stringify(storyState);
     this.db.run(
@@ -807,6 +847,186 @@ export class MissionsService {
         purchased: true,
         costGc,
         ankhShields: current + 1,
+        view: this._buildView(user.id, row, scAllowed),
+        balance: this.accounts.balance(user.id),
+      };
+    });
+  }
+
+  /**
+   * Sweepstakes-compliant Optional Cosmetic & Prestige Boutique unlock (GC only — never alters odds or SC).
+   * Absorbs excess late-game GC cleanly while granting permanent Auras, Frames & Dynasty Titles.
+   */
+  unlockCosmetic(user, cosmeticId, { geo = null } = {}) {
+    this.accounts.assertCanPlay(user, { currency: 'GC', geo });
+    const scAllowed = this.accounts.getJurisdictionStatus(user, geo).scAllowed;
+    const item = COSMETIC_BOUTIQUE_CATALOG.find((c) => c.id === cosmeticId);
+    if (!item) throw bad('UNKNOWN_COSMETIC', 'Unknown Royal Boutique cosmetic.');
+
+    return this.db.tx(() => {
+      const gs = this.db.get('SELECT vip_level FROM player_game_state WHERE user_id = ?', user.id);
+      const tier = getDynastyTierForLevel(gs?.vip_level || 1);
+      if (tier.tier < item.minDynastyTier) {
+        throw new AppError(
+          403,
+          'TIER_REQUIRED',
+          `Reach Dynasty Tier ${item.minDynastyTier} (${DYNASTY_TIERS[item.minDynastyTier - 1]?.name}) to unlock ${item.name}.`
+        );
+      }
+      const prog = this._ensureProgression(user.id);
+      const storyState = safeJson(prog.story_state_json, { metrics: {}, claimed: {} });
+      const owned = Array.isArray(storyState.cosmetics) ? [...storyState.cosmetics] : [];
+      if (owned.includes(item.id)) {
+        throw new AppError(409, 'ALREADY_OWNED', `${item.name} is already unlocked.`);
+      }
+
+      const now = nowIso();
+      this.ledger.post({
+        userId: user.id,
+        type: 'COSMETIC_GC',
+        currency: 'GC',
+        amount: -item.costGc,
+        idempotencyKey: `cosmetic:${user.id}:${item.id}`,
+        refType: 'cosmetic',
+        refId: item.id,
+        metadata: { name: item.name, category: item.category, minDynastyTier: item.minDynastyTier },
+      });
+
+      owned.push(item.id);
+      storyState.cosmetics = owned;
+      const auras = safeJson(prog.unlocked_auras_json, []);
+      if (item.auraId && !auras.includes(item.auraId)) auras.push(item.auraId);
+
+      this.db.run(
+        'UPDATE player_progression SET story_state_json = ?, unlocked_auras_json = ?, updated_at = ? WHERE user_id = ?',
+        JSON.stringify(storyState), JSON.stringify(auras), now, user.id
+      );
+      this.audit.record({
+        actorId: user.id,
+        actorRole: user.role,
+        action: 'COSMETIC_UNLOCKED',
+        targetType: 'cosmetic',
+        targetId: item.id,
+        details: { costGc: item.costGc, auraId: item.auraId || null },
+      });
+
+      const { row } = this._ensureRow(user.id);
+      return {
+        unlocked: true,
+        cosmetic: item,
+        costGc: item.costGc,
+        view: this._buildView(user.id, row, scAllowed),
+        balance: this.accounts.balance(user.id),
+      };
+    });
+  }
+
+  /**
+   * Sweepstakes-compliant Relic Album Prestige Ascension (GC-only prestige sink after completing Relic Album).
+   * Awards permanent Prestige Star (★1..★10) and +250 Seasonal Pass XP.
+   */
+  ascendRelicPrestige(user, { geo = null } = {}) {
+    this.accounts.assertCanPlay(user, { currency: 'GC', geo });
+    const scAllowed = this.accounts.getJurisdictionStatus(user, geo).scAllowed;
+
+    return this.db.tx(() => {
+      const prog = this._ensureProgression(user.id);
+      const storyState = safeJson(prog.story_state_json, { metrics: {}, claimed: {} });
+      const currentRank = Number(storyState.relicPrestigeRank || 0);
+      if (currentRank >= RELIC_PRESTIGE_CONFIG.maxPrestigeRank) {
+        throw new AppError(409, 'MAX_PRESTIGE', `Maximum Relic Prestige ★${RELIC_PRESTIGE_CONFIG.maxPrestigeRank} already reached.`);
+      }
+      const nextRank = currentRank + 1;
+      const costGc = RELIC_PRESTIGE_CONFIG.gcCost;
+      const now = nowIso();
+
+      this.ledger.post({
+        userId: user.id,
+        type: 'RELIC_PRESTIGE_GC',
+        currency: 'GC',
+        amount: -costGc,
+        idempotencyKey: `relic_prestige:${user.id}:rank_${nextRank}`,
+        refType: 'relic_prestige',
+        refId: `rank_${nextRank}`,
+        metadata: { prestigeRank: nextRank },
+      });
+
+      storyState.relicPrestigeRank = nextRank;
+      this.db.run(
+        'UPDATE player_progression SET pass_xp = pass_xp + ?, story_state_json = ?, updated_at = ? WHERE user_id = ?',
+        RELIC_PRESTIGE_CONFIG.rewardPassXp, JSON.stringify(storyState), now, user.id
+      );
+      this.audit.record({
+        actorId: user.id,
+        actorRole: user.role,
+        action: 'RELIC_PRESTIGE_ASCENDED',
+        targetType: 'relic_prestige',
+        targetId: `rank_${nextRank}`,
+        details: { costGc, nextRank, rewardPassXp: RELIC_PRESTIGE_CONFIG.rewardPassXp },
+      });
+
+      const { row } = this._ensureRow(user.id);
+      return {
+        ascended: true,
+        prestigeRank: nextRank,
+        costGc,
+        rewardPassXp: RELIC_PRESTIGE_CONFIG.rewardPassXp,
+        view: this._buildView(user.id, row, scAllowed),
+        balance: this.accounts.balance(user.id),
+      };
+    });
+  }
+
+  /**
+   * Claims a repeatable Seasonal Overflow Chest once the player surpasses Tier 15 of Pharaoh's Royal Pass.
+   */
+  claimOverflowChest(user, { geo = null } = {}) {
+    this.accounts.assertCanPlay(user, { currency: 'GC', geo });
+    const scAllowed = this.accounts.getJurisdictionStatus(user, geo).scAllowed;
+
+    return this.db.tx(() => {
+      const { row } = this._ensureRow(user.id);
+      const view = this._buildView(user.id, row, scAllowed);
+      if ((view.royalPass.overflowClaimable || 0) <= 0) {
+        throw bad('NO_OVERFLOW_CHEST', 'Earn more Pass XP beyond Tier 15 to unlock an Overflow Chest.');
+      }
+      const prog = this._ensureProgression(user.id);
+      const storyState = safeJson(prog.story_state_json, { metrics: {}, claimed: {} });
+      const nextClaimIdx = Number(storyState.overflowClaimed || 0) + 1;
+      const reward = SEASON_OVERFLOW_CONFIG.overflowReward;
+      const seasonId = prog.season_key || ROYAL_PASS_CONFIG.seasonId;
+      const now = nowIso();
+
+      if (reward.gc > 0) {
+        this.ledger.post({
+          userId: user.id,
+          type: 'OVERFLOW_CHEST_GC',
+          currency: 'GC',
+          amount: reward.gc,
+          idempotencyKey: `overflow:${user.id}:${seasonId}:${nextClaimIdx}:GC`,
+          refType: 'overflow_chest',
+          refId: `${seasonId}_${nextClaimIdx}`,
+        });
+      }
+
+      storyState.overflowClaimed = nextClaimIdx;
+      this.db.run(
+        'UPDATE player_progression SET story_state_json = ?, updated_at = ? WHERE user_id = ?',
+        JSON.stringify(storyState), now, user.id
+      );
+      this.audit.record({
+        actorId: user.id,
+        actorRole: user.role,
+        action: 'OVERFLOW_CHEST_CLAIMED',
+        targetType: 'overflow_chest',
+        targetId: `${seasonId}_${nextClaimIdx}`,
+        details: { gc: reward.gc, shards: reward.shards, claimIndex: nextClaimIdx },
+      });
+
+      return {
+        claimed: true,
+        claimIndex: nextClaimIdx,
+        reward: { gc: reward.gc, sc: 0, shards: reward.shards, shields: reward.shields || 0 },
         view: this._buildView(user.id, row, scAllowed),
         balance: this.accounts.balance(user.id),
       };

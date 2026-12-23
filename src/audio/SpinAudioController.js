@@ -36,16 +36,13 @@ export class SpinAudioController {
     this.stoppedReelsCount = 0;
     this._record('spin_initiated', { isTurbo });
 
-    this.sfxManager.play('spinInit', { volume: 0.95 });
-    if (!isTurbo) {
-      this.sfxManager.play('reelAccel', { volume: 0.72, delaySec: 0.04 });
-    }
+    this.sfxManager.play('spinInit', { volume: 0.82 });
 
-    // Start silky continuous reel spin loop
+    // Start silky, low-fatigue continuous reel spin bed
     const started = this.sfxManager.startLoop('reel_spin', 'reelSpinLoop', {
-      volume: isTurbo ? 0.55 : 0.72,
-      fadeInSec: isTurbo ? 0.04 : 0.09,
-      playbackRate: isTurbo ? 1.18 : 1.0,
+      volume: isTurbo ? 0.35 : 0.48,
+      fadeInSec: isTurbo ? 0.05 : 0.12,
+      playbackRate: isTurbo ? 1.12 : 1.0,
     });
     this.isSpinLoopActive = started;
   }

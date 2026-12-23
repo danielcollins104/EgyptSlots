@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useRef } from 'react';
 import { smoothPerformance } from '../plugins/smoothPerformancePlugin';
+import { playerPreferenceManager } from '../experience/PlayerPreferenceManager';
 
 /**
  * AmbientAtmosphere: High-performance 3D atmospheric lighting and particle system.
@@ -161,6 +162,8 @@ const AmbientAtmosphere = memo(function AmbientAtmosphere({
       !document.hidden &&
       !pausedRef.current &&
       !isSpinningRef.current &&
+      !playerPreferenceManager.isReducedMotion() &&
+      playerPreferenceManager.getPrefs().visualIntensity !== 'minimal' &&
       Boolean(currentProfile.enableAmbientCanvas);
 
     const stopLoop = (clearCanvas = false) => {
@@ -251,7 +254,11 @@ const AmbientAtmosphere = memo(function AmbientAtmosphere({
           animId = requestAnimationFrame(render);
         }
       } else {
-        stopLoop(!currentProfile.enableAmbientCanvas);
+        const shouldClear =
+          !currentProfile.enableAmbientCanvas ||
+          playerPreferenceManager.isReducedMotion() ||
+          playerPreferenceManager.getPrefs().visualIntensity === 'minimal';
+        stopLoop(shouldClear);
       }
     };
 
@@ -259,6 +266,10 @@ const AmbientAtmosphere = memo(function AmbientAtmosphere({
 
     const unsubPerf = smoothPerformance.subscribe((snap) => {
       currentProfile = snap.profile;
+      syncLoopState();
+    });
+
+    const unsubPrefs = playerPreferenceManager.subscribe(() => {
       syncLoopState();
     });
 
@@ -273,6 +284,7 @@ const AmbientAtmosphere = memo(function AmbientAtmosphere({
       stopLoop(false);
       ro?.disconnect?.();
       unsubPerf();
+      unsubPrefs();
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);

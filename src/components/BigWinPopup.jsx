@@ -6,6 +6,7 @@ import { audioManager } from '../audio/AudioManager';
 import { guardianAcrobatics } from '../plugins/guardianAcrobaticsPlugin';
 import { tactileImpact } from '../plugins/tactileImpactPlugin';
 import { shareOrDownloadBigWinCard } from '../services/bigWinShareCard';
+import { playerPreferenceManager } from '../experience/PlayerPreferenceManager';
 
 /**
  * Brand-New 2026 60FPS Celestial Pharaoh Mega Win Canvas Engine:
@@ -37,6 +38,35 @@ function MegaWinParticleCanvas({ activeTier = 'mega', surgeTrigger = 0 }) {
     let animId;
     let width = (canvas.width = window.innerWidth);
     let height = (canvas.height = window.innerHeight);
+
+    const drawReducedMotionBackdrop = () => {
+      ctx.clearRect(0, 0, width, height);
+      const grad = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.44,
+        20,
+        width * 0.5,
+        height * 0.44,
+        Math.max(width, height) * 0.55
+      );
+      grad.addColorStop(0, 'rgba(245, 200, 91, 0.24)');
+      grad.addColorStop(0.55, 'rgba(139, 92, 246, 0.12)');
+      grad.addColorStop(1, 'rgba(9, 6, 18, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+    };
+
+    if (playerPreferenceManager.isReducedMotion()) {
+      drawReducedMotionBackdrop();
+      const onReducedResize = () => {
+        if (!canvas) return;
+        width = canvas.width = window.innerWidth;
+        height = canvas.height = window.innerHeight;
+        drawReducedMotionBackdrop();
+      };
+      window.addEventListener('resize', onReducedResize);
+      return () => window.removeEventListener('resize', onReducedResize);
+    }
 
     const handleResize = () => {
       if (!canvas) return;
@@ -391,6 +421,7 @@ export default function BigWinPopup({
   currencyMode = 'GC',
   betAmount = 1,
   playerName = 'Pharaoh VIP',
+  jackpotWin = null,
   onClose,
   onClaimVipOffer,
 }) {
@@ -530,31 +561,42 @@ export default function BigWinPopup({
       ? CASINO_BRAND.megaWinNeonImage || '/assets/neon/mega_win_royal_gold.webp'
       : '/assets/symbols/high/high_scarab_no_frame.png';
 
-  const stageMeta = {
-    big: {
-      ribbon: '★ PHARAOH BIG WIN UNLOCKED ★',
-      headline: 'BIG WIN',
-      subtitle: 'SACRED TEMPLE TREASURY BREACHED!',
-      badge: 'STAGE I • GOLDEN VAULT',
-    },
-    mega: {
-      ribbon: '⚡ CELESTIAL MEGA WIN JACKPOT ⚡',
-      headline: 'MEGA WIN',
-      subtitle: 'WRATH OF ANUBIS & BASTET BESTOWS ROYAL RICHES!',
-      badge: 'STAGE II • SOLAR OVERCHARGE',
-    },
-    ultra: {
-      ribbon: '👑 COLOSSAL PHARAOH ULTRA WIN 👑',
-      headline: 'COLOSSAL WIN',
-      subtitle: 'SOVEREIGN PHARAOH & CROWN CHAKRA • SUPREME FORTUNE!',
-      badge: 'STAGE III • DIVINE ASCENSION',
-    },
-  }[activeStage] || {
-    ribbon: '⚡ CELESTIAL MEGA WIN JACKPOT ⚡',
-    headline: 'MEGA WIN',
-    subtitle: 'COLOSSAL EGYPTIAN TREASURE!',
-    badge: 'ROYAL TREASURE',
-  };
+  const isConfirmedJackpot = Boolean(jackpotWin && jackpotWin.tierId);
+  const stageMeta = isConfirmedJackpot
+    ? {
+        ribbon: `👑 VERIFIED ${String(jackpotWin.tierLabel || jackpotWin.tierName || 'ROYAL').toUpperCase()} JACKPOT 👑`,
+        headline: `${String(jackpotWin.tierName || 'ROYAL').toUpperCase()} JACKPOT`,
+        subtitle:
+          jackpotWin.type === 'progressive'
+            ? `LIVE PROGRESSIVE POOL AWARDED • CONFIRMATION ${jackpotWin.confirmationCode || 'VERIFIED'}`
+            : `FIXED MULTIPLIER JACKPOT AWARDED • CONFIRMATION ${jackpotWin.confirmationCode || 'VERIFIED'}`,
+        badge: `${String(jackpotWin.type || 'JACKPOT').toUpperCase()} • ${jackpotWin.confirmationCode || 'SERVER VERIFIED'}`,
+      }
+    : {
+        big: {
+          ribbon: '★ PHARAOH BIG WIN UNLOCKED ★',
+          headline: 'BIG WIN',
+          subtitle: 'SACRED TEMPLE TREASURY BREACHED!',
+          badge: 'STAGE I • GOLDEN VAULT',
+        },
+        mega: {
+          ribbon: '⚡ CELESTIAL MEGA WIN ⚡',
+          headline: 'MEGA WIN',
+          subtitle: 'WRATH OF ANUBIS & BASTET BESTOWS ROYAL RICHES!',
+          badge: 'STAGE II • SOLAR OVERCHARGE',
+        },
+        ultra: {
+          ribbon: '👑 COLOSSAL PHARAOH ULTRA WIN 👑',
+          headline: 'COLOSSAL WIN',
+          subtitle: 'SOVEREIGN PHARAOH & CROWN CHAKRA • SUPREME FORTUNE!',
+          badge: 'STAGE III • DIVINE ASCENSION',
+        },
+      }[activeStage] || {
+        ribbon: '⚡ CELESTIAL MEGA WIN ⚡',
+        headline: 'MEGA WIN',
+        subtitle: 'COLOSSAL EGYPTIAN TREASURE!',
+        badge: 'ROYAL TREASURE',
+      };
 
   return (
     <div
@@ -694,6 +736,28 @@ export default function BigWinPopup({
               {isSC ? `$${cashValue} USD` : `${displayCoins.toLocaleString()} GC`}
             </span>
           </div>
+          {isConfirmedJackpot && (
+            <div
+              style={{
+                marginTop: 8,
+                padding: '6px 12px',
+                borderRadius: 8,
+                background: 'rgba(15, 23, 42, 0.72)',
+                border: '1px solid rgba(251, 191, 36, 0.45)',
+                fontSize: '0.78rem',
+                color: '#fef08a',
+                letterSpacing: '0.04em',
+              }}
+            >
+              Receipt: <strong>{jackpotWin.confirmationCode}</strong>
+              {jackpotWin.type === 'progressive' && (
+                <>
+                  {' '}
+                  • Seed: {isSC ? `$${Number(jackpotWin.seedAmount || 0).toFixed(2)}` : `${Math.round(jackpotWin.seedAmount || 0).toLocaleString()} GC`} + Progressive: {isSC ? `$${Number(jackpotWin.progressiveAmount || 0).toFixed(2)}` : `${Math.round(jackpotWin.progressiveAmount || 0).toLocaleString()} GC`}
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {/* High-Conversion "Winner's High" VIP Multiplier Match Ad Banner */}

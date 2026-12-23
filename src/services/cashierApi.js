@@ -294,10 +294,21 @@ export const api = {
   rotateSeed: () => request('POST', '/api/game/seed/rotate', {}),
   spinHistory: () => request('GET', '/api/game/history'),
   verifySpin: (id) => request('GET', `/api/game/verify/${encodeURIComponent(id)}`),
+  jackpotState: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.betGC) qs.set('betGC', String(params.betGC));
+    if (params.betSC) qs.set('betSC', String(params.betSC));
+    const q = qs.toString();
+    return request('GET', `/api/jackpots/state${q ? `?${q}` : ''}`);
+  },
+  jackpotHistory: (limit = 25) => request('GET', `/api/jackpots/history?limit=${encodeURIComponent(limit)}`),
   missions: () => request('GET', '/api/missions'),
   claimMission: (payload) => request('POST', '/api/missions/claim', payload),
   upgradeRoyalPass: () => request('POST', '/api/missions/royal-pass/upgrade', {}),
   buyAnkhShield: () => request('POST', '/api/missions/buy-shield', {}),
+  unlockCosmetic: (cosmeticId) => request('POST', '/api/missions/cosmetics/unlock', { cosmeticId }),
+  ascendRelicPrestige: () => request('POST', '/api/missions/relic-prestige', {}),
+  claimOverflowChest: () => request('POST', '/api/missions/overflow-chest', {}),
 
   // Responsible Gambling (server-enforced limits), W-9/OFAC Compliance & CCPA/VCDPA Privacy
   getRgLimits: () => request('GET', '/api/rg/limits'),

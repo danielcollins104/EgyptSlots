@@ -47,6 +47,7 @@ export default function ExpressWalletCheckout({
   savedCards = [],
   onSavedCardsChange,
   canMoonPay = false,
+  moonpaySandbox = false,
   moonPayTargetUsd = 20,
   isUnderCardMin = false,
   leftoverUsd = 0,
@@ -338,6 +339,7 @@ export default function ExpressWalletCheckout({
           <div className="cx-express-hdr">
             <span className="cx-express-title">
               <Zap size={14} aria-hidden="true" /> Express 1-Tap Checkout
+              {!nmiEnabled && moonpaySandbox && <span className="cx-sandbox-pill">TEST MODE</span>}
             </span>
             <span className="cx-express-tag">
               {nmiEnabled

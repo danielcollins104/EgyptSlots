@@ -199,6 +199,30 @@ export const GUARDIAN_AURA_THEMES = {
     accent: '#fbbf24',
     requiredSetId: 'crown_sovereign',
   },
+  solar_horizon: {
+    id: 'solar_horizon',
+    label: 'Solar Horizon Aura',
+    accent: '#fbbf24',
+    requiredSetId: 'boutique',
+  },
+  sapphire_storm: {
+    id: 'sapphire_storm',
+    label: 'Duat Sapphire Lightning Aura',
+    accent: '#38bdf8',
+    requiredSetId: 'boutique',
+  },
+  obsidian_throne: {
+    id: 'obsidian_throne',
+    label: 'Obsidian Sovereign Aura',
+    accent: '#c084fc',
+    requiredSetId: 'boutique',
+  },
+  celestial_emperor: {
+    id: 'celestial_emperor',
+    label: 'Celestial Emperor Halo',
+    accent: '#f43f5e',
+    requiredSetId: 'boutique',
+  },
 };
 
 /* ----------------------------- date & storage ----------------------------- */
@@ -227,6 +251,8 @@ export function createFreshAlbumState(todayKey = localDateKey()) {
     version: 1,
     unlocked: {}, // { [relicId]: { unlockedAt: ISO, count: number } }
     shards: 0,
+    prestigeRank: 0,
+    bonusUnlockedAuras: [],
     equippedAura: 'default',
     claimedSets: {}, // { [setId]: true }
     grandMasterClaimed: false,
@@ -351,10 +377,17 @@ export function getUnlockedAuras(state) {
       auras.push(set.auraId);
     }
   }
+  for (const extra of state?.bonusUnlockedAuras || []) {
+    if (extra && !auras.includes(extra)) auras.push(extra);
+  }
   return auras;
 }
 
-export function buildAlbumView(state) {
+export function buildAlbumView(state, { forgeCostOverride = null } = {}) {
+  const effectiveForgeCost = Math.max(
+    50,
+    Math.round(Number(forgeCostOverride) || RELIC_ALBUM_CONFIG.forgeCost)
+  );
   const totalRelics = RELIC_ALBUM_CONFIG.relics.length;
   const unlockedCount = RELIC_ALBUM_CONFIG.relics.filter((r) => Boolean(state?.unlocked?.[r.id])).length;
   const sets = RELIC_ALBUM_CONFIG.sets.map((s) => {
@@ -377,11 +410,16 @@ export function buildAlbumView(state) {
   const unlockedAuras = getUnlockedAuras(state);
   const unlockedMoves = getUnlockedMasteryMoves(state);
   const canForge =
-    (state?.shards || 0) >= RELIC_ALBUM_CONFIG.forgeCost && unlockedCount < totalRelics;
+    (state?.shards || 0) >= effectiveForgeCost && unlockedCount < totalRelics;
+  const prestigeRank = Number(state?.prestigeRank || 0);
+  const prestigeShardCost = 400;
+  const canPrestige = unlockedCount >= totalRelics && (state?.shards || 0) >= prestigeShardCost && prestigeRank < 10;
   const claimableSetCount = sets.filter((s) => s.complete && !s.claimed).length;
   const isGrandMaster = unlockedCount >= totalRelics;
   const masteryRank =
-    unlockedCount >= 12
+    prestigeRank > 0
+      ? `SOVEREIGN PRESTIGE ★${prestigeRank}`
+      : unlockedCount >= 12
       ? 'SOVEREIGN GRANDMASTER'
       : unlockedCount >= 8
       ? 'CHAKRA TEMPLE MASTER'
@@ -394,10 +432,13 @@ export function buildAlbumView(state) {
     totalRelics,
     completionPct: Math.round((unlockedCount / totalRelics) * 100),
     shards: state?.shards || 0,
-    forgeCost: RELIC_ALBUM_CONFIG.forgeCost,
+    forgeCost: effectiveForgeCost,
     canForge,
+    prestigeRank,
+    prestigeShardCost,
+    canPrestige,
     claimableSetCount,
-    actionBadgeCount: claimableSetCount + (canForge ? 1 : 0),
+    actionBadgeCount: claimableSetCount + (canForge ? 1 : 0) + (canPrestige ? 1 : 0),
     equippedAura: unlockedAuras.includes(state?.equippedAura) ? state.equippedAura : 'default',
     unlockedAuras,
     unlockedMoves,
@@ -574,17 +615,18 @@ export function recordGuardianPowerUp(state, side = 'left', level = 1, nowDate =
 /**
  * Forges any locked relic using Sacred Shards (100 shards -> guaranteed unlock!).
  */
-export function forgeRelic(state, relicId, nowDate = new Date()) {
+export function forgeRelic(state, relicId, nowDate = new Date(), { forgeCostOverride = null } = {}) {
   const relic = RELIC_BY_ID[relicId];
   if (!relic) return { state, ok: false, error: 'unknown_relic', events: [] };
   if (state.unlocked[relicId]) return { state, ok: false, error: 'already_unlocked', events: [] };
-  if ((state.shards || 0) < RELIC_ALBUM_CONFIG.forgeCost) {
+  const cost = Math.max(50, Math.round(Number(forgeCostOverride) || RELIC_ALBUM_CONFIG.forgeCost));
+  if ((state.shards || 0) < cost) {
     return { state, ok: false, error: 'insufficient_shards', events: [] };
   }
 
   const next = cloneState(state);
   const events = [];
-  next.shards -= RELIC_ALBUM_CONFIG.forgeCost;
+  next.shards -= cost;
   grantRelicOrShards(next, relicId, events, nowDate.toISOString());
 
   for (const set of RELIC_ALBUM_CONFIG.sets) {
@@ -596,6 +638,29 @@ export function forgeRelic(state, relicId, nowDate = new Date()) {
   }
 
   return { state: next, ok: true, events };
+}
+
+/**
+ * Ascends Relic Album Prestige once all 12 relics are unlocked (consumes 400 Sacred Shards).
+ * Gives long-term players a rewarding endgame sink for surplus Sacred Shards.
+ */
+export function ascendAlbumPrestige(state, shardCost = 400) {
+  const totalRelics = RELIC_ALBUM_CONFIG.relics.length;
+  const unlockedCount = RELIC_ALBUM_CONFIG.relics.filter((r) => Boolean(state?.unlocked?.[r.id])).length;
+  if (unlockedCount < totalRelics) {
+    return { state, ok: false, error: 'album_incomplete' };
+  }
+  const currentRank = Number(state?.prestigeRank || 0);
+  if (currentRank >= 10) {
+    return { state, ok: false, error: 'max_prestige' };
+  }
+  if ((state?.shards || 0) < shardCost) {
+    return { state, ok: false, error: 'insufficient_shards' };
+  }
+  const next = cloneState(state);
+  next.shards -= shardCost;
+  next.prestigeRank = currentRank + 1;
+  return { state: next, ok: true, prestigeRank: next.prestigeRank };
 }
 
 /**

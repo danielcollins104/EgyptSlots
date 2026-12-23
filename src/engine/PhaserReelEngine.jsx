@@ -1574,11 +1574,9 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           isTurbo: reel.isTurbo,
           row: slamRow >= 0 ? slamRow : 1,
         });
-        soundEngine.playSpecialTileSlam(reel.colIndex, hitOrder);
         audioManager.spin.onReelStopped(reel.colIndex, { hasSpecial: true, hasSpecialSlam: true, hitOrder });
       } else {
         tactileImpact.onReelStop(reel.colIndex, hasSpecial, { isTurbo: reel.isTurbo });
-        soundEngine.playReelStop(reel.colIndex, hasSpecial);
         audioManager.spin.onReelStopped(reel.colIndex, { hasSpecial, hasSpecialSlam: false, hitOrder: 1 });
       }
       experienceEventManager.emit('exp:reel_stop', {
@@ -1970,7 +1968,6 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       });
 
       tactileImpact.onSlamStop({ isTurbo: true });
-      soundEngine.playSlamStop();
       audioManager.spin.onSlamStop();
 
       if (callbacksRef.current.onSlamStop) {

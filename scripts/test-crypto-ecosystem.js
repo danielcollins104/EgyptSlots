@@ -296,6 +296,32 @@ test('6. MoonPay HMAC-SHA256 signed widget URL + Moonpay-Signature-V2 verificati
   assert.equal(order.embedType, 'moonpay_iframe');
   assert.ok(signMoonPayUrl('https://buy.moonpay.com?apiKey=test', 'sec').includes('&signature='));
 
+  // Hardened overlay signer: signs valid MoonPay SDK URL and rejects tampered origin / apiKey / walletAddress
+  const unsignedOverlayUrl = order.sessionUrl.replace(/&signature=[^&]+$/, '');
+  const overlaySig = f.onOffRamp.signMoonPayOverlayUrl(user(f, u.id), { url: unsignedOverlayUrl, orderId: order.id });
+  assert.ok(overlaySig.signature && overlaySig.signature.length > 20, 'Overlay signer returns base64 HMAC-SHA256 signature');
+  assert.equal(
+    encodeURIComponent(overlaySig.signature),
+    new URL(order.sessionUrl).searchParams.get('signature') ? encodeURIComponent(new URL(order.sessionUrl).searchParams.get('signature')) : '',
+    'Overlay signer matches signMoonPayUrl signature byte-for-byte'
+  );
+  assert.throws(
+    () => f.onOffRamp.signMoonPayOverlayUrl(user(f, u.id), { url: order.sessionUrl, orderId: order.id }),
+    /ALREADY_SIGNED|already contain a signature/i
+  );
+  assert.throws(
+    () => f.onOffRamp.signMoonPayOverlayUrl(user(f, u.id), { url: 'https://evil.example.com?apiKey=pk_test_mp', orderId: order.id }),
+    /not an allowed MoonPay host/i
+  );
+  assert.throws(
+    () => f.onOffRamp.signMoonPayOverlayUrl(user(f, u.id), { url: unsignedOverlayUrl.replace(/walletAddress=[^&]+/, 'walletAddress=0xdeadbeef'), orderId: order.id }),
+    /walletAddress does not match/i
+  );
+  assert.throws(
+    () => f.onOffRamp.signMoonPayOverlayUrl(user(f, u.id), { url: 'https://buy-sandbox.moonpay.com?apiKey=pk_test_other' }),
+    /apiKey does not match/i
+  );
+
   // Amount mismatch webhook -> parked in review, never credited
   const mismatchRaw = JSON.stringify({ id: 'evt_mp_bad', data: { id: 'mp_tx_bad', externalTransactionId: order.id, status: 'completed', baseCurrencyAmount: 10.0 } });
   const res = await f.onOffRamp.handleOnRampWebhook('moonpay', mismatchRaw, { 'moonpay-signature-v2': signMoonPayWebhook(mpWebhookSecret, mismatchRaw) });

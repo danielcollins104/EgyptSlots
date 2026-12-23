@@ -75,6 +75,8 @@ export default function LowBalanceOfferModal({
   onOpenStore,
   onSwitchToGC,
   onClaimDailyBonus,
+  onClaimLast50Boost = null,
+  claimingLast50Boost = false,
   canClaimDaily = false,
   dailyReward = { gc: 2000, sc: 1 },
   claimingDaily = false,
@@ -177,6 +179,30 @@ export default function LowBalanceOfferModal({
               onClick={handleDailyClaim}
             >
               <span>{claimingDaily ? 'CLAIMING...' : 'CLAIM COIN'}</span>
+              <Sparkles size={12} />
+            </button>
+          </div>
+        )}
+
+        {/* Free Safety-Net Boost Banner (when GC <= 50) */}
+        {!isSC && goldCoins <= 50 && onClaimLast50Boost && (
+          <div className="rescue-daily-claim-bar">
+            <div className="daily-claim-left">
+              <Sparkles size={16} className="gift-bounce-icon" />
+              <span className="daily-claim-title">
+                FREE SAFETY-NET BOOST: INSTANT GOLD COINS TO KEEP SPINNING!
+              </span>
+            </div>
+            <button
+              type="button"
+              className="daily-claim-btn"
+              disabled={claimingLast50Boost}
+              onClick={async () => {
+                await onClaimLast50Boost();
+                onClose?.();
+              }}
+            >
+              <span>{claimingLast50Boost ? 'BOOSTING...' : 'CLAIM FREE GC'}</span>
               <Sparkles size={12} />
             </button>
           </div>

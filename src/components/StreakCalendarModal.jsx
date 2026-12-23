@@ -52,7 +52,7 @@ export default function StreakCalendarModal({ streak, onClose }) {
                 ANKH STREAK SHIELDS: {view.shields} / {view.maxShields}
               </strong>
               <span>
-                Automatically saves your streak if you miss 1 day — earn bonus shields on Day 3 &amp; Day 7!
+                48h Solar Grace + Ankh Shields protect your streak automatically — missing a few days only steps back 1 day, never a harsh reset!
               </span>
             </div>
           </div>
@@ -62,6 +62,12 @@ export default function StreakCalendarModal({ streak, onClose }) {
           <div className="streak-shield-saved-banner">
             🛡️ <strong>ANKH SHIELD ACTIVATED!</strong> Your streak survived a missed day — claim today&apos;s
             milestone to keep climbing!
+          </div>
+        )}
+
+        {view.gentleStepBackBanner && (
+          <div className="streak-shield-saved-banner">
+            🌅 <strong>WELCOME BACK, PHARAOH!</strong> Your progress stayed protected with a gentle 1-day step-back instead of resetting to Day 1!
           </div>
         )}
 

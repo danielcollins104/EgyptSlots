@@ -1,13 +1,5 @@
-import React, { memo, useState, useEffect, useRef } from 'react';
-import { BONUS_JACKPOT_TIERS } from '../config/slotConfig';
-import { smoothPerformance } from '../plugins/smoothPerformancePlugin';
-
-const DEFAULT_TIERS = [
-  { id: 'mini', label: 'MINI', baseMultiplier: 20, color: '#10b981', gemHighlight: '#6ee7b7' },
-  { id: 'minor', label: 'MINOR', baseMultiplier: 50, color: '#38bdf8', gemHighlight: '#bae6fd' },
-  { id: 'major', label: 'MAJOR', baseMultiplier: 150, color: '#c084fc', gemHighlight: '#f3e8ff' },
-  { id: 'grand', label: 'GRAND', baseMultiplier: 500, color: '#f43f5e', gemHighlight: '#fecdd3' },
-];
+import React, { memo } from 'react';
+import { JACKPOT_TIERS, getTierSeedUnits } from '../config/jackpotConfig';
 
 const SC_FORMATTER = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
@@ -16,84 +8,86 @@ const SC_FORMATTER = new Intl.NumberFormat('en-US', {
 const GC_FORMATTER = new Intl.NumberFormat('en-US');
 
 /**
- * 2026 Progressive Jackpot Display Marquee:
- * Pauses DOM micro-tick updates during active reel spins (`isSpinning`) and uses
- * tabular numeric alignment + pre-built Intl.NumberFormat instances so ticking digits
- * NEVER cause layout reflows or locale-option GC churn!
+ * Server-Authoritative 4-Tier Jackpot Display Marquee (`JackpotMarqueeBar`):
+ * - Fixed tiers (MINI 20x, MINOR 50x) display exact bet-scaled values (`currentBet * baseMultiplier`).
+ * - Progressive tiers (MAJOR, GRAND) display exact server-synced pool balances from `/api/jackpots/state`
+ *   and live `spin.jackpotPools` responses — ZERO fabricated client-side ticks!
+ * - Clicking the marquee opens the transparent Jackpots & Rules disclosure panel.
  */
 const JackpotMarqueeBar = memo(function JackpotMarqueeBar({
   currencyMode = 'GC',
-  currentBet = 15,
+  currentBet = 375,
   isSpinning = false,
   hasWin = false,
+  livePools = null,
+  activeJackpotTier = null,
+  onOpenRules = null,
 }) {
-  const [ticks, setTicks] = useState({
-    mini: 0,
-    minor: 0,
-    major: 0,
-    grand: 0,
-  });
-  const isSpinningRef = useRef(isSpinning);
-  isSpinningRef.current = isSpinning;
+  const poolById = new Map(
+    Array.isArray(livePools) ? livePools.map((p) => [p.id, p]) : []
+  );
 
-  useEffect(() => {
-    const tier = smoothPerformance.getTier();
-    if (tier === 'lite') return undefined;
-    const intervalMs = tier === 'balanced' ? 1100 : 650;
-
-    const timer = setInterval(() => {
-      if (
-        isSpinningRef.current ||
-        smoothPerformance.getTier() === 'lite' ||
-        (typeof document !== 'undefined' && document.hidden)
-      ) {
-        return;
-      }
-      setTicks((prev) => ({
-        mini: prev.mini + 0.02,
-        minor: prev.minor + 0.045,
-        major: prev.major + 0.1,
-        grand: prev.grand + 0.28,
-      }));
-    }, intervalMs);
-    return () => clearInterval(timer);
-  }, []);
-
-  const tiers = BONUS_JACKPOT_TIERS || DEFAULT_TIERS;
-
-  const formatJackpotValue = (baseMult, tickAdd) => {
-    if (currencyMode === 'SC') {
-      const val = currentBet * baseMult + tickAdd;
-      return `$${SC_FORMATTER.format(val)}`;
+  const formatAmount = (tier) => {
+    const live = poolById.get(tier.id);
+    if (tier.type === 'fixed') {
+      const val = currentBet * tier.baseMultiplier;
+      return currencyMode === 'SC'
+        ? `$${SC_FORMATTER.format(val)}`
+        : `${GC_FORMATTER.format(Math.round(val))} GC`;
     }
-    const val = Math.round(currentBet * baseMult + tickAdd * 100);
-    return `${GC_FORMATTER.format(val)} GC`;
+    // Progressive tier: always authoritative server value (or exact official seed before first fetch)
+    let amount = live?.currentAmount;
+    if (!Number.isFinite(amount)) {
+      const seedUnits = getTierSeedUnits(tier, currencyMode);
+      amount = currencyMode === 'SC' ? seedUnits / 100 : seedUnits;
+    }
+    return currencyMode === 'SC'
+      ? `$${SC_FORMATTER.format(amount)}`
+      : `${GC_FORMATTER.format(Math.round(amount))} GC`;
   };
 
   return (
-    <div className={`jackpot-marquee-bar ${isSpinning ? 'spinning' : ''} ${hasWin ? 'winning' : ''}`}>
+    <div
+      className={`jackpot-marquee-bar ${isSpinning ? 'spinning' : ''} ${hasWin ? 'winning' : ''} ${activeJackpotTier ? 'jackpot-hit-active' : ''}`}
+      onClick={onOpenRules || undefined}
+      role={onOpenRules ? 'button' : undefined}
+      tabIndex={onOpenRules ? 0 : undefined}
+      onKeyDown={
+        onOpenRules
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onOpenRules();
+              }
+            }
+          : undefined
+      }
+      title="Tap to view transparent Jackpot odds, progressive rules & recent verified winners"
+      style={onOpenRules ? { cursor: 'pointer' } : undefined}
+    >
       <div className="jackpot-marquee-glass-back" />
       <div className="jackpot-marquee-items">
-        {tiers.map((tier) => {
-          const tickVal = ticks[tier.id] || 0;
-          const cleanName = tier.label
-            .replace(' RUBY CROWN', '')
-            .replace(' AMETHYST', '')
-            .replace(' SAPPHIRE', '')
-            .replace(' EMERALD', '');
+        {JACKPOT_TIERS.map((tier) => {
+          const isHit = activeJackpotTier === tier.id;
+          const badge = tier.type === 'progressive' ? 'PROG' : `${tier.baseMultiplier}×`;
           return (
             <div
               key={tier.id}
-              className={`jackpot-tier-card tier-${tier.id}`}
+              className={`jackpot-tier-card tier-${tier.id} ${isHit ? 'tier-hit-pulse' : ''}`}
               style={{ '--tier-color': tier.color, '--tier-highlight': tier.gemHighlight }}
             >
               <div className="jackpot-gem-crest">
                 <span className="gem-dot" />
               </div>
               <div className="jackpot-content">
-                <span className="jackpot-tier-name">{cleanName}</span>
+                <span className="jackpot-tier-name">
+                  {tier.name}{' '}
+                  <small style={{ opacity: 0.72, fontSize: '0.68em', letterSpacing: '0.04em' }}>
+                    {badge}
+                  </small>
+                </span>
                 <span className="jackpot-tier-amount" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                  {formatJackpotValue(tier.baseMultiplier, tickVal)}
+                  {formatAmount(tier)}
                 </span>
               </div>
               <div className="jackpot-shimmer-sweep" />

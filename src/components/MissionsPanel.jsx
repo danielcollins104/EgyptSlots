@@ -23,8 +23,8 @@ const AURA_LABELS = {
  * MissionsPanel — 4-Tab Royal Trials, Weekly Grand Decrees & Pharaoh's Royal Pass Hub.
  * Touch-ergonomic (48px+ targets), responsive on Desktop, iOS & Android.
  */
-export default function MissionsPanel({ api, onClose = null }) {
-  const [tab, setTab] = useState('daily'); // 'daily' | 'story' | 'weekly' | 'pass'
+export default function MissionsPanel({ api, vipProg = null, onClose = null }) {
+  const [tab, setTab] = useState('daily'); // 'daily' | 'story' | 'weekly' | 'pass' | 'dynasty'
   if (!api) return null;
   const {
     view,
@@ -35,6 +35,8 @@ export default function MissionsPanel({ api, onClose = null }) {
     claimPassTier,
     upgradeRoyalPass,
     buyAnkhShield,
+    unlockCosmetic,
+    claimOverflowChest,
     claiming,
     statusMessage,
     comebackDue,
@@ -62,10 +64,11 @@ export default function MissionsPanel({ api, onClose = null }) {
     0
   );
   const weeklyReadyCount = (view.weekly || []).filter((w) => w.claimable).length;
-  const passReadyCount = (royalPass.tiers || []).reduce(
-    (sum, t) => sum + (t.freeClaimable ? 1 : 0) + (t.premiumClaimable ? 1 : 0),
-    0
-  );
+  const passReadyCount =
+    (royalPass.tiers || []).reduce(
+      (sum, t) => sum + (t.freeClaimable ? 1 : 0) + (t.premiumClaimable ? 1 : 0),
+      0
+    ) + Number(royalPass.overflowClaimable || 0);
 
   const rewardPills = (r) => {
     if (!r) return null;
@@ -487,7 +490,56 @@ export default function MissionsPanel({ api, onClose = null }) {
           </div>
         </div>
 
-        {/* 10-Tier Free + Premium Track */}
+        {/* Repeatable Seasonal Overflow Chests (After Tier 15) */}
+        {(royalPass.currentTier >= royalPass.maxTier || (royalPass.overflowClaimable || 0) > 0) && (
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 11,
+              marginBottom: 10,
+              background: 'linear-gradient(135deg, rgba(16,185,129,0.16), rgba(251,191,36,0.14))',
+              border: `1px solid ${(royalPass.overflowClaimable || 0) > 0 ? GOLD : EMERALD}`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+            }}
+          >
+            <div>
+              <div style={{ color: GOLD, fontWeight: 900, fontSize: 12 }}>
+                🎁 SEASONAL OVERFLOW CHESTS ({royalPass.overflowClaimed || 0} Claimed)
+              </div>
+              <div style={{ color: '#cbd5e1', fontSize: 10.5, marginTop: 2 }}>
+                Every +{(royalPass.overflowXpStep || 2000).toLocaleString()} XP past Tier {royalPass.maxTier} earns{' '}
+                <strong>+{(royalPass.overflowReward?.gc || 6000).toLocaleString()} GC</strong> &amp;{' '}
+                <strong>+{royalPass.overflowReward?.shards || 45} Shards</strong>!
+              </div>
+            </div>
+            {(royalPass.overflowClaimable || 0) > 0 && claimOverflowChest && (
+              <button
+                type="button"
+                disabled={claiming}
+                onClick={claimOverflowChest}
+                style={{
+                  minHeight: 42,
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: GOLD,
+                  color: '#231a05',
+                  fontWeight: 900,
+                  fontSize: 11,
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                CLAIM ({royalPass.overflowClaimable})
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* 15-Tier Free + Premium Track */}
         {(royalPass.tiers || []).map((t) => (
           <div
             key={t.tier}
@@ -590,6 +642,139 @@ export default function MissionsPanel({ api, onClose = null }) {
     );
   };
 
+  const renderDynastyTab = () => {
+    const dynasty = view.dynasty || { currentTier: null, tiers: [], cosmetics: [], relicPrestigeRank: 0 };
+    const curLevel = Number(vipProg?.level || dynasty.currentTier?.minLevel || 1);
+    const curTier =
+      (dynasty.tiers || []).slice().reverse().find((t) => curLevel >= t.minLevel) ||
+      dynasty.currentTier ||
+      { tier: 1, name: 'BRONZE INITIATE', dailyGcMultiplier: 1.0, passXpBonusPct: 0, safetyNetBoostGc: 500, relicForgeCost: 100 };
+
+    return (
+      <div>
+        {/* Active Dynasty Tier Summary */}
+        <div
+          style={{
+            padding: '11px 12px',
+            borderRadius: 12,
+            marginBottom: 10,
+            background: 'linear-gradient(135deg, rgba(251,191,36,0.16), rgba(16,185,129,0.14))',
+            border: `1px solid ${curTier.accent || GOLD}`,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div>
+              <div style={{ color: curTier.accent || GOLD, fontWeight: 900, fontSize: 13 }}>
+                {curTier.badgeIcon || '👑'} TIER {curTier.tier} • {curTier.name} (LV.{curLevel})
+              </div>
+              <div style={{ color: '#e2d9f3', fontSize: 10.5, marginTop: 2 }}>
+                Daily Claim: <strong>{curTier.dailyGcMultiplier}× GC</strong> • Pass XP: <strong>+{curTier.passXpBonusPct}%</strong> • Safety Net: <strong>+{curTier.safetyNetBoostGc} GC</strong> • Forge: <strong>{curTier.relicForgeCost} Shards</strong>
+              </div>
+            </div>
+            {dynasty.relicPrestigeRank > 0 && (
+              <span style={{ color: GOLD, fontWeight: 900, fontSize: 12 }}>★{dynasty.relicPrestigeRank}</span>
+            )}
+          </div>
+          {vipProg && (
+            <div style={{ marginTop: 7 }}>
+              <div style={{ height: 6, borderRadius: 4, background: 'rgba(0,0,0,0.45)', overflow: 'hidden' }}>
+                <div style={{ width: `${vipProg.progressPct || 0}%`, height: '100%', background: curTier.accent || GOLD }} />
+              </div>
+              <div style={{ color: '#bfb5d6', fontSize: 10, marginTop: 3 }}>
+                {Number(vipProg.xp || 0).toLocaleString()} XP • {vipProg.progressPct || 0}% to Lv.{curLevel + 1}
+                {vipProg.nextTierName ? ` • Next Tier: ${vipProg.nextTierName} (Lv.${vipProg.nextTierMinLevel})` : ' • MAX DYNASTY TIER'}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Optional Royal Cosmetic Boutique (GC-Only, Zero Pay-to-Win) */}
+        <div style={{ color: GOLD, fontWeight: 900, fontSize: 12, marginBottom: 6, letterSpacing: 0.5 }}>
+          ✨ ROYAL COSMETIC BOUTIQUE (GC ONLY • PURE PRESTIGE)
+        </div>
+        {(dynasty.cosmetics || []).map((c) => {
+          const unlockedByTier = curTier.tier >= c.minDynastyTier;
+          return (
+            <div
+              key={c.id}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                padding: '8px 10px',
+                borderRadius: 10,
+                marginBottom: 6,
+                background: c.owned ? 'rgba(16,185,129,0.10)' : 'rgba(255,255,255,0.03)',
+                border: `1px solid ${c.owned ? EMERALD : unlockedByTier ? 'rgba(255,210,74,0.35)' : 'rgba(255,255,255,0.10)'}`,
+                opacity: c.owned || unlockedByTier ? 1 : 0.65,
+              }}
+            >
+              <div style={{ flex: 1 }}>
+                <div style={{ color: c.owned ? EMERALD : '#fff3c4', fontWeight: 800, fontSize: 12 }}>
+                  {c.icon} {c.name} <span style={{ fontSize: 10, color: '#94a3b8' }}>• Tier {c.minDynastyTier}+</span>
+                </div>
+                <div style={{ color: '#c9bfa8', fontSize: 10.5 }}>{c.desc}</div>
+              </div>
+              {c.owned ? (
+                <span style={{ color: EMERALD, fontWeight: 900, fontSize: 11 }}>✓ OWNED</span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={claiming || !unlockedByTier || !unlockCosmetic}
+                  onClick={() => unlockCosmetic?.(c.id)}
+                  style={{
+                    minHeight: 38,
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: unlockedByTier ? 'linear-gradient(180deg, #ffe08a, #d4a017)' : 'rgba(255,255,255,0.08)',
+                    color: unlockedByTier ? '#231a05' : '#94a3b8',
+                    fontWeight: 900,
+                    fontSize: 10.5,
+                    cursor: unlockedByTier ? 'pointer' : 'not-allowed',
+                    flexShrink: 0,
+                  }}
+                >
+                  {unlockedByTier ? `${c.costGc.toLocaleString()} GC` : `🔒 T${c.minDynastyTier}`}
+                </button>
+              )}
+            </div>
+          );
+        })}
+
+        {/* 7-Tier Dynasty Roadmap */}
+        <div style={{ color: CYAN, fontWeight: 900, fontSize: 12, margin: '10px 0 6px', letterSpacing: 0.5 }}>
+          🏛️ 7-TIER DYNASTY PROGRESSION ROADMAP
+        </div>
+        {(dynasty.tiers || []).map((t) => {
+          const reached = curLevel >= t.minLevel;
+          return (
+            <div
+              key={t.id}
+              style={{
+                padding: '7px 10px',
+                borderRadius: 9,
+                marginBottom: 5,
+                border: `1px solid ${reached ? t.accent : 'rgba(255,255,255,0.1)'}`,
+                background: reached ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.22)',
+                opacity: reached ? 1 : 0.72,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, fontWeight: 800, color: t.accent }}>
+                <span>{t.badgeIcon} T{t.tier} {t.name} (Lv.{t.minLevel}+)</span>
+                <span>{t.dailyGcMultiplier}× Daily • +{t.passXpBonusPct}% XP</span>
+              </div>
+              <div style={{ color: '#cbd5e1', fontSize: 10, marginTop: 2 }}>
+                Unlocks: {(t.unlockableFeatures || []).join(' • ')}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   const tabBtn = (id, label, count) => {
     const active = tab === id;
     return (
@@ -685,11 +870,12 @@ export default function MissionsPanel({ api, onClose = null }) {
       </div>
 
       {/* Navigation Tabs */}
-      <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+      <div style={{ display: 'flex', gap: 5, marginBottom: 10 }}>
         {tabBtn('daily', '📜 DAILY', dailyReadyCount)}
         {tabBtn('story', '⚔️ TRIALS', storyReadyCount)}
         {tabBtn('weekly', '🏆 WEEKLY', weeklyReadyCount)}
         {tabBtn('pass', '👑 PASS', passReadyCount)}
+        {tabBtn('dynasty', '💎 DYNASTY', 0)}
       </div>
 
       {comebackDue && (
@@ -754,6 +940,7 @@ export default function MissionsPanel({ api, onClose = null }) {
         {tab === 'story' && renderStoryTab()}
         {tab === 'weekly' && renderWeeklyTab()}
         {tab === 'pass' && renderRoyalPassTab()}
+        {tab === 'dynasty' && renderDynastyTab()}
       </div>
     </div>
   );

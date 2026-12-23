@@ -7,6 +7,12 @@ import {
   STORY_QUESTLINES,
   WEEKLY_GRAND_DECREES,
 } from './missions.js';
+import {
+  COSMETIC_BOUTIQUE_CATALOG,
+  DYNASTY_TIERS,
+  RELIC_PRESTIGE_CONFIG,
+  SEASON_OVERFLOW_CONFIG,
+} from '../config/economyConfig.js';
 
 function emptyView(entertainmentOnly = true) {
   return {
@@ -80,6 +86,10 @@ function emptyView(entertainmentOnly = true) {
       maxAnkhShields: ROYAL_PASS_CONFIG.maxAnkhShields,
       totalHardClears: 0,
       unlockedAuras: [],
+      overflowClaimed: 0,
+      overflowClaimable: 0,
+      overflowXpStep: SEASON_OVERFLOW_CONFIG.xpPerOverflowChest,
+      overflowReward: SEASON_OVERFLOW_CONFIG.overflowReward,
       tiers: ROYAL_PASS_CONFIG.tiers.map((t) => ({
         ...t,
         unlocked: false,
@@ -87,6 +97,17 @@ function emptyView(entertainmentOnly = true) {
         freeClaimable: false,
         premiumClaimed: false,
         premiumClaimable: false,
+      })),
+    },
+    dynasty: {
+      currentTier: DYNASTY_TIERS[0],
+      tiers: DYNASTY_TIERS,
+      relicPrestigeRank: 0,
+      relicPrestigeConfig: RELIC_PRESTIGE_CONFIG,
+      cosmetics: COSMETIC_BOUTIQUE_CATALOG.map((c) => ({
+        ...c,
+        owned: false,
+        tierUnlocked: c.minDynastyTier <= 1,
       })),
     },
     claimableCount: 0,
@@ -237,6 +258,93 @@ export function useMissions({
     }
   }, [claiming]);
 
+  const unlockCosmetic = useCallback(async (cosmeticId) => {
+    if (!api.hasSession()) {
+      onAuthRequiredRef.current?.();
+      return { error: 'auth_required' };
+    }
+    if (claiming) return { error: 'busy' };
+    setClaiming(true);
+    setStatusMessage(null);
+    try {
+      const res = await api.unlockCosmetic(cosmeticId);
+      if (res?.view) setView(res.view);
+      try { soundEngine.playWinCelebration?.('super'); } catch {}
+      onAwardRef.current?.({
+        gc: 0,
+        sc: 0,
+        aura: res.cosmetic?.auraId || null,
+        balance: res.balance,
+        label: `COSMETIC UNLOCKED: ${res.cosmetic?.name || cosmeticId}`,
+      });
+      setStatusMessage(`✨ Unlocked ${res.cosmetic?.name || 'Royal Cosmetic'}!`);
+      return res;
+    } catch (e) {
+      setStatusMessage(e?.message || 'Unable to unlock cosmetic.');
+      return { error: e?.code || 'cosmetic_failed', message: e?.message };
+    } finally {
+      setClaiming(false);
+    }
+  }, [claiming]);
+
+  const ascendRelicPrestige = useCallback(async () => {
+    if (!api.hasSession()) {
+      onAuthRequiredRef.current?.();
+      return { error: 'auth_required' };
+    }
+    if (claiming) return { error: 'busy' };
+    setClaiming(true);
+    setStatusMessage(null);
+    try {
+      const res = await api.ascendRelicPrestige();
+      if (res?.view) setView(res.view);
+      try { soundEngine.playWinCelebration?.('super'); } catch {}
+      onAwardRef.current?.({
+        gc: 0,
+        sc: 0,
+        passXp: res.rewardPassXp || 0,
+        balance: res.balance,
+        label: `RELIC PRESTIGE ★${res.prestigeRank} ASCENDED`,
+      });
+      setStatusMessage(`👑 Ascended to Relic Prestige ★${res.prestigeRank}! (+${res.rewardPassXp} Pass XP)`);
+      return res;
+    } catch (e) {
+      setStatusMessage(e?.message || 'Unable to ascend Relic Prestige.');
+      return { error: e?.code || 'prestige_failed', message: e?.message };
+    } finally {
+      setClaiming(false);
+    }
+  }, [claiming]);
+
+  const claimOverflowChest = useCallback(async () => {
+    if (!api.hasSession()) {
+      onAuthRequiredRef.current?.();
+      return { error: 'auth_required' };
+    }
+    if (claiming) return { error: 'busy' };
+    setClaiming(true);
+    setStatusMessage(null);
+    try {
+      const res = await api.claimOverflowChest();
+      if (res?.view) setView(res.view);
+      try { soundEngine.playWinCelebration?.('super'); } catch {}
+      onAwardRef.current?.({
+        gc: res.reward?.gc || 0,
+        sc: 0,
+        shards: res.reward?.shards || 0,
+        balance: res.balance,
+        label: 'SEASON OVERFLOW CHEST CLAIMED',
+      });
+      setStatusMessage(`🎁 Overflow Chest #${res.claimIndex} claimed: +${(res.reward?.gc || 0).toLocaleString()} GC & +${res.reward?.shards || 0} Shards!`);
+      return res;
+    } catch (e) {
+      setStatusMessage(e?.message || 'Unable to claim Overflow Chest.');
+      return { error: e?.code || 'overflow_failed', message: e?.message };
+    } finally {
+      setClaiming(false);
+    }
+  }, [claiming]);
+
   const dismissComeback = useCallback(() => setComebackDue(false), []);
   const clearStatus = useCallback(() => setStatusMessage(null), []);
   const config = useMemo(() => MISSIONS_CONFIG, []);
@@ -253,6 +361,9 @@ export function useMissions({
     claimPassTier,
     upgradeRoyalPass,
     buyAnkhShield,
+    unlockCosmetic,
+    ascendRelicPrestige,
+    claimOverflowChest,
     claiming,
     statusMessage,
     clearStatus,

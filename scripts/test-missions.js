@@ -104,9 +104,11 @@ t('trio requires all missions claimed', () => {
 
 t('trio awards after all missions claimed', () => {
   let { state } = loadMissionsState('u10', memStorage());
-  for (let i = 0; i < 50; i++) state = recordSpin(state, { mode: 'GC', winAmount: 20, betAmount: 1, bonusTriggered: i < 2 }).state;
+  for (let i = 0; i < 50; i++) {
+    state = recordSpin(state, { mode: 'GC', winAmount: 20, betAmount: 1, bonusTriggered: i < 2, winStreak: i + 1 }).state;
+  }
   state = recordSpin(state, { mode: 'SC' }).state;
-  for (const id of ['spin_50', 'bonus_2', 'bigwin_1', 'both_modes']) {
+  for (const id of ['spin_50', 'hot_roll', 'bonus_2', 'bigwin_1', 'both_modes']) {
     const res = claimMission(state, id);
     assert.equal(res.error, undefined, id);
     state = res.state;

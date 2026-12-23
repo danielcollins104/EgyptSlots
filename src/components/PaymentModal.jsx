@@ -957,7 +957,7 @@ export default function PaymentModal({
                       shortLabel: 'Card → Crypto',
                       badge: 'INSTANT',
                       bonusScPct: 0,
-                      subtitle: 'Visa / Mastercard / Apple Pay via Topper or MoonPay',
+                      subtitle: 'Visa / Mastercard / Apple Pay via Topper or Guardarian',
                     }].map((rail) => {
                       const isActive = activePaymentRail === rail.id;
                       return (
@@ -1005,7 +1005,7 @@ export default function PaymentModal({
                   )}
 
                                     {/* ==========================================================
-                      RAIL 1: CARD → CRYPTO ON-RAMP (Topper / MoonPay / Guardarian)
+                      RAIL 1: CARD → CRYPTO ON-RAMP (Topper / Guardarian)
                       Card payments arrive as crypto in our self-custody wallet — no
                       card data ever touches this app (out of PCI scope by design).
                       Direct Skrill card gateway slot is registered & disabled in

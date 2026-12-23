@@ -17,21 +17,30 @@
 export const ROYAL_PASS_CONFIG = {
   seasonId: 'season_1_pharaohs_awakening',
   seasonName: "PHARAOH'S AWAKENING — SEASON I",
+  seasonLengthDays: 30,
   premiumCostGc: 15000,
   ankhShieldCostGc: 2500,
   maxAnkhShields: 10,
   startingAnkhShields: 2,
+  // 15-Tier 30-Day Seasonal Track (100 XP -> 18,000 XP) calibrated via Monte Carlo simulation
+  // so Casuals reach Tiers 7-10, Regulars complete Tier 15 around Day 24-28, and Frequent
+  // players unlock repeatable Seasonal Overflow Chests after Tier 15!
   tiers: [
-    { tier: 1,  xpRequired: 100,  free: { gc: 1500, shards: 15, shields: 0 }, premium: { gc: 4000,  shards: 30, shields: 1, aura: null } },
-    { tier: 2,  xpRequired: 250,  free: { gc: 2000, shards: 20, shields: 0 }, premium: { gc: 5500,  shards: 35, shields: 0, aura: null } },
-    { tier: 3,  xpRequired: 450,  free: { gc: 2500, shards: 20, shields: 1 }, premium: { gc: 7000,  shards: 45, shields: 1, aura: 'sovereign_obsidian' } },
-    { tier: 4,  xpRequired: 700,  free: { gc: 3000, shards: 25, shields: 0 }, premium: { gc: 8500,  shards: 50, shields: 1, aura: null } },
-    { tier: 5,  xpRequired: 1000, free: { gc: 4000, shards: 30, shields: 1 }, premium: { gc: 12000, shards: 65, shields: 1, aura: 'pharaoh_solar_crown' } },
-    { tier: 6,  xpRequired: 1300, free: { gc: 4500, shards: 35, shields: 0 }, premium: { gc: 14000, shards: 75, shields: 1, aura: null } },
-    { tier: 7,  xpRequired: 1650, free: { gc: 5500, shards: 40, shields: 1 }, premium: { gc: 16000, shards: 85, shields: 1, aura: null } },
-    { tier: 8,  xpRequired: 2000, free: { gc: 7000, shards: 50, shields: 0 }, premium: { gc: 20000, shards: 100, shields: 2, aura: null } },
-    { tier: 9,  xpRequired: 2300, free: { gc: 8500, shards: 60, shields: 1 }, premium: { gc: 25000, shards: 120, shields: 2, aura: null } },
-    { tier: 10, xpRequired: 2600, free: { gc: 12000, shards: 100, shields: 1 }, premium: { gc: 40000, shards: 200, shields: 3, aura: 'celestial_eclipse' } },
+    { tier: 1,  xpRequired: 100,   free: { gc: 1500, shards: 15, shields: 0 }, premium: { gc: 4000, shards: 30,  shields: 1, aura: null } },
+    { tier: 2,  xpRequired: 400,   free: { gc: 1500, shards: 20, shields: 0 }, premium: { gc: 2000, shards: 35,  shields: 0, aura: null } },
+    { tier: 3,  xpRequired: 900,   free: { gc: 1800, shards: 25, shields: 1 }, premium: { gc: 2000, shards: 45,  shields: 1, aura: 'sovereign_obsidian' } },
+    { tier: 4,  xpRequired: 1600,  free: { gc: 2000, shards: 25, shields: 0 }, premium: { gc: 2000, shards: 50,  shields: 0, aura: null } },
+    { tier: 5,  xpRequired: 2500,  free: { gc: 2200, shards: 30, shields: 1 }, premium: { gc: 2500, shards: 60,  shields: 1, aura: 'pharaoh_solar_crown' } },
+    { tier: 6,  xpRequired: 3600,  free: { gc: 2400, shards: 35, shields: 0 }, premium: { gc: 2500, shards: 65,  shields: 0, aura: null } },
+    { tier: 7,  xpRequired: 4900,  free: { gc: 2500, shards: 40, shields: 1 }, premium: { gc: 2500, shards: 75,  shields: 1, aura: null } },
+    { tier: 8,  xpRequired: 6300,  free: { gc: 2600, shards: 45, shields: 0 }, premium: { gc: 2500, shards: 80,  shields: 0, aura: null } },
+    { tier: 9,  xpRequired: 7800,  free: { gc: 2800, shards: 50, shields: 1 }, premium: { gc: 2500, shards: 90,  shields: 1, aura: null } },
+    { tier: 10, xpRequired: 9400,  free: { gc: 3000, shards: 55, shields: 0 }, premium: { gc: 2500, shards: 100, shields: 1, aura: 'solar_horizon' } },
+    { tier: 11, xpRequired: 11000, free: { gc: 3200, shards: 60, shields: 1 }, premium: { gc: 2500, shards: 110, shields: 0, aura: null } },
+    { tier: 12, xpRequired: 12700, free: { gc: 3400, shards: 65, shields: 0 }, premium: { gc: 2500, shards: 120, shields: 1, aura: null } },
+    { tier: 13, xpRequired: 14400, free: { gc: 3600, shards: 70, shields: 1 }, premium: { gc: 2500, shards: 130, shields: 0, aura: null } },
+    { tier: 14, xpRequired: 16200, free: { gc: 3800, shards: 80, shields: 0 }, premium: { gc: 2500, shards: 150, shields: 1, aura: null } },
+    { tier: 15, xpRequired: 18000, free: { gc: 4500, shards: 120, shields: 1 }, premium: { gc: 4000, shards: 220, shields: 2, aura: 'celestial_eclipse' } },
   ],
 };
 
@@ -49,7 +58,7 @@ export const STORY_QUESTLINES = [
         desc: 'Awaken Anubis from Dormant Stone (Stage 0 → 1+)',
         metric: 'anubisAwakened',
         target: 1,
-        reward: { gc: 3500, shards: 25, passXp: 120, shields: 0 },
+        reward: { gc: 3000, shards: 25, passXp: 140, shields: 0 },
       },
       {
         step: 2,
@@ -58,7 +67,7 @@ export const STORY_QUESTLINES = [
         desc: 'Land 5 Expanding Anubis Wild columns on the reels',
         metric: 'expandingWilds',
         target: 5,
-        reward: { gc: 8500, shards: 50, passXp: 210, shields: 1 },
+        reward: { gc: 6000, shards: 50, passXp: 240, shields: 1 },
       },
       {
         step: 3,
@@ -67,7 +76,7 @@ export const STORY_QUESTLINES = [
         desc: 'Score 2 single-spin or cascade wins of 25× your bet or higher',
         metric: 'wins25x',
         target: 2,
-        reward: { gc: 20000, shards: 95, passXp: 360, shields: 1 },
+        reward: { gc: 10000, shards: 95, passXp: 400, shields: 1 },
       },
     ],
   },
@@ -84,7 +93,7 @@ export const STORY_QUESTLINES = [
         desc: 'Awaken Bastet from Dormant Stone (Stage 0 → 1+)',
         metric: 'bastetAwakened',
         target: 1,
-        reward: { gc: 3500, shards: 25, passXp: 120, shields: 0 },
+        reward: { gc: 3000, shards: 25, passXp: 140, shields: 0 },
       },
       {
         step: 2,
@@ -93,7 +102,7 @@ export const STORY_QUESTLINES = [
         desc: 'Hit a 3-in-a-row Hot-Roll Win Streak 3 times',
         metric: 'streaks3xCount',
         target: 3,
-        reward: { gc: 9500, shards: 55, passXp: 230, shields: 1 },
+        reward: { gc: 6500, shards: 55, passXp: 260, shields: 1 },
       },
       {
         step: 3,
@@ -102,7 +111,7 @@ export const STORY_QUESTLINES = [
         desc: 'Defeat Wave 3 (or Wave 4 Apex Overdrive) in Celestial Overload twice',
         metric: 'overloadBossClears',
         target: 2,
-        reward: { gc: 24000, shards: 110, passXp: 380, shields: 2 },
+        reward: { gc: 12000, shards: 110, passXp: 420, shields: 2 },
       },
     ],
   },
@@ -119,7 +128,7 @@ export const STORY_QUESTLINES = [
         desc: 'Claim 6 Daily Decree tiers across your sessions',
         metric: 'dailyTiersClaimed',
         target: 6,
-        reward: { gc: 6500, shards: 45, passXp: 180, shields: 1 },
+        reward: { gc: 5000, shards: 45, passXp: 200, shields: 1 },
       },
       {
         step: 2,
@@ -128,7 +137,7 @@ export const STORY_QUESTLINES = [
         desc: 'Clear 3 Hard-Mode Bonus Chambers (Vault Floor 2+, 6-Orb Stone Shatter, Storm Gate 5+, Inner Ring, or Boss Wave 4)',
         metric: 'hardBonusClears',
         target: 3,
-        reward: { gc: 16000, shards: 80, passXp: 300, shields: 1 },
+        reward: { gc: 10000, shards: 80, passXp: 340, shields: 1 },
       },
       {
         step: 3,
@@ -137,7 +146,7 @@ export const STORY_QUESTLINES = [
         desc: 'Complete 2 Sovereign Feats (Clear Vault Floor 3, Ascension Gate 6+, OR 50×+ Ultra Win)',
         metric: 'sovereignFeats',
         target: 2,
-        reward: { gc: 40000, shards: 180, passXp: 520, shields: 2 },
+        reward: { gc: 18000, shards: 180, passXp: 560, shields: 2 },
       },
     ],
   },
@@ -145,28 +154,36 @@ export const STORY_QUESTLINES = [
 
 export const WEEKLY_GRAND_DECREES = [
   {
+    id: 'weekly_spins_250',
+    title: 'TEMPLE PILGRIMAGE',
+    desc: 'Complete 250 spins during this 7-day cycle (Casual-friendly milestone!)',
+    metric: 'weeklySpins',
+    target: 250,
+    reward: { gc: 8000, sc: 0, shards: 55, passXp: 220, shields: 1 },
+  },
+  {
     id: 'weekly_spins_750',
     title: 'GRAND MARATHON',
-    desc: 'Complete 1,000 spins during this 7-day cycle',
+    desc: 'Complete 750 spins during this 7-day cycle',
     metric: 'weeklySpins',
-    target: 1000,
-    reward: { gc: 24000, sc: 0, shards: 100, passXp: 380, shields: 1 },
+    target: 750,
+    reward: { gc: 16000, sc: 0, shards: 100, passXp: 380, shields: 1 },
   },
   {
     id: 'weekly_bonuses_10',
     title: 'CHAMBER WARLORD',
-    desc: 'Trigger or clear 15 Bonus Chambers this week',
+    desc: 'Trigger or clear 10 Bonus Chambers this week',
     metric: 'weeklyBonuses',
-    target: 15,
-    reward: { gc: 30000, sc: 0, shards: 125, passXp: 420, shields: 2 },
+    target: 10,
+    reward: { gc: 20000, sc: 0, shards: 125, passXp: 420, shields: 2 },
   },
   {
     id: 'weekly_hard_3',
     title: 'APEX SOVEREIGN TRIAL',
-    desc: 'Beat 5 Hard-Mode Bonus Chambers OR land 50×+ Ultra Wins',
+    desc: 'Beat 3 Hard-Mode Bonus Chambers OR land 50×+ Ultra Wins',
     metric: 'weeklyApexFeats',
-    target: 5,
-    reward: { gc: 45000, sc: 0, shards: 185, passXp: 560, shields: 2 },
+    target: 3,
+    reward: { gc: 28000, sc: 0, shards: 185, passXp: 560, shields: 2 },
   },
 ];
 
@@ -195,7 +212,7 @@ export const MISSIONS_CONFIG = {
       tiers: [
         { tier: 1, id: 'spin_50',    badge: 'BRONZE', title: 'SPIN MASTER I',   desc: 'Spin 50 times today',   metric: 'spins', target: 50,  reward: { gc: 2000,  sc: 0.10, passXp: 80,  shards: 10, shields: 0 } },
         { tier: 2, id: 'spin_50_t2', badge: 'GOLD',   title: 'SPIN MASTER II',  desc: 'Spin 150 times today',  metric: 'spins', target: 150, reward: { gc: 5500,  sc: 0,    passXp: 160, shards: 30, shields: 0 } },
-        { tier: 3, id: 'spin_50_t3', badge: 'APEX',   title: 'SPIN MASTER III', desc: 'Spin 350 times today',  metric: 'spins', target: 350, reward: { gc: 14000, sc: 0,    passXp: 280, shards: 65, shields: 1 } },
+        { tier: 3, id: 'spin_50_t3', badge: 'APEX',   title: 'SPIN MASTER III', desc: 'Spin 350 times today',  metric: 'spins', target: 350, reward: { gc: 8000,  sc: 0,    passXp: 280, shards: 75, shields: 1 } },
       ],
     },
     {
@@ -207,8 +224,8 @@ export const MISSIONS_CONFIG = {
       reward: { gc: 2500, sc: 0, passXp: 80, shards: 15, shields: 0 },
       tiers: [
         { tier: 1, id: 'hot_roll',    badge: 'BRONZE', title: 'HOT-ROLL I',   desc: 'Hit a 2× Win Streak in a row', metric: 'maxWinStreak', target: 2, reward: { gc: 2500,  sc: 0, passXp: 80,  shards: 15, shields: 0 } },
-        { tier: 2, id: 'hot_roll_t2', badge: 'GOLD',   title: 'HOT-ROLL II',  desc: 'Hit a 4× Unstoppable Streak',  metric: 'maxWinStreak', target: 4, reward: { gc: 7000,  sc: 0, passXp: 175, shards: 40, shields: 0 } },
-        { tier: 3, id: 'hot_roll_t3', badge: 'APEX',   title: 'HOT-ROLL III', desc: 'Hit a 6× Immortal Win Streak', metric: 'maxWinStreak', target: 6, reward: { gc: 18000, sc: 0, passXp: 310, shards: 80, shields: 1 } },
+        { tier: 2, id: 'hot_roll_t2', badge: 'GOLD',   title: 'HOT-ROLL II',  desc: 'Hit a 4× Unstoppable Streak',  metric: 'maxWinStreak', target: 4, reward: { gc: 4000,  sc: 0, passXp: 175, shards: 45, shields: 0 } },
+        { tier: 3, id: 'hot_roll_t3', badge: 'APEX',   title: 'HOT-ROLL III', desc: 'Hit a 6× Immortal Win Streak', metric: 'maxWinStreak', target: 6, reward: { gc: 9000,  sc: 0, passXp: 310, shards: 90, shields: 1 } },
       ],
     },
     {
@@ -220,8 +237,8 @@ export const MISSIONS_CONFIG = {
       reward: { gc: 5000, sc: 0.25, passXp: 100, shards: 20, shields: 0 },
       tiers: [
         { tier: 1, id: 'bonus_2',    badge: 'BRONZE', title: 'BONUS HUNTER I',    desc: 'Trigger 2 bonus games today',      metric: 'bonuses',         target: 2, reward: { gc: 5000,  sc: 0.25, passXp: 100, shards: 20, shields: 0 } },
-        { tier: 2, id: 'bonus_2_t2', badge: 'GOLD',   title: 'BONUS CONQUEROR II', desc: 'Trigger 5 bonus games today',     metric: 'bonuses',         target: 5, reward: { gc: 10000, sc: 0,    passXp: 190, shards: 45, shields: 0 } },
-        { tier: 3, id: 'bonus_2_t3', badge: 'APEX',   title: 'CHAMBER APEX III',  desc: 'Clear 2 Hard-Mode Bonus Chambers', metric: 'hardBonusClears', target: 2, reward: { gc: 22000, sc: 0,    passXp: 330, shards: 90, shields: 1 } },
+        { tier: 2, id: 'bonus_2_t2', badge: 'GOLD',   title: 'BONUS CONQUEROR II', desc: 'Trigger 5 bonus games today',     metric: 'bonuses',         target: 5, reward: { gc: 6000,  sc: 0,    passXp: 190, shards: 50, shields: 0 } },
+        { tier: 3, id: 'bonus_2_t3', badge: 'APEX',   title: 'CHAMBER APEX III',  desc: 'Clear 2 Hard-Mode Bonus Chambers', metric: 'hardBonusClears', target: 2, reward: { gc: 10000, sc: 0,    passXp: 330, shards: 100, shields: 1 } },
       ],
     },
     {
@@ -233,8 +250,8 @@ export const MISSIONS_CONFIG = {
       reward: { gc: 3000, sc: 0.15, passXp: 90, shards: 15, shields: 0 },
       tiers: [
         { tier: 1, id: 'bigwin_1',    badge: 'BRONZE', title: 'HIGH ROLLER I',   desc: 'Land 1 win of 10× your bet or more',  metric: 'bigWins',    target: 1, reward: { gc: 3000,  sc: 0.15, passXp: 90,  shards: 15, shields: 0 } },
-        { tier: 2, id: 'bigwin_1_t2', badge: 'GOLD',   title: 'HIGH ROLLER II',  desc: 'Land 3 wins of 15× your bet or more', metric: 'megaWins15', target: 3, reward: { gc: 9000,  sc: 0,    passXp: 185, shards: 45, shields: 0 } },
-        { tier: 3, id: 'bigwin_1_t3', badge: 'APEX',   title: 'MEGA HUNTER III', desc: 'Land 2 wins of 30×+ Mega Win',        metric: 'megaWins30', target: 2, reward: { gc: 22000, sc: 0,    passXp: 320, shards: 85, shields: 1 } },
+        { tier: 2, id: 'bigwin_1_t2', badge: 'GOLD',   title: 'HIGH ROLLER II',  desc: 'Land 3 wins of 15× your bet or more', metric: 'megaWins15', target: 3, reward: { gc: 5000,  sc: 0,    passXp: 185, shards: 50, shields: 0 } },
+        { tier: 3, id: 'bigwin_1_t3', badge: 'APEX',   title: 'MEGA HUNTER III', desc: 'Land 2 wins of 30×+ Mega Win',        metric: 'megaWins30', target: 2, reward: { gc: 9000,  sc: 0,    passXp: 320, shards: 95, shields: 1 } },
       ],
     },
     {
@@ -246,8 +263,8 @@ export const MISSIONS_CONFIG = {
       reward: { gc: 1500, sc: 0.10, passXp: 70, shards: 15, shields: 0 },
       tiers: [
         { tier: 1, id: 'both_modes',    badge: 'BRONZE', title: 'GUARDIAN AWAKENER I',  desc: 'Spin both GC & SC OR advance 2 Guardian stages', metric: 'modesOrGuardian', target: 2, reward: { gc: 1500,  sc: 0.10, passXp: 70,  shards: 15, shields: 0 } },
-        { tier: 2, id: 'both_modes_t2', badge: 'GOLD',   title: 'GUARDIAN AWAKENER II', desc: 'Advance Guardians 6 total stages today',         metric: 'guardianStages',  target: 6, reward: { gc: 6500,  sc: 0,    passXp: 170, shards: 40, shields: 0 } },
-        { tier: 3, id: 'both_modes_t3', badge: 'APEX',   title: 'DUAL APEX OVERCHARGE', desc: 'Reach 4/4 Apex Charge on BOTH Guardians',        metric: 'dualApexReached', target: 1, reward: { gc: 16000, sc: 0,    passXp: 300, shards: 80, shields: 1 } },
+        { tier: 2, id: 'both_modes_t2', badge: 'GOLD',   title: 'GUARDIAN AWAKENER II', desc: 'Advance Guardians 6 total stages today',         metric: 'guardianStages',  target: 6, reward: { gc: 4000,  sc: 0,    passXp: 170, shards: 45, shields: 0 } },
+        { tier: 3, id: 'both_modes_t3', badge: 'APEX',   title: 'DUAL APEX OVERCHARGE', desc: 'Reach 4/4 Apex Charge on BOTH Guardians',        metric: 'dualApexReached', target: 1, reward: { gc: 8000,  sc: 0,    passXp: 300, shards: 90, shields: 1 } },
       ],
     },
   ],

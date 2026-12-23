@@ -280,7 +280,7 @@ export default function SplashScreen({ onEnterCasino }) {
           <Sparkles size={20} className="cta-sparkle-icon" />
           <span className="cta-enter-text">ENTER CASINO</span>
           <div className="cta-play-badge">
-            <Play size={18} fill="#090114" color="#090114" />
+            <Play size={18} fill="#FDE68A" color="#FDE68A" />
           </div>
         </button>
         <span className="cta-tap-hint">

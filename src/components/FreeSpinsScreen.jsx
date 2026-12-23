@@ -299,7 +299,6 @@ export default function FreeSpinsScreen({
     setWinningCells(new Set());
     setExplodingCells(new Set());
     setCascadedCells(new Set());
-    soundEngine.playSpinStart();
     audioManager.spin.onSpinInitiated({ isTurbo: turboBonusRef.current || isBlacklightSession });
 
     spinsLeftRef.current = Math.max(0, serverSpins.length - (frameIdx + 1));
@@ -343,7 +342,6 @@ export default function FreeSpinsScreen({
 
         const hasSpecial = nextGrid[colIdx]?.some((s) => s.isWild || s.isScatter);
         try {
-          soundEngine.playReelStop(colIdx, hasSpecial);
           audioManager.spin.onReelStopped(colIdx, { hasSpecial });
         } catch (_) {}
 
@@ -433,7 +431,6 @@ export default function FreeSpinsScreen({
             linesHit: wins.length,
             isBig: wonAmount >= betAmount * 5,
           });
-          soundEngine.playWinCelebration(wonAmount >= betAmount * 5 ? 'big' : 'standard');
           audioManager.rewards.playOutcome({
             wager: 0,
             payout: wonAmount,

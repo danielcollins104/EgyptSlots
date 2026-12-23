@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { AppError, bad, forbidden, newId, nowIso } from './ledger.js';
 import { US_STATES, minAgeForState } from './config.js';
 import { evaluateGeoEligibility, lookupGeoFromCoords } from './geo.js';
+import { computeDailyClaimOutcome } from '../../src/config/economyConfig.js';
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const DUMMY_PASSWORD_HASH = `scrypt$${'00'.repeat(16)}$${'00'.repeat(64)}`;
@@ -609,18 +610,53 @@ export class Accounts {
     return !existing;
   }
 
-  /** Returns the configured daily reward amounts for the player's current jurisdiction. */
+  /** Returns the configured daily reward amounts for the player's current jurisdiction & Dynasty streak. */
   dailyRewardInfo(user = null, geo = null) {
     const c = this.config.compliance;
     const scAllowed = user ? this.getJurisdictionStatus(user, geo).scAllowed : !this.config.store?.entertainmentOnly;
+    let gcPreview = c.amoeDailyGc;
+    let nextStreakPreview = 1;
+    let cycleDay = 1;
+    let vipMult = 1.0;
+    if (user?.id) {
+      const gs = this.db.get('SELECT daily_streak, last_daily_date, vip_level FROM player_game_state WHERE user_id = ?', user.id);
+      if (gs) {
+        const period = nowIso().slice(0, 10);
+        const gapDays = gs.last_daily_date
+          ? Math.max(0, Math.round((Date.parse(`${period}T00:00:00Z`) - Date.parse(`${gs.last_daily_date}T00:00:00Z`)) / 86400e3))
+          : null;
+        const preview = computeDailyClaimOutcome({
+          baseGc: c.amoeDailyGc,
+          prevStreak: gs.daily_streak || 0,
+          gapDays: gapDays === 0 ? 1 : gapDays,
+          vipLevel: gs.vip_level || 1,
+        });
+        gcPreview = preview.gc;
+        nextStreakPreview = preview.nextStreak;
+        cycleDay = preview.cycleDay;
+        vipMult = preview.vipMult;
+      }
+    }
     return {
-      gc: c.amoeDailyGc,
+      gc: gcPreview,
+      baseGc: c.amoeDailyGc,
       sc: scAllowed ? c.amoeDailySc / 100 : 0,
       scAllowed: Boolean(scAllowed),
+      nextStreak: nextStreakPreview,
+      cycleDay,
+      vipMultiplier: vipMult,
     };
   }
 
-  /** Free Alternative Method of Entry - daily, no purchase necessary. Restricted states receive GC only. */
+  /**
+   * Free Alternative Method of Entry - daily, no purchase necessary.
+   * Uses non-punitive Dynasty Streak economics:
+   *  - Day 1 awards exact base `amoeDailyGc` (2,000 GC) + `amoeDailySc` (1.00 SC where eligible).
+   *  - Days 2–7 escalate smoothly (1.15× → 2.50×) × Dynasty Tier daily multiplier.
+   *  - Missing 1 day (48h Solar Grace) preserves streak automatically; longer absences gently step back
+   *    with a Welcome Back GC bonus instead of punishing the player with a brutal reset.
+   * Restricted states receive GC only.
+   */
   claimDaily(user, { geo = null } = {}) {
     this.assertCanPlay(user, { currency: 'GC', geo });
     const c = this.config.compliance;
@@ -628,21 +664,76 @@ export class Accounts {
     const scCents = scAllowed ? c.amoeDailySc : 0;
     const now = nowIso();
     const period = now.slice(0, 10);
-    const yesterday = new Date(Date.now() - 86400e3).toISOString().slice(0, 10);
     return this.db.tx(() => {
       const r = this.db.run('INSERT OR IGNORE INTO promo_claims (user_id,promo_id,period_key,created_at) VALUES (?,?,?,?)', user.id, 'amoe_daily', period, now);
       if (r.changes !== 1) throw new AppError(409, 'ALREADY_CLAIMED', 'Daily free entry already claimed.');
+      const gs = this.db.get('SELECT daily_streak, last_daily_date, vip_level FROM player_game_state WHERE user_id = ?', user.id);
+      const gapDays = gs?.last_daily_date
+        ? Math.max(1, Math.round((Date.parse(`${period}T00:00:00Z`) - Date.parse(`${gs.last_daily_date}T00:00:00Z`)) / 86400e3))
+        : null;
+      const outcome = computeDailyClaimOutcome({
+        baseGc: c.amoeDailyGc,
+        prevStreak: gs?.daily_streak || 0,
+        gapDays,
+        vipLevel: gs?.vip_level || 1,
+      });
       const key = `amoe:${user.id}:${period}`;
-      if (c.amoeDailyGc > 0) this.ledger.post({ userId: user.id, type: 'AMOE_GC', currency: 'GC', amount: c.amoeDailyGc, idempotencyKey: `${key}:GC`, refType: 'promo', refId: 'amoe_daily' });
-      if (scCents > 0) this.ledger.post({ userId: user.id, type: 'AMOE_SC', currency: 'SC', amount: scCents, unplayedDelta: scCents, idempotencyKey: `${key}:SC`, refType: 'promo', refId: 'amoe_daily' });
-      const gs = this.db.get('SELECT daily_streak, last_daily_date FROM player_game_state WHERE user_id = ?', user.id);
-      const nextStreak = gs && gs.last_daily_date === yesterday ? (gs.daily_streak || 0) + 1 : 1;
+      if (outcome.gc > 0) {
+        this.ledger.post({
+          userId: user.id,
+          type: 'AMOE_GC',
+          currency: 'GC',
+          amount: outcome.gc,
+          idempotencyKey: `${key}:GC`,
+          refType: 'promo',
+          refId: 'amoe_daily',
+          metadata: {
+            streakDays: outcome.nextStreak,
+            cycleDay: outcome.cycleDay,
+            streakMult: outcome.streakMult,
+            vipMult: outcome.vipMult,
+            graceApplied: outcome.graceApplied,
+            welcomeBackGc: outcome.welcomeBackGc,
+          },
+        });
+      }
+      if (scCents > 0) {
+        this.ledger.post({
+          userId: user.id,
+          type: 'AMOE_SC',
+          currency: 'SC',
+          amount: scCents,
+          unplayedDelta: scCents,
+          idempotencyKey: `${key}:SC`,
+          refType: 'promo',
+          refId: 'amoe_daily',
+        });
+      }
       this.db.run(
         `INSERT INTO player_game_state (user_id, daily_streak, last_daily_date, updated_at) VALUES (?,?,?,?)
          ON CONFLICT(user_id) DO UPDATE SET daily_streak = excluded.daily_streak, last_daily_date = excluded.last_daily_date, updated_at = excluded.updated_at`,
-        user.id, nextStreak, period, now
+        user.id, outcome.nextStreak, period, now
       );
-      return { gc: c.amoeDailyGc, sc: scCents / 100, scAllowed, streakDays: nextStreak };
+      // Award Daily Claim Pass XP into player_progression if initialized
+      if (outcome.passXp > 0) {
+        this.db.run(
+          'UPDATE player_progression SET pass_xp = pass_xp + ?, updated_at = ? WHERE user_id = ?',
+          outcome.passXp, now, user.id
+        );
+      }
+      return {
+        gc: outcome.gc,
+        sc: scCents / 100,
+        scAllowed,
+        streakDays: outcome.nextStreak,
+        cycleDay: outcome.cycleDay,
+        streakMult: outcome.streakMult,
+        vipMult: outcome.vipMult,
+        graceApplied: outcome.graceApplied,
+        gentleStepBack: outcome.gentleStepBack,
+        welcomeBackGc: outcome.welcomeBackGc,
+        passXp: outcome.passXp,
+      };
     });
   }
 

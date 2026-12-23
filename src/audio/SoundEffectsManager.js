@@ -93,11 +93,11 @@ export class SoundEffectsManager {
         headNode = this.compressor;
       }
 
-      // Gentle master silk filter (11.5 kHz roll-off keeps cymbals/coins silky, zero harshness)
+      // Warm luxury silk filter (5.2 kHz roll-off keeps all chimes & cues smooth, zero harshness or twang)
       if (typeof this.ctx.createBiquadFilter === 'function') {
         this.warmthFilter = this.ctx.createBiquadFilter();
         this.warmthFilter.type = 'lowpass';
-        this.warmthFilter.frequency.setValueAtTime(11500, now);
+        this.warmthFilter.frequency.setValueAtTime(5200, now);
         this.warmthFilter.Q.setValueAtTime(0.65, now);
         this.warmthFilter.connect(headNode);
         headNode = this.warmthFilter;

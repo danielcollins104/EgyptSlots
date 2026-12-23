@@ -103,17 +103,25 @@ export async function launchMoonPayOverlay({
     throw new Error('MoonPay overlay widget could not be created.');
   }
 
-  // MoonPay requires a server HMAC-SHA256 signature whenever walletAddress is passed
-  if (params.walletAddress && typeof moonPaySdk.generateUrlForSigning === 'function') {
-    const urlForSigning = moonPaySdk.generateUrlForSigning();
-    const signed = await api.signMoonPayUrl({
-      url: urlForSigning,
-      orderId: order?.id || null,
-    });
-    if (signed?.signature && typeof moonPaySdk.updateSignature === 'function') {
-      moonPaySdk.updateSignature(signed.signature);
-    }
+  // Fail-closed: always sign the SDK-generated widget URL on the server before showing the overlay
+  if (
+    typeof moonPaySdk.generateUrlForSigning !== 'function' ||
+    typeof moonPaySdk.updateSignature !== 'function'
+  ) {
+    throw new Error('MoonPay SDK signing interface is unavailable.');
   }
+  const urlForSigning = moonPaySdk.generateUrlForSigning();
+  if (!urlForSigning) {
+    throw new Error('MoonPay SDK returned an empty URL for signing.');
+  }
+  const signed = await api.signMoonPayUrl({
+    url: urlForSigning,
+    orderId: order?.id || null,
+  });
+  if (!signed?.signature) {
+    throw new Error('Server did not return a MoonPay widget signature.');
+  }
+  moonPaySdk.updateSignature(signed.signature);
 
   moonPaySdk.show();
   return moonPaySdk;

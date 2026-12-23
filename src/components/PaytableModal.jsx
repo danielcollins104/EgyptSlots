@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { X, Trophy, Grid, Layers, ShieldCheck, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { X, Trophy, Grid, Layers, ShieldCheck, RefreshCw, CheckCircle2, Crown } from 'lucide-react';
 import { SYMBOLS, PAYLINES, CASINO_BRAND, THEME_COPY, getSymbols } from '../config/slotConfig';
+import { JACKPOT_TIERS, analyzeJackpotConfig, formatJackpotUnits } from '../config/jackpotConfig';
 import { api } from '../services/cashierApi';
 import PsdGoldNumber from './PsdGoldNumber';
 import NeonKeyedImage from './NeonKeyedImage';
@@ -19,8 +20,17 @@ function loadClientSeed() {
   }
 }
 
-export default function PaytableModal({ isOpen, onClose, level = 1, currencyMode = 'GC', initialTab = 'symbols' }) {
+export default function PaytableModal({
+  isOpen,
+  onClose,
+  level = 1,
+  currencyMode = 'GC',
+  currentBet = 375,
+  livePools = null,
+  initialTab = 'symbols',
+}) {
   const [tab, setTab] = useState(initialTab);
+  const [jackpotHistory, setJackpotHistory] = useState({ announcements: [], myWins: [] });
   const [pfState, setPfState] = useState({
     serverSeedHash: 'Sign in to view your committed server seed SHA-256 hash',
     clientSeed: loadClientSeed(),
@@ -42,6 +52,16 @@ export default function PaytableModal({ isOpen, onClose, level = 1, currencyMode
     setClientSeedInput(cSeed);
     setSeedFeedback('');
     setVerifiedMap({});
+    let alive = true;
+    api.jackpotHistory(15)
+      .then((res) => {
+        if (!alive) return;
+        setJackpotHistory({
+          announcements: Array.isArray(res?.announcements) ? res.announcements : [],
+          myWins: Array.isArray(res?.myWins) ? res.myWins : [],
+        });
+      })
+      .catch(() => {});
     if (!api.hasSession()) {
       setPfState({
         serverSeedHash: 'Sign in to view your server seed SHA-256 commitment',
@@ -52,9 +72,8 @@ export default function PaytableModal({ isOpen, onClose, level = 1, currencyMode
         previousServerSeedHash: null,
       });
       setSpinReceipts([]);
-      return;
+      return () => { alive = false; };
     }
-    let alive = true;
     Promise.all([api.seed(), api.spinHistory()])
       .then(([seedRes, histRes]) => {
         if (!alive) return;
@@ -175,6 +194,12 @@ export default function PaytableModal({ isOpen, onClose, level = 1, currencyMode
             <Layers size={16} /> Theme &amp; Engine Assets
           </button>
           <button
+            className={`paytable-tab ${tab === 'jackpots' ? 'active' : ''}`}
+            onClick={() => setTab('jackpots')}
+          >
+            <Crown size={16} /> Jackpots &amp; Rules
+          </button>
+          <button
             className={`paytable-tab ${tab === 'fairness' ? 'active' : ''}`}
             onClick={() => setTab('fairness')}
           >
@@ -207,12 +232,12 @@ export default function PaytableModal({ isOpen, onClose, level = 1, currencyMode
                     lineHeight: 1.45,
                   }}
                 >
-                  <div><strong style={{ color: '#ffd978' }}>🌟 Solar Free Spins:</strong> 3+ Bonus Scatters <em>or</em> 2 Scatters + 1 Wild</div>
-                  <div><strong style={{ color: '#f97316' }}>⚡ Wrath of the Gods:</strong> 2+ Bastet Lotus Relics anywhere</div>
-                  <div><strong style={{ color: '#a855f7' }}>💎 3D Royal Vault:</strong> 2+ Anubis Scepter Relics anywhere</div>
-                  <div><strong style={{ color: '#38bdf8' }}>🎡 3D Fortune Wheel:</strong> 2+ Royal Wilds anywhere</div>
-                  <div><strong style={{ color: '#10b981' }}>🪙 Hold &amp; Win Respins:</strong> 4+ Scarab/Collar payline <em>or</em> 5+ Scarabs/Collars</div>
-                  <div><strong style={{ color: '#f43f5e' }}>☀️ Ascension of Ra:</strong> 4+ Eye/Ankh payline <em>or</em> 5+ Eyes/Ankhs</div>
+                  <div><strong style={{ color: '#ffd978' }}>🌟 Solar Free Spins:</strong> 3+ Bonus Scatters anywhere</div>
+                  <div><strong style={{ color: '#f97316' }}>⚡ Wrath of the Gods:</strong> 3+ Bastet Lotus Relics on a winning spin</div>
+                  <div><strong style={{ color: '#a855f7' }}>💎 3D Royal Vault:</strong> 3+ Anubis Scepter Relics on a winning spin</div>
+                  <div><strong style={{ color: '#38bdf8' }}>🎡 3D Fortune Wheel:</strong> 3+ Royal Wilds on a winning spin</div>
+                  <div><strong style={{ color: '#10b981' }}>🪙 Hold &amp; Win Respins:</strong> 4+ Scarab or Collar payline match</div>
+                  <div><strong style={{ color: '#f43f5e' }}>☀️ Ascension of Ra:</strong> 4+ Eye of Horus or Ankh payline match</div>
                   <div><strong style={{ color: '#fde047' }}>👑 Guardian Apex Choice:</strong> Charge both Anubis &amp; Bastet to 4/4</div>
                   <div><strong style={{ color: '#fbbf24' }}>🏛️ 4-Chamber Portal Tour:</strong> Fill the 36/36 Collector Meter</div>
                 </div>
@@ -358,6 +383,95 @@ export default function PaytableModal({ isOpen, onClose, level = 1, currencyMode
             </div>
           )}
 
+          {tab === 'jackpots' && (() => {
+            const betUnits = currencyMode === 'SC' ? Math.max(25, Math.round((Number(currentBet) || 3.75) * 100)) : Math.max(25, Math.round(Number(currentBet) || 375));
+            const summary = analyzeJackpotConfig(JACKPOT_TIERS, { currency: currencyMode, betUnits });
+            const liveById = new Map(Array.isArray(livePools) ? livePools.map((p) => [p.id, p]) : []);
+            return (
+              <div className="pf-fairness-section">
+                <div className="pf-math-disclosure-card">
+                  <div className="pf-section-head">
+                    <h3>👑 Official 4-Tier Jackpot Rules &amp; Live Probabilities</h3>
+                    <span className="pf-audit-badge">4.00% Jackpot RTP • Memoryless RNG</span>
+                  </div>
+                  <p className="pf-section-desc">
+                    Every valid spin ({currencyMode === 'SC' ? '$0.25 SC+' : '25 GC+'}) qualifies for all 4 jackpot tiers via an independent, provably-fair <strong>HMAC-SHA256</strong> draw (cursor <code>9001</code>). <strong>MINI (20×)</strong> and <strong>MINOR (50×)</strong> are fixed bet-multiplier jackpots. <strong>MAJOR</strong> and <strong>GRAND</strong> are live server-authoritative progressive pools funded by <strong>0.40%</strong> and <strong>0.45%</strong> of every qualifying spin, with odds scaling strictly proportionally to your wager so theoretical RTP (<strong>4.00%</strong>) is identical at every bet level.
+                  </p>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginTop: 12 }}>
+                    {summary.tiers.map((t) => {
+                      const live = liveById.get(t.id);
+                      const liveText = t.type === 'fixed'
+                        ? formatJackpotUnits(t.seedUnits, currencyMode)
+                        : live?.currentUnits != null
+                          ? formatJackpotUnits(live.currentUnits, currencyMode)
+                          : formatJackpotUnits(t.seedUnits, currencyMode);
+                      const tierMeta = JACKPOT_TIERS.find((x) => x.id === t.id);
+                      return (
+                        <div
+                          key={t.id}
+                          style={{
+                            padding: '12px 14px',
+                            borderRadius: 12,
+                            border: `1px solid ${tierMeta?.color || '#fbbf24'}66`,
+                            background: 'rgba(15, 23, 42, 0.78)',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                            <strong style={{ color: tierMeta?.color || '#fbbf24', fontSize: '0.95rem' }}>{t.label}</strong>
+                            <span style={{ fontSize: '0.7rem', padding: '2px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.08)', color: '#e2e8f0' }}>
+                              {t.type === 'progressive' ? `PROG +${(t.contributionRate * 100).toFixed(2)}%` : 'FIXED MULT'}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#fff', marginBottom: 6 }}>{liveText}</div>
+                          <div style={{ fontSize: '0.76rem', color: '#cbd5e1', lineHeight: 1.5 }}>
+                            <div>Odds at Current Bet: <strong>1 in {Math.round(t.expectedSpins).toLocaleString()}</strong> ({(t.probabilityPerSpin * 100).toFixed(5)}%)</div>
+                            <div>Seed / Expected Payout: <strong>{formatJackpotUnits(t.seedUnits, currencyMode)}</strong> / <strong>{formatJackpotUnits(t.expectedPayoutUnits, currencyMode)}</strong></div>
+                            <div>RTP Contribution: <strong>{(t.totalRtp * 100).toFixed(2)}%</strong>{t.capUnits && t.type === 'progressive' ? ` • Cap: ${formatJackpotUnits(t.capUnits, currencyMode)}` : ''}</div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="pf-section-desc" style={{ marginTop: 12, fontSize: '0.78rem', opacity: 0.9 }}>
+                    <strong>Expected vs. Guaranteed Frequency Disclosure:</strong> Each spin is statistically independent and memoryless. Past spins never change future odds, and no jackpot ever becomes &ldquo;due.&rdquo; Even after playing the expected number of spins (<em>1/p</em>), the probability of having hit at least once is approximately <strong>63.2%</strong> — never 100%. Progressive cap overflows route 100% into the tier&apos;s re-seed reservoir.
+                  </p>
+                </div>
+
+                <div className="pf-verifier-card">
+                  <div className="pf-section-head">
+                    <h3>🏆 Recent Verified Jackpot Winners</h3>
+                    <span className="pf-audit-badge">{jackpotHistory.announcements.length} Verified Awards</span>
+                  </div>
+                  {jackpotHistory.announcements.length === 0 ? (
+                    <p className="pf-section-desc">
+                      No jackpots have been struck yet on this server instance. Every verified jackpot award publishes a privacy-masked announcement and immutable confirmation receipt (<code>JP-XXXX-XXXX</code>) here.
+                    </p>
+                  ) : (
+                    <div className="pf-receipts-list">
+                      {jackpotHistory.announcements.slice(0, 10).map((w) => (
+                        <div key={w.id} className="pf-receipt-item">
+                          <div className="pf-receipt-main">
+                            <div>
+                              <strong>{w.tierLabel} ({w.type.toUpperCase()})</strong> — {w.winnerAlias}
+                              <div className="pf-receipt-meta">
+                                Receipt: <code>{w.confirmationCode}</code> • {new Date(w.createdAt).toLocaleString()}
+                              </div>
+                            </div>
+                            <div className="pf-receipt-actions">
+                              <span className="pf-receipt-win">
+                                {w.currency === 'SC' ? `$${Number(w.payout).toFixed(2)} SC` : `${Math.round(w.payout).toLocaleString()} GC`}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {tab === 'fairness' && (
             <div className="pf-fairness-section">
               {/* 1. Certified Mathematical & RTP Disclosure */}
@@ -372,8 +486,8 @@ export default function PaytableModal({ isOpen, onClose, level = 1, currencyMode
                 <div className="pf-math-metrics-grid">
                   <div className="pf-math-metric-box">
                     <span>Realized Theoretical RTP</span>
-                    <strong>80.00%</strong>
-                    <small>Base + Cascades + 8 Bonuses</small>
+                    <strong>84.00%</strong>
+                    <small>Base + Cascades + Bonuses + 4.0% Jackpots</small>
                   </div>
                   <div className="pf-math-metric-box">
                     <span>Overall Hit Frequency</span>

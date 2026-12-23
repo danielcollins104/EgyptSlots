@@ -63,17 +63,21 @@ export class AudioManager {
     });
 
     // Wire crisp synthesized fallback when an audio file is still decoding or offline
-    this.sfx.setSynthFallback((poolName) => {
+    this.sfx.setSynthFallback((poolName, opts = {}) => {
       try {
         if (poolName === 'uiClick' || poolName === 'settingsToggle' || poolName === 'menuNav') {
-          soundEngine.playButtonClick?.(520);
-        } else if (poolName === 'betUp') {
-          soundEngine.playButtonClick?.(660);
-        } else if (poolName === 'betDown') {
           soundEngine.playButtonClick?.(420);
+        } else if (poolName === 'betUp') {
+          soundEngine.playButtonClick?.(520);
+        } else if (poolName === 'betDown') {
+          soundEngine.playButtonClick?.(360);
         } else if (poolName === 'spinInit' || poolName === 'spinClick') {
           soundEngine.playSpinStart?.();
-        } else if (poolName === 'outcomePartialReturn') {
+        } else if (poolName === 'reelStop') {
+          soundEngine.playReelStop?.(opts.variationIndex ?? 0, false);
+        } else if (poolName === 'symbolLandSpecial') {
+          soundEngine.playSpecialTileSlam?.(opts.variationIndex ?? 0, 1);
+        } else if (poolName === 'outcomePartialReturn' || poolName === 'outcomeBreakEven') {
           soundEngine.playPartialReturnChime?.();
         } else if (poolName === 'winSmall') {
           soundEngine.playWinCelebration?.('mini');

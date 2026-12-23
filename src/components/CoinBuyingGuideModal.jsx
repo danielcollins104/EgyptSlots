@@ -39,11 +39,11 @@ const GUIDE_CSS = `
 
 const GUIDE_PAGES = [
   {
-    badge: 'STEP 1 OF 4 · PICK A COIN PACK',
+    badge: 'STEP 1 OF 3 · PICK A COIN PACK',
     title: 'Choose How Many Coins You Want',
     icon: Coins,
     highlight:
-      'Open the Gold Coin Store by tapping "GET COINS" at the top of the screen. You will see simple coin packages starting at $4.99.',
+      'Tap "GET COINS" at the top of the screen to browse Gold Coin packs starting at $4.99 — no sign-in required just to browse.',
     bullets: [
       {
         label: 'Gold Coins (GC)',
@@ -54,74 +54,52 @@ const GUIDE_PAGES = [
         text: 'Included FREE with Gold Coin packages where eligible (1 SC = $1.00 promotional value after 1× play-through).',
       },
       {
-        label: 'One Simple Action',
-        text: 'Tap any pack card to highlight it in gold, then tap the big "Continue to Payment" button at the bottom.',
+        label: '1-Tap Selection',
+        text: 'Tap any pack card to jump straight to checkout (or create your free account in seconds if you are new).',
       },
     ],
-    nextLabel: 'Next: Choosing How to Pay',
+    nextLabel: 'Next: Express Checkout',
   },
   {
-    badge: 'STEP 2 OF 4 · CHOOSE PAYMENT',
+    badge: 'STEP 2 OF 3 · EXPRESS CHECKOUT',
     title: 'Pick Your Favorite Way to Pay',
     icon: CreditCard,
     highlight:
-      'On Page 2, pick ONE payment method. Nothing is charged yet when you tap an option—it simply highlights your choice.',
+      'All payment options live on one screen with your selected pack pinned at the top and zero extra confirmation pages.',
     bullets: [
       {
         label: 'Apple Pay, Google Pay & Card',
-        text: 'Fastest for most players via our licensed partner. Note: card top-ups have a minimum ($5–$20); any leftover change stays in your Casino Wallet for instant 1-tap future buys.',
+        text: 'Pay directly with Visa, Mastercard, Apple Pay, Google Pay, or Bank Transfer. With direct card checkout enabled, you pay the exact pack price with no minimum.',
       },
       {
-        label: 'Cash App & Crypto (Exact Price)',
-        text: 'Pay the exact package dollar amount (like $4.99) by scanning a QR code with Cash App Bitcoin or any crypto wallet.',
+        label: 'Fast Crypto (USDC Base / Solana)',
+        text: 'Pay the exact pack price (even $4.99) in ~1 minute. On mobile, tap "Open in Wallet App" or copy the exact amount and address.',
       },
       {
-        label: 'Casino Wallet Balance',
-        text: 'If you already have funds in your Casino Wallet, select it for instant 1-tap coin delivery.',
+        label: 'Bitcoin & Cash App BTC',
+        text: 'Best for $19.99+ packs due to Bitcoin network minimums. Send the exact amount shown (include network fees separately).',
       },
     ],
-    nextLabel: 'Next: Reviewing Your Order',
+    nextLabel: 'Next: Instant Coin Delivery',
   },
   {
-    badge: 'STEP 3 OF 4 · REVIEW & CONFIRM',
-    title: 'Check Everything Before You Pay',
-    icon: ShieldCheck,
-    highlight:
-      'Page 3 shows your exact Coin Pack, Free Bonus SC, Payment Method, and Total Price on one clean confirmation card.',
-    bullets: [
-      {
-        label: 'Zero Hidden Fees',
-        text: 'You see the exact package total and any provider fee upfront before any payment starts.',
-      },
-      {
-        label: 'Easy to Change',
-        text: 'Want a different pack or payment method? Tap the back arrow at the top before confirming.',
-      },
-      {
-        label: 'Server-Verified Pricing',
-        text: 'Every price and coin count is locked server-side so you always receive the exact advertised coins.',
-      },
-    ],
-    nextLabel: 'Next: Completing & Receiving Coins',
-  },
-  {
-    badge: 'STEP 4 OF 4 · COMPLETE & PLAY',
-    title: 'Finish Payment & Spin Immediately',
+    badge: 'STEP 3 OF 3 · INSTANT DELIVERY',
+    title: 'Coins Credit Automatically & Spin!',
     icon: CheckCircle2,
     highlight:
-      'On Page 4, follow the single highlighted box to finish your payment. As soon as your payment confirms, your coins appear automatically!',
+      'As soon as your payment confirms, your Gold Coins (and eligible free bonus SC) are added automatically — no extra claim step.',
     bullets: [
       {
-        label: 'Automatic Coin Delivery',
-        text: 'Your Gold Coins (and free bonus SC) credit straight to your game balance automatically—no manual claim needed.',
+        label: 'Automatic Delivery',
+        text: 'Card and mobile wallet purchases deliver immediately; on-ramp wallet top-ups automatically finish buying your selected pack once settled.',
       },
       {
-        label: 'Need a Status Check?',
-        text: 'Tap the highlighted "Check Payment Status" button anytime to refresh instantly.',
+        label: 'Live Status Refresh',
+        text: 'Tap "Check Payment Status" anytime for an instant live refresh, or check GET COINS → History for receipts.',
       },
       {
-        label: 'Ready to Try It?',
-        text: 'Tap the gold button below to start Step 1 of the guided coin checkout right now!',
+        label: 'Ready to Spin?',
+        text: 'Tap the gold button below to open the Coin Store right now!',
       },
     ],
     nextLabel: 'Start Buying Coins Now',

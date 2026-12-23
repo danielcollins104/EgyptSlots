@@ -23,17 +23,25 @@ import {
   publicOverloadView,
   stepTacticalOverload,
 } from './bonusEngine.js';
+import {
+  SAFETY_NET_CONFIG,
+  calculateSpinVipXp,
+  levelFromVipXp,
+  calculateLevelUpReward,
+  buildDynastyVipView,
+  getDynastyTierForLevel,
+} from '../../src/config/economyConfig.js';
 
 const CLIENT_SEED_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const COLS = 5;
 const ROWS = 3;
 const BONUS_METER_GOAL = 36;
-const VIP_XP_PER_LEVEL = 250;
 
 export const LAST_50_BOOST_CONFIG = {
-  thresholdGc: 50,
-  bonusGc: 500,
-  cooldownMs: 60_000,
+  thresholdGc: SAFETY_NET_CONFIG.thresholdGc,
+  bonusGc: SAFETY_NET_CONFIG.baseBonusGc,
+  cooldownMs: SAFETY_NET_CONFIG.cooldownMs,
+  maxBoostsPerDay: SAFETY_NET_CONFIG.maxBoostsPerDay,
 };
 
 export const WIN_STREAK_BONUS_TIERS = [
@@ -80,21 +88,7 @@ function normalizeGridIds(grid) {
 }
 
 function vipView(xp, level, leveledUp = false, rewardGc = 0, rewardSc = 0) {
-  const safeLv = Math.max(1, level | 0);
-  const safeXp = Math.max(0, xp | 0);
-  const tierName = VIP_TIERS[Math.min(VIP_TIERS.length - 1, safeLv - 1)];
-  const inLevel = safeXp % VIP_XP_PER_LEVEL;
-  const progressPct = Math.min(100, Math.round((inLevel / VIP_XP_PER_LEVEL) * 100));
-  return {
-    xp: safeXp,
-    level: safeLv,
-    tierName,
-    nextLevelXp: safeLv * VIP_XP_PER_LEVEL,
-    progressPct,
-    leveledUp,
-    rewardGc,
-    rewardSc,
-  };
+  return buildDynastyVipView(xp, level, leveledUp, rewardGc, rewardSc);
 }
 
 /**
@@ -286,8 +280,8 @@ export function deriveOutcome(engine, { serverSeed, clientSeed, nonce, lines, li
  * Every spin & bonus payout runs atomically inside one SQLite transaction with double-entry ledgering.
  */
 export class SpinService {
-  constructor({ db, ledger, accounts, audit = null, missions = null, config }) {
-    Object.assign(this, { db, ledger, accounts, audit, missions, config });
+  constructor({ db, ledger, accounts, audit = null, missions = null, jackpots = null, config }) {
+    Object.assign(this, { db, ledger, accounts, audit, missions, jackpots, config });
     this.engine = new SlotMathEngine();
     this.lastSpin = new Map();
   }
@@ -356,6 +350,7 @@ export class SpinService {
         dailyReward: this.accounts.dailyRewardInfo(u, geo),
         vip: vipView(gs.vip_xp, gs.vip_level),
         activeBonusSession: openBonus ? this._presentBonusSession(openBonus) : null,
+        jackpotPools: this.jackpots ? this.jackpots.getPublicState().pools : null,
         scPlayEnabled: Boolean(this.config.game.scPlayEnabled),
         scAllowed: Boolean(jurisdiction.scAllowed),
         scRestrictedReason: jurisdiction.reason,
@@ -434,6 +429,22 @@ export class SpinService {
           metadata: { scatterCount: out.scatterCount, baseWinUnits: out.baseWinUnits, cascadeWinUnits: out.cascadeWinUnits },
         });
       }
+
+      // Server-authoritative 4-Tier Jackpot Engine (exact basis-point accrual + memoryless HMAC-SHA256 draw)
+      const jpOutcome = this.jackpots
+        ? this.jackpots.processSpinInTx({
+            user,
+            currency,
+            betUnits: bet,
+            spinId,
+            serverSeed: seed.server_seed,
+            clientSeed: cSeed,
+            nonce,
+            epoch: seed.epoch,
+          })
+        : { jackpotWin: null, pools: null };
+      const jackpotWin = jpOutcome.jackpotWin || null;
+      const jackpotPools = jpOutcome.pools || null;
 
       // Server-authoritative progression: Collector Meter, Guardian Charges & VIP XP
       const gs = this._ensureGameState(user.id);
@@ -638,35 +649,50 @@ export class SpinService {
         }
       }
 
-      const xpGain = (out.winUnits > 0 ? 25 : 10) + (streakBonus?.bonusVipXp || 0);
+      // Convex, wager-normalized Dynasty VIP XP prevents 1-line infinite level-up inflation
+      // while rewarding sustained play across all 7 Dynasty Tiers.
+      const xpGain = calculateSpinVipXp({
+        currency,
+        betUnits: bet,
+        isWin: out.winUnits > 0,
+        streakBonusXp: streakBonus?.bonusVipXp || 0,
+      });
       const newXp = (gs.vip_xp || 0) + xpGain;
-      const newLevel = Math.floor(newXp / VIP_XP_PER_LEVEL) + 1;
-      const leveledUp = newLevel > (gs.vip_level || 1);
+      const derivedLevel = levelFromVipXp(newXp);
+      const prevLevel = Math.max(1, gs.vip_level || 1);
+      const newLevel = Math.max(prevLevel, derivedLevel);
+      const leveledUp = newLevel > prevLevel;
       let vipRewardGc = 0;
       let vipRewardScCents = 0;
       if (leveledUp) {
-        vipRewardGc = 2500;
-        this.ledger.post({
-          userId: user.id,
-          type: 'VIP_GC',
-          currency: 'GC',
-          amount: vipRewardGc,
-          idempotencyKey: `vip:${user.id}:lv${newLevel}:GC`,
-          refType: 'vip',
-          refId: `lv${newLevel}`,
-        });
-        if (!this.config.store?.entertainmentOnly && this.config.game.scPlayEnabled && scAllowed) {
-          vipRewardScCents = 25;
-          this.ledger.post({
-            userId: user.id,
-            type: 'VIP_SC',
-            currency: 'SC',
-            amount: vipRewardScCents,
-            unplayedDelta: vipRewardScCents,
-            idempotencyKey: `vip:${user.id}:lv${newLevel}:SC`,
-            refType: 'vip',
-            refId: `lv${newLevel}`,
-          });
+        const scEligible = Boolean(!this.config.store?.entertainmentOnly && this.config.game.scPlayEnabled && scAllowed);
+        for (let lv = prevLevel + 1; lv <= newLevel; lv++) {
+          const lvReward = calculateLevelUpReward(lv, { scEligible });
+          if (lvReward.gc > 0) {
+            vipRewardGc += lvReward.gc;
+            this.ledger.post({
+              userId: user.id,
+              type: 'VIP_GC',
+              currency: 'GC',
+              amount: lvReward.gc,
+              idempotencyKey: `vip:${user.id}:lv${lv}:GC`,
+              refType: 'vip',
+              refId: `lv${lv}`,
+            });
+          }
+          if (lvReward.scCents > 0) {
+            vipRewardScCents += lvReward.scCents;
+            this.ledger.post({
+              userId: user.id,
+              type: 'VIP_SC',
+              currency: 'SC',
+              amount: lvReward.scCents,
+              unplayedDelta: lvReward.scCents,
+              idempotencyKey: `vip:${user.id}:lv${lv}:SC`,
+              refType: 'vip',
+              refId: `lv${lv}`,
+            });
+          }
         }
       }
 
@@ -687,6 +713,7 @@ export class SpinService {
       // 4. Server-authoritative Daily / Weekly / Story / Royal Pass update inside the same transaction
       const expandedWildCount = (out.expandedCols || []).filter(Boolean).length;
       const guardianStageAdvanced = Boolean(nextAnubis > (gs.anubis_charge ?? 0) || nextBastet > (gs.bastet_charge ?? 0));
+      const dynastyTier = getDynastyTierForLevel(newLevel);
       const missionsView = this.missions
         ? this.missions.recordSpinInTx(user.id, {
             currency,
@@ -700,6 +727,7 @@ export class SpinService {
             anubisCharge: nextAnubis,
             bastetCharge: nextBastet,
             dualApex: guardianClimax || (nextAnubis >= 4 && nextBastet >= 4),
+            passXpBonusPct: dynastyTier.passXpBonusPct,
           })
         : null;
 
@@ -743,6 +771,10 @@ export class SpinService {
         winStreak,
         streakBonus,
         last50BonusBoost,
+        isJackpot: Boolean(jackpotWin),
+        jackpotTier: jackpotWin?.tierId || null,
+        jackpotWin,
+        jackpotPools,
       };
 
       const row = {
@@ -760,16 +792,36 @@ export class SpinService {
 
   /**
    * Internal helper executed inside a DB transaction: if the player's GC wallet is at or below
-   * `LAST_50_BOOST_CONFIG.thresholdGc` (50 GC) and outside cooldown, atomically posts a free
-   * `+500 GC` Last-50 Bonus Boost to the double-entry ledger.
+   * `LAST_50_BOOST_CONFIG.thresholdGc` (50 GC), outside cooldown, and within the daily safety-net
+   * cap (`maxBoostsPerDay = 6`), atomically posts a free Dynasty-scaled GC boost to the ledger.
    */
   _applyLast50BonusBoostInTx(userId, triggerRefId, nowMs = Date.now()) {
     const thresholdGc = this.config?.game?.last50BoostThresholdGc ?? LAST_50_BOOST_CONFIG.thresholdGc;
-    const bonusGc = this.config?.game?.last50BoostBonusGc ?? LAST_50_BOOST_CONFIG.bonusGc;
+    const gs = this.db.get('SELECT vip_level FROM player_game_state WHERE user_id = ?', userId);
+    const tierBoost = getDynastyTierForLevel(gs?.vip_level || 1).safetyNetBoostGc;
+    const bonusGc = this.config?.game?.last50BoostBonusGc ?? tierBoost ?? LAST_50_BOOST_CONFIG.bonusGc;
     const cooldownMs = this.config?.game?.last50BoostCooldownMs ?? LAST_50_BOOST_CONFIG.cooldownMs;
+    const maxBoostsPerDay = this.config?.game?.last50BoostMaxPerDay ?? LAST_50_BOOST_CONFIG.maxBoostsPerDay;
 
     const currentGc = this.accounts.balance(userId).gc;
     if (currentGc > thresholdGc) return null;
+
+    const todayPrefix = new Date(nowMs).toISOString().slice(0, 10);
+    const usedTodayRow = this.db.get(
+      "SELECT COUNT(*) n FROM ledger WHERE user_id = ? AND type = 'BONUS_BOOST_GC' AND created_at >= ?",
+      userId,
+      `${todayPrefix}T00:00:00.000Z`
+    );
+    const usedToday = Number(usedTodayRow?.n || 0);
+    if (maxBoostsPerDay > 0 && usedToday >= maxBoostsPerDay) {
+      return {
+        triggered: false,
+        dailyCapReached: true,
+        boostsRemainingToday: 0,
+        maxBoostsPerDay,
+        thresholdGc,
+      };
+    }
 
     const lastRow = this.db.get(
       "SELECT created_at FROM ledger WHERE user_id = ? AND type = 'BONUS_BOOST_GC' ORDER BY seq DESC LIMIT 1",
@@ -781,6 +833,8 @@ export class SpinService {
         return {
           triggered: false,
           cooldownRemainingMs: Math.max(0, cooldownMs - elapsed),
+          boostsRemainingToday: Math.max(0, maxBoostsPerDay - usedToday),
+          maxBoostsPerDay,
           thresholdGc,
         };
       }
@@ -794,7 +848,7 @@ export class SpinService {
       idempotencyKey: `last50boost:${triggerRefId}`,
       refType: 'last50_boost',
       refId: triggerRefId,
-      metadata: { thresholdGc, balanceBefore: currentGc },
+      metadata: { thresholdGc, balanceBefore: currentGc, usedToday: usedToday + 1, maxBoostsPerDay },
     });
 
     return {
@@ -803,6 +857,8 @@ export class SpinService {
       thresholdGc,
       balanceBefore: currentGc,
       balanceAfter: currentGc + bonusGc,
+      boostsRemainingToday: Math.max(0, maxBoostsPerDay - (usedToday + 1)),
+      maxBoostsPerDay,
       label: `LAST-50 BONUS BOOST (+${bonusGc.toLocaleString()} GC)`,
     };
   }
@@ -824,6 +880,13 @@ export class SpinService {
       const refId = newId('bst');
       const res = this._applyLast50BonusBoostInTx(user.id, refId, Date.now());
       if (!res?.triggered) {
+        if (res?.dailyCapReached) {
+          throw new AppError(
+            429,
+            'BOOST_DAILY_LIMIT',
+            `Daily safety-net limit reached (${res.maxBoostsPerDay} boosts/day). Claim your Daily Bonus or return tomorrow!`
+          );
+        }
         const waitSec = Math.max(1, Math.ceil((res?.cooldownRemainingMs || 1000) / 1000));
         throw new AppError(429, 'BOOST_COOLDOWN', `Last-50 Bonus Boost recharges in ${waitSec}s.`);
       }
@@ -1190,6 +1253,10 @@ export class SpinService {
       winStreak: Number(result.winStreak || 0),
       streakBonus: result.streakBonus || null,
       last50BonusBoost: result.last50BonusBoost || null,
+      isJackpot: Boolean(result.isJackpot || result.jackpotWin),
+      jackpotTier: result.jackpotTier || result.jackpotWin?.tierId || null,
+      jackpotWin: result.jackpotWin || null,
+      jackpotPools: result.jackpotPools || null,
       stops: JSON.parse(r.stops),
       fairness: { epoch: r.epoch, nonce: r.nonce, clientSeed: r.client_seed, serverSeedHash: r.server_seed_hash },
       balance: {
@@ -1231,10 +1298,23 @@ export class SpinService {
     const units = r.currency === 'SC' ? Math.round(Number(r.line_bet) * 100) : Number(r.line_bet);
     const out = deriveOutcome(this.engine, { serverSeed: seed.server_seed, clientSeed: r.client_seed, nonce: r.nonce, lines: r.lines, lineBetUnits: units });
     const stored = JSON.parse(r.stops);
+    const storedResult = JSON.parse(r.result || '{}');
+    const jackpotVerification = this.jackpots
+      ? this.jackpots.verifyJackpotDraw({
+          serverSeed: seed.server_seed,
+          clientSeed: r.client_seed,
+          nonce: r.nonce,
+          currency: r.currency,
+          betUnits: r.bet,
+        })
+      : null;
+    const jackpotMatches = jackpotVerification
+      ? (jackpotVerification.tierId || null) === (storedResult.jackpotTier || null)
+      : true;
     return {
       verifiable: true,
-      valid: out.winUnits === r.win && out.stops.every((s, i) => s === stored[i]),
-      recomputed: { stops: out.stops, win: out.winUnits },
+      valid: out.winUnits === r.win && out.stops.every((s, i) => s === stored[i]) && jackpotMatches,
+      recomputed: { stops: out.stops, win: out.winUnits, jackpot: jackpotVerification },
       serverSeedHash: r.server_seed_hash,
     };
   }

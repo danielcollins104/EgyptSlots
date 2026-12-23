@@ -40,9 +40,22 @@ export default function BuyCryptoDrawer({
   const [err, setErr] = useState('');
   const [overlayOpen, setOverlayOpen] = useState(false);
   const [overlayFallbackIframe, setOverlayFallbackIframe] = useState(false);
+  const [deliveringCoins, setDeliveringCoins] = useState(false);
   const pollRef = useRef(null);
   const moonpaySdkRef = useRef(null);
   const autoOpenedOrderIdRef = useRef(null);
+  const fundedOrderIdRef = useRef(null);
+
+  const notifyFundedOnce = useCallback(async (completedOrder) => {
+    if (!completedOrder || fundedOrderIdRef.current === completedOrder.id) return;
+    fundedOrderIdRef.current = completedOrder.id;
+    setDeliveringCoins(true);
+    try {
+      await onFunded?.(completedOrder);
+    } finally {
+      setDeliveringCoins(false);
+    }
+  }, [onFunded]);
 
   const providers = options?.providers || [];
   const activeProv = providers.find((p) => p.id === provider) || providers[0] || null;
@@ -106,7 +119,7 @@ export default function BuyCryptoDrawer({
             const d = await api.syncOnRampOrder(targetOrder.id);
             if (d?.order) {
               setOrder(d.order);
-              if (d.order.status === 'completed') onFunded?.(d.order);
+              if (d.order.status === 'completed') await notifyFundedOnce(d.order);
             }
           } catch {}
         },
@@ -121,7 +134,7 @@ export default function BuyCryptoDrawer({
       setOverlayOpen(false);
       setOverlayFallbackIframe(true);
     }
-  }, [options?.moonpaySdk, paymentMethod, onFunded]);
+  }, [options?.moonpaySdk, paymentMethod, notifyFundedOnce]);
 
   // Auto-open the official MoonPay Overlay modal when a MoonPay checkout order becomes pending
   useEffect(() => {
@@ -151,7 +164,7 @@ export default function BuyCryptoDrawer({
           setOrder(d.order);
           if (d.order.status === 'completed') {
             clearInterval(pollRef.current);
-            onFunded?.(d.order);
+            await notifyFundedOnce(d.order);
           } else if (['failed', 'expired'].includes(d.order.status)) {
             clearInterval(pollRef.current);
           }
@@ -159,7 +172,7 @@ export default function BuyCryptoDrawer({
       } catch { /* transient network */ }
     }, 4000);
     return () => clearInterval(pollRef.current);
-  }, [order, onFunded]);
+  }, [order, notifyFundedOnce]);
 
   const startBuy = async () => {
     setErr('');
@@ -200,6 +213,7 @@ export default function BuyCryptoDrawer({
 
   if (order) {
     const isMoonPay = order.provider === 'moonpay' && Boolean(order.sessionUrl);
+    const isMoonPaySandbox = isMoonPay && (options?.moonpaySdk?.environment === 'sandbox' || String(order.sessionUrl || '').includes('sandbox.moonpay.com'));
     const isIframe = order.embedType === 'moonpay_iframe' && order.sessionUrl && overlayFallbackIframe;
     const isCompleted = order.status === 'completed';
     const isFailed = order.status === 'failed' || order.status === 'expired';
@@ -223,19 +237,31 @@ export default function BuyCryptoDrawer({
           <span className={`cx-status ${order.status}`}>{order.status}</span>
         </div>
 
+        {isMoonPaySandbox && !isCompleted && (
+          <div className="cx-err" style={{ marginTop: 4, marginBottom: 10 }}>
+            <b>MoonPay Sandbox Mode Active:</b> This server is currently pointing to MoonPay&apos;s test environment, so real cards and Apple/Google Pay will be declined until live production keys are enabled.
+          </div>
+        )}
+
         <div className={`cx-guide-box ${isCompleted ? 'done' : ''}`}>
           <div className="cx-guide-badge">
-            {isCompleted ? 'PAYMENT COMPLETE · READY TO FINISH' : 'STEP 4 OF 4 · FINISH PAYMENT'}
+            {isCompleted
+              ? deliveringCoins
+                ? 'PAYMENT COMPLETE · DELIVERING COINS…'
+                : 'PAYMENT COMPLETE · READY TO FINISH'
+              : 'FINAL STEP · COMPLETE PAYMENT'}
           </div>
           <p className="cx-guide-text">
             {isCompleted
-              ? `Your $${order.fiatUsd.toFixed(2)} ${order.symbol} top-up arrived in your Casino Wallet! Tap the glowing button below to claim your coins.`
+              ? deliveringCoins
+                ? `Payment confirmed! Automatically delivering your ${shortfallContext?.packageTitle || 'Gold Coin'} pack right now…`
+                : `Your $${order.fiatUsd.toFixed(2)} ${order.symbol} top-up arrived in your Casino Wallet! Tap the button below to claim your coins.`
               : isMoonPay && !overlayFallbackIframe
               ? overlayOpen
-                ? `Complete your $${order.fiatUsd.toFixed(2)} payment in the MoonPay checkout overlay. Your balance updates automatically once finished.`
-                : `Tap "Open MoonPay Overlay Checkout" below to complete your $${order.fiatUsd.toFixed(2)} payment. Your balance updates automatically once finished.`
+                ? `Complete your $${order.fiatUsd.toFixed(2)} payment in the MoonPay popup. Your Gold Coins will be delivered automatically as soon as it finishes.`
+                : `Tap "Open MoonPay Checkout" below (or switch to Embedded Checkout) to complete your $${order.fiatUsd.toFixed(2)} payment. Your Gold Coins deliver automatically once confirmed.`
               : isIframe
-              ? `Complete your $${order.fiatUsd.toFixed(2)} payment inside the highlighted box below. Your balance updates automatically once finished.`
+              ? `Complete your $${order.fiatUsd.toFixed(2)} payment inside the box below. Your Gold Coins deliver automatically once confirmed.`
               : order.sessionUrl
               ? `Tap the gold button below to finish your $${order.fiatUsd.toFixed(2)} payment with ${activeProv?.label || 'our payment partner'}.`
               : `This ${order.provider} order is waiting for verified payment confirmation. Tap the gold button below to check status once payment settles.`}
@@ -256,10 +282,11 @@ export default function BuyCryptoDrawer({
           {isCompleted && (
             <div className="cx-ok" style={{ margin: '8px 0 0' }}>
               <CheckCircle2 size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-              Funds have arrived in your casino wallet!
-              {shortfallContext?.packageTitle
-                ? ` Tap below to finish your ${shortfallContext.packageTitle} coin pack.`
-                : ''}
+              {deliveringCoins
+                ? `Funds arrived! Finishing your ${shortfallContext?.packageTitle || 'Gold Coin'} pack automatically…`
+                : shortfallContext?.packageTitle
+                ? `Funds arrived in your casino wallet! Tap below to finish your ${shortfallContext.packageTitle} coin pack.`
+                : 'Funds have arrived in your casino wallet!'}
             </div>
           )}
 
@@ -271,9 +298,20 @@ export default function BuyCryptoDrawer({
                 style={{ width: '100%' }}
                 onClick={() => openMoonPayOverlay(order)}
               >
-                {overlayOpen ? 'Reopen MoonPay Overlay Checkout' : 'Open MoonPay Overlay Checkout'}
+                {overlayOpen ? 'Reopen MoonPay Checkout' : 'Open MoonPay Checkout'}
               </button>
-              <div style={{ textAlign: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: 16, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="cx-link-back"
+                  onClick={() => {
+                    try { moonpaySdkRef.current?.close?.(); } catch {}
+                    setOverlayOpen(false);
+                    setOverlayFallbackIframe(true);
+                  }}
+                >
+                  Show Embedded Checkout Here
+                </button>
                 <a
                   className="cx-link-back"
                   style={{ display: 'inline-flex', textDecoration: 'none' }}
@@ -281,7 +319,7 @@ export default function BuyCryptoDrawer({
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  Prefer a new tab? Open MoonPay checkout directly <ExternalLink size={14} />
+                  Open in New Tab <ExternalLink size={14} />
                 </a>
               </div>
             </div>
@@ -328,8 +366,12 @@ export default function BuyCryptoDrawer({
 
         <div className="cx-sticky-cta">
           {isCompleted ? (
-            <button type="button" className="cx-btn cx-btn-glow" style={{ width: '100%' }} onClick={() => onFunded?.(order)}>
-              {shortfallContext?.packageTitle ? `Claim ${shortfallContext.packageTitle} Coins Now →` : 'Return to Wallet →'}
+            <button type="button" className="cx-btn cx-btn-glow" style={{ width: '100%' }} disabled={deliveringCoins} onClick={() => onFunded?.(order)}>
+              {deliveringCoins
+                ? 'Delivering Coins…'
+                : shortfallContext?.packageTitle
+                ? `Claim ${shortfallContext.packageTitle} Coins Now →`
+                : 'Return to Wallet →'}
             </button>
           ) : !isMoonPay && !isIframe && order.sessionUrl && order.status === 'pending' ? (
             <a
@@ -356,7 +398,7 @@ export default function BuyCryptoDrawer({
                     : await api.onRampOrder(order.id);
                   if (d?.order) {
                     setOrder(d.order);
-                    if (d.order.status === 'completed') onFunded?.(d.order);
+                    if (d.order.status === 'completed') await notifyFundedOnce(d.order);
                   }
                 } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
               }}

@@ -669,4 +669,60 @@ CREATE TABLE IF NOT EXISTS saved_payment_methods (
   UNIQUE (user_id, provider, vault_id)
 );
 CREATE INDEX IF NOT EXISTS idx_saved_pm_user ON saved_payment_methods(user_id, revoked_at, is_default DESC);
+
+-- ============================================================================
+-- Server-Authoritative 4-Tier Jackpot Pools & Immutable Winner Receipts
+-- Progressive balances, contributions, reserves, and cap overflows are stored
+-- in exact integer sub-units (1 base unit = 10,000 sub-units) to guarantee
+-- zero floating-point drift and zero rounding loss on low-bet spins.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS jackpot_pools (
+  currency TEXT NOT NULL CHECK (currency IN ('GC','SC')),
+  tier_id TEXT NOT NULL CHECK (tier_id IN ('mini','minor','major','grand')),
+  tier_type TEXT NOT NULL CHECK (tier_type IN ('fixed','progressive')),
+  seed_sub_units INTEGER NOT NULL CHECK (seed_sub_units >= 0),
+  pool_sub_units INTEGER NOT NULL CHECK (pool_sub_units >= 0),
+  reserve_sub_units INTEGER NOT NULL DEFAULT 0,
+  overflow_sub_units INTEGER NOT NULL DEFAULT 0 CHECK (overflow_sub_units >= 0),
+  cap_sub_units INTEGER,
+  total_wagered_units INTEGER NOT NULL DEFAULT 0 CHECK (total_wagered_units >= 0),
+  total_contributed_sub_units INTEGER NOT NULL DEFAULT 0 CHECK (total_contributed_sub_units >= 0),
+  total_paid_units INTEGER NOT NULL DEFAULT 0 CHECK (total_paid_units >= 0),
+  hit_count INTEGER NOT NULL DEFAULT 0 CHECK (hit_count >= 0),
+  last_hit_at TEXT,
+  last_winner_alias TEXT,
+  last_win_units INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (currency, tier_id)
+);
+
+CREATE TABLE IF NOT EXISTS jackpot_wins (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  confirmation_code TEXT NOT NULL UNIQUE,
+  spin_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  winner_alias TEXT NOT NULL,
+  currency TEXT NOT NULL CHECK (currency IN ('GC','SC')),
+  tier_id TEXT NOT NULL CHECK (tier_id IN ('mini','minor','major','grand')),
+  tier_label TEXT NOT NULL,
+  jackpot_type TEXT NOT NULL CHECK (jackpot_type IN ('fixed','progressive')),
+  bet_units INTEGER NOT NULL CHECK (bet_units > 0),
+  seed_units INTEGER NOT NULL CHECK (seed_units >= 0),
+  progressive_units INTEGER NOT NULL DEFAULT 0 CHECK (progressive_units >= 0),
+  payout_units INTEGER NOT NULL CHECK (payout_units > 0),
+  pool_before_units INTEGER NOT NULL CHECK (pool_before_units >= 0),
+  pool_after_units INTEGER NOT NULL CHECK (pool_after_units >= 0),
+  hit_probability REAL NOT NULL,
+  rng_draw REAL NOT NULL,
+  epoch INTEGER NOT NULL,
+  nonce INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_jackpot_wins_created ON jackpot_wins(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_jackpot_wins_user ON jackpot_wins(user_id, created_at DESC);
+CREATE TRIGGER IF NOT EXISTS jackpot_wins_no_update BEFORE UPDATE ON jackpot_wins
+BEGIN SELECT RAISE(ABORT, 'jackpot_wins is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS jackpot_wins_no_delete BEFORE DELETE ON jackpot_wins
+BEGIN SELECT RAISE(ABORT, 'jackpot_wins is append-only'); END;
 `;

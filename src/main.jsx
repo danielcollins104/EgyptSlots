@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import { installEgyptPerf } from './polish/egyptPerf.js';
 import './polish/egyptPolish.css';
+import './styles/design-system.css';
 
 function hidePrebootSplashOnError() {
   try {

@@ -9,7 +9,7 @@
 // LIVE RAILS:
 //   1. Crypto Vault        — USDT / SOL / ETH / BTC, live on-chain verification (+5% SC)
 //   2. Cash App Pay        — P2P $Cashtag with unique per-order reference (+5% SC)
-//   3. Card → Crypto Bridge — Topper / MoonPay / Guardarian on-ramps (card in, crypto out)
+//   3. Card → Crypto Bridge — Topper / Guardarian on-ramps (card in, crypto out)
 // ============================================================================
 
 import { paymentProcessorRegistry } from '../payments/processorRegistry.js';
@@ -86,7 +86,7 @@ export const sweepstakesCheckoutController = {
   },
 
   /**
-   * Card-to-crypto on-ramp bridges (Topper / MoonPay / Guardarian).
+   * Card-to-crypto on-ramp bridges (Topper / Guardarian).
    * Lets any player pay with Visa / Mastercard / Apple Pay via licensed
    * on-ramps while funds settle directly into our self-custody wallet.
    * This is the interim card path until the Skrill gateway goes live.
@@ -103,13 +103,6 @@ export const sweepstakesCheckoutController = {
         url: `https://app.topperpay.com/?crypto=SOL&target_address=${encodeURIComponent(
           solAddress
         )}&fiat=USD&amount=${encodeURIComponent(amountUsd)}`,
-      },
-      {
-        id: 'moonpay',
-        name: 'MoonPay Express (Card / Apple Pay → Instant Wallet)',
-        url: `https://buy.moonpay.com/?currencyCode=sol&walletAddress=${encodeURIComponent(
-          solAddress
-        )}&baseCurrencyCode=usd&baseCurrencyAmount=${encodeURIComponent(amountUsd)}`,
       },
       {
         id: 'guardarian',
