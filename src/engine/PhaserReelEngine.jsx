@@ -14,6 +14,8 @@ import {
 } from '../plugins/smoothPerformancePlugin';
 import { tactileImpact } from '../plugins/tactileImpactPlugin';
 import { getCachedImage } from '../services/assetPreloader';
+import { experienceEventManager } from '../experience/ExperienceEventManager';
+import { visualFeedbackEngine } from '../experience/VisualFeedbackEngine';
 
 // Native internal resolution (exact 5:3 aspect ratio matching 1315x789 PSD reel_net)
 const GAME_W = 850;
@@ -1039,8 +1041,11 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     };
 
     const spawnParticles = (x, y, count = 18, colorHex = '#ffd700') => {
+      const mult = visualFeedbackEngine.getParticleMultiplier();
+      const scaledCount = Math.round(count * mult);
+      if (scaledCount <= 0) return;
       const maxPerBurst = smoothPerformance.getProfile().maxParticles || 18;
-      const cappedCount = Math.min(count, maxPerBurst);
+      const cappedCount = Math.min(scaledCount, maxPerBurst);
       const hardPoolCap = maxPerBurst * 3;
       const palette = [colorHex, '#ffd700', '#00e5ff', '#10b981', '#f43f5e', '#c084fc'];
       for (let i = 0; i < cappedCount; i++) {
@@ -1576,6 +1581,10 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         soundEngine.playReelStop(reel.colIndex, hasSpecial);
         audioManager.spin.onReelStopped(reel.colIndex, { hasSpecial, hasSpecialSlam: false, hitOrder: 1 });
       }
+      experienceEventManager.emit('exp:reel_stop', {
+        col: reel.colIndex,
+        isSpecial: Boolean(hasSpecial || hasSpecialSlam),
+      });
       if (hasSpecial) {
         spawnParticles(
           reel.centerX,
@@ -1709,6 +1718,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           if (directive.audio.shouldPlayRiser) {
             nextReel.suspenseRiserPlayed = true;
             soundEngine.playAnticipationRiser(totalSuspenseSec + 0.1, directive.audio.riserStage);
+            experienceEventManager.emit('exp:anticipation_start', { col: directive.nextCol });
             ambientMusicEngine.setSuspense?.(
               directive.audio.ambientSuspenseLevel,
               Math.round(totalSuspenseSec * 1000 + 350)
@@ -3043,6 +3053,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
                     y: r * ROW_H + ROW_H / 2,
                   }))
                 : allPts.slice(0, activeWin.matchCount);
+            const activeLineColor = visualFeedbackEngine.getPaylineColor(activeWin.line.color, activeWinIdx);
 
             // Subtle dashed path for the full 5-reel payline template
             if (activeWin.matchCount < COLS) {
@@ -3052,7 +3063,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
               allPts.forEach((p, idx) =>
                 idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)
               );
-              ctx.strokeStyle = activeWin.line.color;
+              ctx.strokeStyle = activeLineColor;
               ctx.lineWidth = 3;
               ctx.globalAlpha = 0.28;
               ctx.stroke();
@@ -3062,14 +3073,14 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
             // Bright solid laser strictly across the actual winning combination (0 .. matchCount - 1)
             ctx.beginPath();
             winPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-            ctx.strokeStyle = activeWin.line.color;
+            ctx.strokeStyle = activeLineColor;
             ctx.lineWidth = 15;
             ctx.globalAlpha = 0.34;
             ctx.stroke();
 
             ctx.beginPath();
             winPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-            ctx.strokeStyle = activeWin.line.color;
+            ctx.strokeStyle = activeLineColor;
             ctx.lineWidth = 6.5;
             ctx.globalAlpha = 0.96;
             ctx.stroke();

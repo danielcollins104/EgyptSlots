@@ -27177,3 +27177,269 @@ dialog::backdrop {
     min-height: 48px;
   }
 }
+
+/* ============================================================================
+   UNIFIED EXPERIENCE SYSTEM: ACCESSIBILITY, SETTINGS & SESSION GOAL UI
+   ============================================================================ */
+.exp-settings-modal {
+  max-width: 780px;
+  width: min(94vw, 780px);
+}
+
+.exp-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+@media (max-width: 680px) {
+  .exp-settings-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.exp-card {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(250, 204, 21, 0.25);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.exp-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #fde047;
+  text-transform: uppercase;
+}
+
+.exp-card-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.exp-card-header-row .exp-card-title {
+  margin-bottom: 0;
+}
+
+.exp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: #e2e8f0;
+}
+
+.exp-row input[type='range'] {
+  width: 100%;
+  accent-color: #facc15;
+}
+
+.exp-sublabel {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-bottom: 5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.exp-pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.exp-pill {
+  min-height: 48px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.exp-pill.active {
+  background: rgba(250, 204, 21, 0.22);
+  border-color: #facc15;
+  color: #fef08a;
+}
+
+.exp-hint {
+  margin: 8px 0 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #94a3b8;
+}
+
+.exp-goal-progress {
+  margin-top: 10px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.exp-goal-bar {
+  width: 100%;
+  height: 7px;
+  background: rgba(15, 23, 42, 0.9);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: 4px;
+  border: 1px solid rgba(250, 204, 21, 0.25);
+}
+
+.exp-goal-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #facc15);
+  transition: width 0.25s ease;
+}
+
+.exp-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.exp-stats-grid > div {
+  background: rgba(2, 6, 23, 0.55);
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.exp-stats-grid span {
+  font-size: 10px;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+
+.exp-stats-grid strong {
+  font-size: 13px;
+  color: #f8fafc;
+}
+
+.exp-stats-grid strong.pos {
+  color: #4ade80;
+}
+
+.exp-stats-grid strong.neg {
+  color: #fbbf24;
+}
+
+.exp-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.exp-settings-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.exp-reset-link {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.exp-done-btn {
+  min-height: 48px;
+  padding: 10px 24px;
+  border-radius: 10px;
+  border: 1px solid #facc15;
+  background: linear-gradient(135deg, #eab308, #ca8a04);
+  color: #0f172a;
+  font-weight: 800;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.exp-goal-banner {
+  position: fixed;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9990;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(92vw, 640px);
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1.5px solid #38bdf8;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+  color: #f8fafc;
+}
+
+.exp-goal-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 260px;
+}
+
+.exp-goal-banner-text strong {
+  font-size: 13px;
+  color: #fde047;
+}
+
+.exp-goal-banner-text span {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.exp-goal-banner-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Colorblind-Safe Okabe-Ito High-Contrast Overrides */
+html.dc-palette-cb .exp-pill.active,
+html.dc-palette-cb .exp-goal-banner {
+  border-color: #56B4E9;
+}
+
+html.dc-palette-cb .exp-stats-grid strong.pos {
+  color: #56B4E9;
+}
+
+html.dc-palette-cb .exp-stats-grid strong.neg {
+  color: #E69F00;
+}
+
+/* Minimal Visual Intensity Mode */
+html[data-visual-intensity='minimal'] .ambient-atmosphere-canvas,
+html[data-visual-intensity='minimal'] .cabinet-sparks {
+  opacity: 0.25 !important;
+}

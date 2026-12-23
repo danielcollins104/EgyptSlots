@@ -100,6 +100,12 @@ import {
   STAGE_SIGNATURE_MOVES,
 } from './plugins/guardianAcrobaticsPlugin';
 import { tactileImpact } from './plugins/tactileImpactPlugin';
+import {
+  experienceEventManager,
+  classifySpinOutcome as classifyExperienceOutcome,
+} from './experience/ExperienceEventManager';
+import { playerPreferenceManager } from './experience/PlayerPreferenceManager';
+import { sessionExperienceManager } from './experience/SessionExperienceManager';
 import './App.css';
 
 // Lazy-loaded secondary modals & bonus stages (cuts critical boot JS parse/eval time by >55% on mobile CPUs)
@@ -115,6 +121,7 @@ const AdminPayoutCenter = lazy(() => import('./components/AdminFinanceConsole'))
 const LowBalanceOfferModal = lazy(() => import('./components/LowBalanceOfferModal'));
 const VipPromoAdModal = lazy(() => import('./components/VipPromoAdModal'));
 const ResponsibleGamingModal = lazy(() => import('./components/ResponsibleGamingModal'));
+const ExperienceSettingsModal = lazy(() => import('./components/ExperienceSettingsModal'));
 const PrivacyTermsModal = lazy(() => import('./components/PrivacyTermsModal'));
 const BigWinPopup = lazy(() => import('./components/BigWinPopup'));
 const RelicAlbumModal = lazy(() => import('./components/RelicAlbumModal'));
@@ -710,6 +717,7 @@ export default function App() {
   const [winSplashAmount, setWinSplashAmount] = useState(0);
   const handleCloseWinSplash = useCallback(() => {
     setWinSplashAmount(0);
+    experienceEventManager.emit('exp:celebration_end');
   }, []);
   const [winningLines, setWinningLines] = useState(EMPTY_WIN_LINES);
   const [winningCells, setWinningCells] = useState(EMPTY_WIN_CELLS);
@@ -1219,6 +1227,13 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [responsibleGamingOpen, setResponsibleGamingOpen] = useState(false);
+  const [experienceModalOpen, setExperienceModalOpen] = useState(false);
+  const [sessionExpSnap, setSessionExpSnap] = useState(() => sessionExperienceManager.getSnapshot());
+  useEffect(() => {
+    experienceEventManager.init();
+    const unsub = sessionExperienceManager.subscribe(setSessionExpSnap);
+    return () => unsub();
+  }, []);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalInitialSection, setLegalInitialSection] = useState('sweeps'); // 'sweeps' | 'privacy' | 'terms' | 'liquidity'
   const openLegalSection = useCallback((section) => {
@@ -1237,6 +1252,7 @@ export default function App() {
       lowBalanceOfferOpen ||
       vipPromoAdOpen ||
       responsibleGamingOpen ||
+      experienceModalOpen ||
       missionsModalOpen ||
       relicAlbumOpen ||
       solarCupOpen ||
@@ -1892,6 +1908,7 @@ export default function App() {
     const next = audioManager.volume.toggleMasterMute();
     setMuted(next);
     soundEngine.setMuted(next);
+    playerPreferenceManager.update({ sfxMuted: next });
   };
 
   const handleColumnStop = useCallback(
@@ -2259,6 +2276,17 @@ export default function App() {
 
     const revealSpinWinTotal = (amountToDisplay, isBigHit, customFloatingText = null) => {
       if (!amountToDisplay || amountToDisplay <= 0) return;
+      const isPartialReturn = classifyExperienceOutcome(amountToDisplay, spinBet) === 'partial_return';
+      if (isPartialReturn) {
+        // Dixon et al. (2013) & Barton et al. (2017): Never disguise a partial return (< bet) as a celebratory win
+        setFloatingWinText(
+          isSC ? `RETURN +${formatCoinValue(amountToDisplay)} SC` : `RETURN +${amountToDisplay.toLocaleString()} GC`
+        );
+        setFloatingWinKey((k) => k + 1);
+        setBigWinAmount(0);
+        setWinSplashAmount(0);
+        return;
+      }
       setFloatingWinText(
         customFloatingText ||
           (isSC ? `+${formatCoinValue(amountToDisplay)} SC` : `+${amountToDisplay.toLocaleString()} GC`)
@@ -2276,6 +2304,8 @@ export default function App() {
     const commitAuthoritativeBalance = () => {
       if (serverBalance) applyServerBalance(serverBalance);
     };
+
+    const baseOutcomeKind = classifyExperienceOutcome(finalTotalWin, spinBet);
 
     if (baseWin > 0) {
       if (!shouldTriggerGuardianPowerUpSequence) {
@@ -2295,6 +2325,13 @@ export default function App() {
         payout: finalTotalWin,
         isJackpot: confirmedJackpot,
         jackpotTier: s.jackpotTier || null,
+      });
+      experienceEventManager.emit('exp:spin_outcome', {
+        currency: s.currency || currencyMode,
+        bet: spinBet,
+        win: finalTotalWin,
+        isBig: isBigTotal,
+        bonusTriggered: bonusCount >= 3 || Boolean(bonusTrigger),
       });
       if (!isEthicalPartial) {
         triggerCabinetImpact(isBigBase ? 'mega' : 'win');
@@ -2386,6 +2423,13 @@ export default function App() {
       soundEngine.stopAnticipationRiser({ resolve: 'miss' });
       ambientMusicEngine.clearSuspense?.();
       audioManager.rewards.playOutcome({ wager: spinBet, payout: 0, playLossCue: false });
+      experienceEventManager.emit('exp:spin_outcome', {
+        currency: s.currency || currencyMode,
+        bet: spinBet,
+        win: finalTotalWin,
+        isBig: false,
+        bonusTriggered: Boolean(bonusTrigger),
+      });
       if (nearMiss?.isNearMiss) {
         setStatusMessage(`CLOSE REVEAL • ${nearMiss.description}`);
       } else {
@@ -2398,6 +2442,7 @@ export default function App() {
       isGuardianSequenceActiveRef.current = true;
       setIsGuardianSequenceActive(true);
       setGuardianAction(true);
+      experienceEventManager.emit('exp:guardian_strike');
 
       const cellsToZap = cascade.cellsToZap || [[1, 1], [2, 1], [3, 1]];
       const wasClimaxStrike = Boolean(cascade.wasClimaxStrike);
@@ -2480,6 +2525,15 @@ export default function App() {
 
           if (totalToDisplay > 0) {
             revealSpinWinTotal(totalToDisplay, isTotalBig, customText);
+          }
+          if (baseWin <= 0) {
+            experienceEventManager.emit('exp:spin_outcome', {
+              currency: s.currency || currencyMode,
+              bet: spinBet,
+              win: finalTotalWin,
+              isBig: isTotalBig,
+              bonusTriggered: Boolean(bonusTrigger),
+            });
           }
 
           if (bonusTrigger) {
@@ -3154,6 +3208,7 @@ export default function App() {
       audioManager.unlock();
       audioManager.spin.onSpinPressed();
       soundEngine.playSpinStart();
+      experienceEventManager.emit('exp:spin_start', { currency: currencyMode, bet: currentBet });
 
       // Occasional crisp spin-start martial flourish (only for awakened Stage 1+ guardians!)
       if (!turboFlow && Math.random() < 0.45) {
@@ -3332,6 +3387,7 @@ export default function App() {
         if (lowBalanceOfferOpen) setLowBalanceOfferOpen(false);
         if (vipPromoAdOpen) setVipPromoAdOpen(false);
         if (responsibleGamingOpen) setResponsibleGamingOpen(false);
+        if (experienceModalOpen) setExperienceModalOpen(false);
         if (missionsModalOpen) setMissionsModalOpen(false);
         if (relicAlbumOpen) setRelicAlbumOpen(false);
         if (solarCupOpen) setSolarCupOpen(false);
@@ -4237,6 +4293,20 @@ export default function App() {
           >
             <ShieldCheck size={15} color="#38bdf8" />
             <span>RG Limits</span>
+          </button>
+
+          <button
+            className="dc-action-btn"
+            onClick={() => {
+              soundEngine.playButtonClick(650);
+              experienceEventManager.emit('exp:ui_tap');
+              setExperienceModalOpen(true);
+            }}
+            onMouseEnter={() => soundEngine.playButtonHover()}
+            title="Sensory, Accessibility, Reduced Motion & Session Goal Settings"
+            aria-label="Experience and Accessibility Settings"
+          >
+            <span>🎛️ Experience</span>
           </button>
 
           <button
@@ -6053,7 +6123,10 @@ export default function App() {
             currencyMode={currencyMode}
             betAmount={Math.max(currentBet, currentLineBet * 15)}
             playerName={currentUser?.displayName || currentUser?.name || 'Pharaoh VIP'}
-            onClose={() => setBigWinAmount(0)}
+            onClose={() => {
+              setBigWinAmount(0);
+              experienceEventManager.emit('exp:celebration_end');
+            }}
             onClaimVipOffer={(wonAmt) => {
               setBigWinAmount(0);
               setVipPromoLastWin(wonAmt || bigWinAmount);
@@ -6109,6 +6182,46 @@ export default function App() {
             coins={goldCoinsRef.current ?? goldCoins}
             sweepsCoins={sweepsCoinsRef.current ?? sweepsCoins}
           />
+        )}
+
+        {/* Experience, Sensory, Accessibility & Voluntary Session Goal Modal */}
+        {experienceModalOpen && (
+          <ExperienceSettingsModal
+            isOpen={experienceModalOpen}
+            onClose={() => setExperienceModalOpen(false)}
+            currencyMode={currencyMode}
+          />
+        )}
+
+        {/* Voluntary Session Goal Natural Stopping Point Banner */}
+        {sessionExpSnap.goalReached && (
+          <div className="exp-goal-banner" role="status" aria-live="polite">
+            <div className="exp-goal-banner-text">
+              <strong>🎯 Session Goal Reached ({sessionExpSnap.spins} Spins)</strong>
+              <span>
+                You set a voluntary goal of {sessionExpSnap.sessionGoalSpins} spins. Take a breather, review your session summary, or continue when ready.
+              </span>
+            </div>
+            <div className="exp-goal-banner-actions">
+              <button
+                type="button"
+                className="exp-pill"
+                onClick={() => {
+                  sessionExperienceManager.acknowledgeGoalAndContinue();
+                  setExperienceModalOpen(true);
+                }}
+              >
+                Session Summary
+              </button>
+              <button
+                type="button"
+                className="exp-pill active"
+                onClick={() => sessionExperienceManager.acknowledgeGoalAndContinue()}
+              >
+                Continue Playing
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Legal & Compliance: Sweepstakes Rules (AMOE), Privacy, Terms — footer-linked */}
