@@ -7,13 +7,13 @@
     "androidScheme": "https"
   },
   "android": {
-    "allowMixedContent": true,
-    "captureInput": true,
-    "webContentsDebuggingEnabled": true
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
   },
   "ios": {
     "contentInset": "automatic",
-    "preferredContentMode": "mobile",
+    "preferredContentMode": "recommended",
     "allowsLinkPreview": false,
     "scrollEnabled": false
   },

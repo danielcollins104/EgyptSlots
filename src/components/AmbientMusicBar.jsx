@@ -6,6 +6,7 @@ export default function AmbientMusicBar({ className = '' }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTrack, setCurrentTrack] = useState(() => ambientMusicEngine.getCurrentTrack());
   const [volume, setVolume] = useState(() => ambientMusicEngine.userVolume);
+  const [adaptive, setAdaptive] = useState(() => ambientMusicEngine.getAdaptiveState?.() || null);
   const [showSlider, setShowSlider] = useState(false);
 
   useEffect(() => {
@@ -13,6 +14,9 @@ export default function AmbientMusicBar({ className = '' }) {
       setIsPlaying(state.isPlaying);
       setCurrentTrack(state.currentTrack);
       setVolume(state.volume);
+      if (state.adaptive) {
+        setAdaptive(state.adaptive);
+      }
     });
     return unsub;
   }, []);
@@ -33,12 +37,22 @@ export default function AmbientMusicBar({ className = '' }) {
     ambientMusicEngine.setVolume(newVol);
   };
 
+  const adaptiveTier = isPlaying && adaptive ? adaptive.tier : 'calm';
+  const adaptiveLabel = adaptive?.tierLabel || 'CALM FLOW';
+
   return (
-    <div className={`ambient-music-widget ${className}`}>
+    <div
+      className={`ambient-music-widget ${className}`}
+      data-adaptive-tier={adaptiveTier}
+    >
       <button
-        className={`ambient-music-pill ${isPlaying ? 'playing' : 'paused'}`}
+        className={`ambient-music-pill ${isPlaying ? 'playing' : 'paused'} tier-${adaptiveTier}`}
         onClick={handleToggle}
-        title={isPlaying ? 'Pause Ambient Flow Music' : 'Play Ambient Flow Music'}
+        title={
+          isPlaying
+            ? `Pause Adaptive Flow Music (${adaptiveLabel} • ${adaptive?.bpm ?? 92} BPM)`
+            : 'Play Adaptive Flow Music'
+        }
         aria-label="Ambient Flow Music"
       >
         <Disc size={13} className={`music-disc-icon ${isPlaying ? 'spinning' : ''}`} />
@@ -82,6 +96,9 @@ export default function AmbientMusicBar({ className = '' }) {
               className="ambient-vol-slider"
             />
             <span className="vol-popover-val">{Math.round(volume * 100)}% (Quiet Mix)</span>
+            <span className={`vol-popover-adaptive tier-${adaptiveTier}`}>
+              ADAPTIVE: {adaptiveLabel} • {adaptive ? `${Math.round((adaptive.filterHz || 1150) / 100) / 10}kHz` : '1.2kHz'}
+            </span>
           </div>
         )}
       </div>

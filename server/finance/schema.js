@@ -258,6 +258,7 @@ CREATE TRIGGER IF NOT EXISTS spins_no_update BEFORE UPDATE ON spins
 BEGIN SELECT RAISE(ABORT, 'spins are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS spins_no_delete BEFORE DELETE ON spins
 BEGIN SELECT RAISE(ABORT, 'spins are append-only'); END;
+CREATE INDEX IF NOT EXISTS idx_spins_user_created ON spins(user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS promo_claims (
   user_id TEXT NOT NULL,
@@ -299,8 +300,8 @@ BEGIN SELECT RAISE(ABORT, 'payout events are append-only'); END;
 CREATE TABLE IF NOT EXISTS player_game_state (
   user_id TEXT PRIMARY KEY REFERENCES users(id),
   bonus_meter INTEGER NOT NULL DEFAULT 0 CHECK (bonus_meter >= 0),
-  anubis_charge INTEGER NOT NULL DEFAULT 1 CHECK (anubis_charge >= 0 AND anubis_charge <= 4),
-  bastet_charge INTEGER NOT NULL DEFAULT 1 CHECK (bastet_charge >= 0 AND bastet_charge <= 4),
+  anubis_charge INTEGER NOT NULL DEFAULT 0 CHECK (anubis_charge >= 0 AND anubis_charge <= 4),
+  bastet_charge INTEGER NOT NULL DEFAULT 0 CHECK (bastet_charge >= 0 AND bastet_charge <= 4),
   next_guardian TEXT NOT NULL DEFAULT 'anubis' CHECK (next_guardian IN ('anubis','bastet')),
   vip_xp INTEGER NOT NULL DEFAULT 0 CHECK (vip_xp >= 0),
   vip_level INTEGER NOT NULL DEFAULT 1 CHECK (vip_level >= 1),
@@ -343,6 +344,37 @@ CREATE TABLE IF NOT EXISTS daily_missions (
   last_visit TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, date_key)
+);
+
+CREATE TABLE IF NOT EXISTS daily_mission_metrics (
+  user_id TEXT NOT NULL REFERENCES users(id),
+  date_key TEXT NOT NULL,
+  metrics_json TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, date_key)
+);
+
+CREATE TABLE IF NOT EXISTS weekly_missions (
+  user_id TEXT NOT NULL REFERENCES users(id),
+  week_key TEXT NOT NULL,
+  metrics_json TEXT NOT NULL DEFAULT '{}',
+  claimed_json TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, week_key)
+);
+
+CREATE TABLE IF NOT EXISTS player_progression (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  season_key TEXT NOT NULL,
+  pass_xp INTEGER NOT NULL DEFAULT 0 CHECK (pass_xp >= 0),
+  pass_premium INTEGER NOT NULL DEFAULT 0 CHECK (pass_premium IN (0,1)),
+  pass_free_claimed_json TEXT NOT NULL DEFAULT '{}',
+  pass_premium_claimed_json TEXT NOT NULL DEFAULT '{}',
+  story_state_json TEXT NOT NULL DEFAULT '{}',
+  ankh_shields INTEGER NOT NULL DEFAULT 2 CHECK (ankh_shields >= 0),
+  total_hard_clears INTEGER NOT NULL DEFAULT 0 CHECK (total_hard_clears >= 0),
+  unlocked_auras_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS geo_checks (
@@ -408,6 +440,31 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 );
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_family ON refresh_tokens(family_id);
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user ON refresh_tokens(user_id);
+
+-- WebAuthn Passkeys (discoverable credentials for Conditional UI, Immediate Quick Sign-In & Silent Post-Login Promotion)
+CREATE TABLE IF NOT EXISTS user_passkeys (
+  credential_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  public_key_spki TEXT NOT NULL,
+  alg INTEGER NOT NULL DEFAULT -7,
+  sign_count INTEGER NOT NULL DEFAULT 0 CHECK (sign_count >= 0),
+  transports_json TEXT NOT NULL DEFAULT '[]',
+  label TEXT NOT NULL DEFAULT 'Device Passkey',
+  created_at TEXT NOT NULL,
+  last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_user_passkeys_user ON user_passkeys(user_id);
+
+CREATE TABLE IF NOT EXISTS webauthn_challenges (
+  challenge TEXT PRIMARY KEY,
+  user_id TEXT,
+  purpose TEXT NOT NULL CHECK (purpose IN ('login','register')),
+  rp_id TEXT NOT NULL,
+  expected_uv TEXT NOT NULL DEFAULT 'preferred',
+  conditional INTEGER NOT NULL DEFAULT 0 CHECK (conditional IN (0,1)),
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
 
 -- ============================================================================
 -- Embedded Non-Custodial Crypto Wallet, On-Ramp, Checkout & Off-Ramp Tables
@@ -593,4 +650,23 @@ CREATE TABLE IF NOT EXISTS privacy_requests (
   resolved_by TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_privacy_requests_user ON privacy_requests(user_id, created_at);
+
+-- Tokenized Saved Card-on-File vault (PCI SAQ-A: stores ONLY opaque gateway vault_id + masked brand/last4/exp; NEVER PAN or CVV)
+CREATE TABLE IF NOT EXISTS saved_payment_methods (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  provider TEXT NOT NULL,
+  vault_id TEXT NOT NULL,
+  brand TEXT NOT NULL DEFAULT 'card',
+  last4 TEXT NOT NULL,
+  exp_month INTEGER,
+  exp_year INTEGER,
+  label TEXT,
+  is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0,1)),
+  created_at TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at TEXT,
+  UNIQUE (user_id, provider, vault_id)
+);
+CREATE INDEX IF NOT EXISTS idx_saved_pm_user ON saved_payment_methods(user_id, revoked_at, is_default DESC);
 `;

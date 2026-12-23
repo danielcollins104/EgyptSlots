@@ -7,10 +7,10 @@
  * rest of the application.
  */
 
-// Jurisdictions where the dual-currency (GC/SC) model is excluded (18 U.S. states per AISH-LEGAL-2026-04).
+// Jurisdictions where the dual-currency (GC/SC) model is excluded (17 U.S. states).
 // Override with DC_BLOCKED_STATES="CA,CT,..." (comma separated USPS codes).
 export const DEFAULT_BLOCKED_STATES = [
-  'CA', 'CT', 'DE', 'ID', 'IN', 'LA', 'MD', 'ME', 'MI', 'MN', 'MT', 'NJ', 'NV', 'NY', 'OK', 'TN', 'WA', 'WV',
+  'CA', 'CT', 'DE', 'ID', 'IN', 'LA', 'MD', 'ME', 'MI', 'MT', 'NJ', 'NV', 'NY', 'OK', 'TN', 'WA', 'WV',
 ];
 
 // State-specific age of majority / sweepstakes minimum age overrides (18+ baseline; 19+ AL/NE; 21+ MS).
@@ -173,6 +173,25 @@ export function loadConfig(env = process.env, overrides = {}) {
         password: env.NOWPAYMENTS_PASSWORD || null,
         payoutCurrencies: list(env.NOWPAYMENTS_PAYOUT_CURRENCIES, ['usdcbase', 'usdterc20', 'usdttrc20', 'usdtmatic', 'btc', 'eth', 'sol']),
       },
+      nmi: {
+        apiBase: String(env.NMI_API_BASE || 'https://secure.nmi.com').trim().replace(/\/+$/, ''),
+        securityKey: env.NMI_SECURITY_KEY ? String(env.NMI_SECURITY_KEY).trim() : null,
+        tokenizationKey: env.NMI_TOKENIZATION_KEY ? String(env.NMI_TOKENIZATION_KEY).trim() : null,
+        webhookSecret: env.NMI_WEBHOOK_SECRET ? String(env.NMI_WEBHOOK_SECRET).trim() : null,
+        applePayEnabled:
+          env.NMI_APPLE_PAY_ENABLED !== undefined
+            ? String(env.NMI_APPLE_PAY_ENABLED).toLowerCase() === 'true'
+            : true,
+        googlePayEnabled:
+          env.NMI_GOOGLE_PAY_ENABLED !== undefined
+            ? String(env.NMI_GOOGLE_PAY_ENABLED).toLowerCase() === 'true'
+            : true,
+        googleMerchantId: env.NMI_GOOGLE_MERCHANT_ID ? String(env.NMI_GOOGLE_MERCHANT_ID).trim() : null,
+        allowSavedCards:
+          env.NMI_ALLOW_SAVED_CARDS !== undefined
+            ? String(env.NMI_ALLOW_SAVED_CARDS).toLowerCase() === 'true'
+            : true,
+      },
     },
 
     crypto: {
@@ -225,11 +244,11 @@ export function loadConfig(env = process.env, overrides = {}) {
         redirectUrl: env.COINBASE_ONRAMP_REDIRECT_URL || null,
       },
       moonpay: {
-        environment: env.MOONPAY_ENVIRONMENT || (isProd ? 'production' : 'sandbox'),
-        publishableKey: env.MOONPAY_PUBLISHABLE_KEY || null,
-        secretKey: env.MOONPAY_SECRET_KEY || null,
-        webhookSecret: env.MOONPAY_WEBHOOK_SECRET || null,
-        redirectUrl: env.MOONPAY_REDIRECT_URL || null,
+        environment: String(env.MOONPAY_ENVIRONMENT || (isProd ? 'production' : 'sandbox')).trim().toLowerCase(),
+        publishableKey: env.MOONPAY_PUBLISHABLE_KEY ? String(env.MOONPAY_PUBLISHABLE_KEY).trim().replace(/^['"]|['"]$/g, '') : null,
+        secretKey: env.MOONPAY_SECRET_KEY ? String(env.MOONPAY_SECRET_KEY).trim().replace(/^['"]|['"]$/g, '') : null,
+        webhookSecret: env.MOONPAY_WEBHOOK_SECRET ? String(env.MOONPAY_WEBHOOK_SECRET).trim().replace(/^['"]|['"]$/g, '') : null,
+        redirectUrl: env.MOONPAY_REDIRECT_URL ? String(env.MOONPAY_REDIRECT_URL).trim() : null,
       },
       transak: {
         environment: env.TRANSAK_ENVIRONMENT || (isProd ? 'production' : 'sandbox'),

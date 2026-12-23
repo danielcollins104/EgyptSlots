@@ -2,6 +2,7 @@ import { SWEEPSTAKES_CONFIG, calculateCustomPackage } from '../../src/config/swe
 import { AppError, bad, conflict, forbidden, notFound, newId, nowIso } from './ledger.js';
 import { WebhookSignatureError, sandboxProvider } from './providers.js';
 import { nowPaymentsProvider } from './nowpayments.js';
+import { nmiProvider, assertOpaquePaymentToken, normalizeCardBrand } from './nmi.js';
 
 const STOREFRONT_PACKAGES = () => [
   ...(SWEEPSTAKES_CONFIG.storePackages || []),
@@ -9,7 +10,21 @@ const STOREFRONT_PACKAGES = () => [
   ...(SWEEPSTAKES_CONFIG.highRollerPackages || []),
 ];
 
+export const FIRST_PURCHASE_WELCOME_PACKAGE = {
+  id: 'pkg_welcome',
+  tierTitle: 'Welcome',
+  tagline: 'First-Purchase Welcome Offer · 2x Gold Coins',
+  priceUsd: 9.99,
+  originalPriceUsd: 19.99,
+  goldCoins: 50000,
+  regularGoldCoins: 25000,
+  badge: 'FIRST PURCHASE · 2X GOLD COINS',
+  image: '/assets/store/pkg_coins_pile.jpg',
+  firstPurchaseOnly: true,
+};
+
 const ALL_PACKAGES = () => [
+  FIRST_PURCHASE_WELCOME_PACKAGE,
   ...STOREFRONT_PACKAGES(),
   ...(SWEEPSTAKES_CONFIG.rescuePackages || []),
 ];
@@ -51,6 +66,7 @@ export function resolvePackage(packageId, customUsd, maxUsdCents, { entertainmen
     amountUsdCents: Math.round(pkg.priceUsd * 100),
     gc: Math.round(pkg.goldCoins),
     scBonusCents: entertainmentOnly ? 0 : computeBonusScWhole(pkg.priceUsd) * 100,
+    firstPurchaseOnly: Boolean(pkg.firstPurchaseOnly),
   };
 }
 
@@ -63,6 +79,10 @@ export class PaymentService {
     if (enabled.includes('nowpayments')) {
       const np = nowPaymentsProvider(config, fetchImpl);
       if (np.configured) this.providers.set('nowpayments', np);
+    }
+    if (enabled.includes('nmi')) {
+      const nmi = nmiProvider(config, fetchImpl);
+      if (nmi.configured) this.providers.set('nmi', nmi);
     }
     this.crypto = null; // set by CryptoGateway when enabled
   }
@@ -95,6 +115,34 @@ export class PaymentService {
       }));
   }
 
+  isFirstPurchaseEligible(userId) {
+    if (!userId) return true;
+    const prior = this.db.get("SELECT 1 x FROM payment_intents WHERE user_id = ? AND status = 'succeeded' LIMIT 1", userId);
+    return !prior;
+  }
+
+  getFirstPurchaseOffer(userId = null) {
+    const gcOnly = Boolean(this.config.store?.entertainmentOnly);
+    const maxCents = this.config.purchases.maxUsdCents;
+    const p = FIRST_PURCHASE_WELCOME_PACKAGE;
+    if (Math.round(p.priceUsd * 100) > maxCents) return null;
+    const eligible = this.isFirstPurchaseEligible(userId);
+    return {
+      eligible,
+      id: p.id,
+      title: singleWordTitle(p.tierTitle, p.id),
+      label: 'First-Purchase Welcome Offer',
+      priceUsd: p.priceUsd,
+      originalPriceUsd: p.originalPriceUsd,
+      gc: p.goldCoins,
+      regularGc: p.regularGoldCoins,
+      sc: gcOnly ? 0 : computeBonusScWhole(p.priceUsd),
+      badge: gcOnly ? sanitizeGcBadge(p.badge) : p.badge,
+      image: p.image,
+      firstPurchaseOnly: true,
+    };
+  }
+
   listMethods() {
     return [...this.providers.values()].map((p) => ({
       provider: p.id,
@@ -102,6 +150,351 @@ export class PaymentService {
       methods: p.methods,
       ...(p.methodMeta ? { methodMeta: p.methodMeta } : {}),
     }));
+  }
+
+  getExpressConfig() {
+    const nmi = this.providers.get('nmi');
+    if (nmi?.publicConfig) return nmi.publicConfig();
+    return {
+      enabled: false,
+      provider: 'nmi',
+      tokenizationKey: null,
+      collectJsUrl: null,
+      applePayEnabled: false,
+      googlePayEnabled: false,
+      googleMerchantId: null,
+      allowSavedCards: false,
+    };
+  }
+
+  publicSavedCard(r) {
+    return {
+      id: r.id,
+      provider: r.provider,
+      brand: r.brand,
+      last4: r.last4,
+      expMonth: r.exp_month ?? null,
+      expYear: r.exp_year ?? null,
+      label: r.label || `${String(r.brand || 'Card').toUpperCase()} •••• ${r.last4}`,
+      isDefault: Boolean(r.is_default),
+      createdAt: r.created_at,
+      lastUsedAt: r.last_used_at || null,
+    };
+  }
+
+  listSavedCards(userId) {
+    return this.db
+      .all(
+        'SELECT * FROM saved_payment_methods WHERE user_id = ? AND revoked_at IS NULL ORDER BY is_default DESC, COALESCE(last_used_at, created_at) DESC LIMIT 10',
+        userId
+      )
+      .map((r) => this.publicSavedCard(r));
+  }
+
+  setDefaultSavedCard(user, cardId) {
+    const card = this.db.get(
+      'SELECT * FROM saved_payment_methods WHERE id = ? AND user_id = ? AND revoked_at IS NULL',
+      cardId,
+      user.id
+    );
+    if (!card) throw notFound('CARD_NOT_FOUND', 'Saved card not found.');
+    this.db.tx(() => {
+      this.db.run('UPDATE saved_payment_methods SET is_default = 0 WHERE user_id = ? AND revoked_at IS NULL', user.id);
+      this.db.run('UPDATE saved_payment_methods SET is_default = 1 WHERE id = ? AND user_id = ?', card.id, user.id);
+      this.audit.record({
+        actorId: user.id,
+        actorRole: user.role,
+        action: 'SAVED_CARD_DEFAULT_UPDATED',
+        targetType: 'saved_payment_method',
+        targetId: card.id,
+        details: { provider: card.provider, brand: card.brand, last4: card.last4 },
+      });
+    });
+    return { cards: this.listSavedCards(user.id) };
+  }
+
+  async removeSavedCard(user, cardId) {
+    const card = this.db.get(
+      'SELECT * FROM saved_payment_methods WHERE id = ? AND user_id = ? AND revoked_at IS NULL',
+      cardId,
+      user.id
+    );
+    if (!card) throw notFound('CARD_NOT_FOUND', 'Saved card not found.');
+    const now = nowIso();
+    this.db.tx(() => {
+      this.db.run(
+        'UPDATE saved_payment_methods SET revoked_at = ?, is_default = 0 WHERE id = ? AND user_id = ?',
+        now,
+        card.id,
+        user.id
+      );
+      if (card.is_default) {
+        const next = this.db.get(
+          'SELECT id FROM saved_payment_methods WHERE user_id = ? AND revoked_at IS NULL ORDER BY COALESCE(last_used_at, created_at) DESC LIMIT 1',
+          user.id
+        );
+        if (next) this.db.run('UPDATE saved_payment_methods SET is_default = 1 WHERE id = ?', next.id);
+      }
+      this.audit.record({
+        actorId: user.id,
+        actorRole: user.role,
+        action: 'SAVED_CARD_REMOVED',
+        targetType: 'saved_payment_method',
+        targetId: card.id,
+        details: { provider: card.provider, brand: card.brand, last4: card.last4 },
+      });
+    });
+    const prov = this.providers.get(card.provider);
+    if (prov?.deleteVaultCustomer && card.vault_id) {
+      await prov.deleteVaultCustomer(card.vault_id).catch(() => {});
+    }
+    return { cards: this.listSavedCards(user.id) };
+  }
+
+  _upsertSavedCard(user, { provider, vaultId, brand, last4, expMonth = null, expYear = null }) {
+    if (!vaultId || !last4) return null;
+    const now = nowIso();
+    const normBrand = normalizeCardBrand(brand);
+    const cleanLast4 = String(last4).replace(/\D/g, '').slice(-4) || '••••';
+    const label = `${normBrand === 'card' ? 'Card' : normBrand.toUpperCase()} •••• ${cleanLast4}`;
+    const existing = this.db.get(
+      'SELECT * FROM saved_payment_methods WHERE user_id = ? AND provider = ? AND vault_id = ?',
+      user.id,
+      provider,
+      String(vaultId)
+    );
+    if (existing) {
+      this.db.run(
+        'UPDATE saved_payment_methods SET brand = ?, last4 = ?, exp_month = COALESCE(?, exp_month), exp_year = COALESCE(?, exp_year), label = ?, last_used_at = ?, revoked_at = NULL WHERE id = ?',
+        normBrand,
+        cleanLast4,
+        expMonth,
+        expYear,
+        label,
+        now,
+        existing.id
+      );
+      return this.publicSavedCard(this.db.get('SELECT * FROM saved_payment_methods WHERE id = ?', existing.id));
+    }
+    const activeCount = this.db.get(
+      'SELECT COUNT(*) n FROM saved_payment_methods WHERE user_id = ? AND revoked_at IS NULL',
+      user.id
+    ).n;
+    const id = newId('pm');
+    this.db.run(
+      `INSERT INTO saved_payment_methods (id,user_id,provider,vault_id,brand,last4,exp_month,exp_year,label,is_default,created_at,last_used_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      user.id,
+      provider,
+      String(vaultId),
+      normBrand,
+      cleanLast4,
+      expMonth,
+      expYear,
+      label,
+      activeCount === 0 ? 1 : 0,
+      now,
+      now
+    );
+    this.audit.record({
+      actorId: user.id,
+      actorRole: user.role,
+      action: 'SAVED_CARD_VAULTED',
+      targetType: 'saved_payment_method',
+      targetId: id,
+      details: { provider, brand: normBrand, last4: cleanLast4 },
+    });
+    return this.publicSavedCard(this.db.get('SELECT * FROM saved_payment_methods WHERE id = ?', id));
+  }
+
+  /**
+   * Charges a pending NMI intent using EITHER a fresh Collect.js single-use `paymentToken`
+   * (Apple Pay, Google Pay, or Visa/Mastercard iframe token) OR a previously vaulted `savedCardId`.
+   *
+   * Security invariants:
+   * - Never accepts raw card numbers (PAN); `assertOpaquePaymentToken` rejects 13-19 digit strings.
+   * - Always charges OUR server-stored `intent.amount_usd_cents`.
+   * - Atomically credits GC + promo SC exactly once inside `db.tx()` only upon gateway approval.
+   * - Ambiguous network timeouts park the intent in `review` (never auto-credits, never auto-retries).
+   */
+  async chargeCardIntent(
+    user,
+    intentId,
+    { paymentToken = null, savedCardId = null, saveCard = false, cardMeta = {}, billing = {}, ip = null } = {}
+  ) {
+    const intent = this.getIntentForUser(user.id, intentId);
+    const prov = this.providers.get(intent.provider);
+    if (!prov?.chargeToken || !prov?.chargeVault) throw bad('NOT_CHARGEABLE', 'This intent does not support direct token charging.');
+    if (intent.status === 'succeeded') {
+      return { status: 'succeeded', alreadyCredited: true, intent: this.publicIntent(intent), cards: this.listSavedCards(user.id) };
+    }
+    if (intent.status !== 'pending') throw conflict('BAD_STATE', 'Payment is not pending.');
+    if (intent.provider_ref) throw conflict('ALREADY_CHARGED', 'This payment was already submitted to the processor.');
+
+    const hasToken = Boolean(paymentToken);
+    const hasSaved = Boolean(savedCardId);
+    if (hasToken === hasSaved) {
+      throw bad('INVALID_PAYMENT_SOURCE', 'Provide either a paymentToken or a savedCardId.');
+    }
+
+    let savedRow = null;
+    if (hasSaved) {
+      savedRow = this.db.get(
+        'SELECT * FROM saved_payment_methods WHERE id = ? AND user_id = ? AND provider = ? AND revoked_at IS NULL',
+        String(savedCardId),
+        user.id,
+        intent.provider
+      );
+      if (!savedRow) throw notFound('CARD_NOT_FOUND', 'Saved card not found or was removed.');
+    } else if (!assertOpaquePaymentToken(paymentToken)) {
+      throw bad('INVALID_PAYMENT_TOKEN', 'Invalid or unsafe payment token.');
+    }
+
+    const canSave = Boolean(saveCard && hasToken && intent.method === 'card' && prov.publicConfig?.().allowSavedCards);
+    const result = hasSaved
+      ? await prov.chargeVault({ intent, vaultId: savedRow.vault_id, email: user.email, ip })
+      : await prov.chargeToken({
+          intent,
+          paymentToken: String(paymentToken).trim(),
+          saveCard: canSave,
+          cardMeta: cardMeta || {},
+          billing: billing || {},
+          email: user.email,
+          ip,
+        });
+
+    if (result.status === 'approved') {
+      const txRef = result.transactionId || `nmi_${intent.id}`;
+      let savedCard = null;
+      const out = this.db.tx(() => {
+        const fresh = this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id);
+        if (fresh.status === 'succeeded') return { alreadyCredited: true };
+        this.db.run(
+          'UPDATE payment_intents SET provider_ref = ?, updated_at = ? WHERE id = ? AND provider_ref IS NULL',
+          txRef,
+          nowIso(),
+          intent.id
+        );
+        const credit = this.creditIntent(intent.id, `direct:${intent.provider}:${txRef}`);
+        if (hasSaved && savedRow) {
+          this.db.run('UPDATE saved_payment_methods SET last_used_at = ? WHERE id = ?', nowIso(), savedRow.id);
+          savedCard = this.publicSavedCard(this.db.get('SELECT * FROM saved_payment_methods WHERE id = ?', savedRow.id));
+        } else if (canSave && result.customerVaultId) {
+          savedCard = this._upsertSavedCard(user, {
+            provider: intent.provider,
+            vaultId: result.customerVaultId,
+            brand: result.cardBrand || cardMeta?.brand,
+            last4: result.last4 || cardMeta?.last4,
+            expMonth: result.expMonth ?? cardMeta?.expMonth ?? null,
+            expYear: result.expYear ?? cardMeta?.expYear ?? null,
+          });
+        }
+        this.audit.record({
+          actorId: user.id,
+          actorRole: user.role,
+          action: 'CARD_PAYMENT_APPROVED',
+          targetType: 'payment_intent',
+          targetId: intent.id,
+          details: {
+            provider: intent.provider,
+            method: intent.method,
+            usedSavedCard: hasSaved,
+            vaultedNewCard: Boolean(!hasSaved && savedCard),
+            transactionId: txRef,
+          },
+        });
+        return credit;
+      });
+      const updated = this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id));
+      return {
+        status: 'succeeded',
+        alreadyCredited: out.alreadyCredited,
+        intent: updated,
+        savedCard,
+        cards: this.listSavedCards(user.id),
+      };
+    }
+
+    if (result.status === 'unknown') {
+      this.db.run(
+        "UPDATE payment_intents SET status = 'review', failure_reason = 'gateway_timeout_reconcile', updated_at = ? WHERE id = ? AND status = 'pending'",
+        nowIso(),
+        intent.id
+      );
+      this.audit.record({
+        actorId: user.id,
+        actorRole: user.role,
+        action: 'CARD_PAYMENT_AMBIGUOUS',
+        targetType: 'payment_intent',
+        targetId: intent.id,
+        details: { provider: intent.provider, responseText: result.responseText || null },
+      });
+      throw new AppError(
+        504,
+        'PAYMENT_STATUS_UNKNOWN',
+        'We could not confirm the processor response yet. Do not retry — tap Check Status to reconcile this order.',
+        { intentId: intent.id, reconcile: true }
+      );
+    }
+
+    const reason = result.status === 'declined' ? 'card_declined' : 'gateway_error';
+    this.db.run(
+      "UPDATE payment_intents SET status = 'failed', failure_reason = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
+      reason,
+      nowIso(),
+      intent.id
+    );
+    this.audit.record({
+      actorId: user.id,
+      actorRole: user.role,
+      action: 'CARD_PAYMENT_DECLINED',
+      targetType: 'payment_intent',
+      targetId: intent.id,
+      details: {
+        provider: intent.provider,
+        method: intent.method,
+        responseCode: result.responseCode || null,
+        responseText: result.responseText || null,
+      },
+    });
+    throw new AppError(
+      402,
+      'PAYMENT_DECLINED',
+      result.responseText
+        ? `Card declined (${result.responseText}). Try Apple Pay, Google Pay, another card, or Cash App / Crypto.`
+        : 'Your card was declined. Try Apple Pay, Google Pay, another card, or Cash App / Crypto.',
+      { declineRecovery: true, responseCode: result.responseCode || null }
+    );
+  }
+
+  /** Reconcile an ambiguous ('review') NMI card intent via the NMI Query API. */
+  async syncNmiIntent(intentId, { actor = 'system' } = {}) {
+    const intent = this.db.get('SELECT * FROM payment_intents WHERE id = ?', intentId);
+    if (!intent) throw notFound('NOT_FOUND', 'Intent not found.');
+    if (intent.provider !== 'nmi') throw bad('INVALID_PROVIDER', 'Intent is not an NMI payment.');
+    if (intent.status === 'succeeded') return { status: 'succeeded', alreadyCredited: true, intent: this.publicIntent(intent) };
+    const prov = this.providers.get('nmi');
+    if (!prov?.queryByOrderId) throw bad('PROVIDER_DISABLED', 'NMI provider is not enabled.');
+    const q = await prov.queryByOrderId(intent.id);
+    if (q.status === 'approved') {
+      if (q.amountUsdCents !== null && q.amountUsdCents !== intent.amount_usd_cents) {
+        this.audit.record({ actorId: actor, action: 'PAYMENT_AMOUNT_MISMATCH', targetType: 'payment_intent', targetId: intent.id, details: { source: 'nmi_query', expected: intent.amount_usd_cents, paid: q.amountUsdCents } });
+        return { status: 'review', providerStatus: 'amount_mismatch', intent: this.publicIntent(intent) };
+      }
+      const r = this.db.tx(() => {
+        if (q.transactionId) {
+          this.db.run('UPDATE payment_intents SET provider_ref = ? WHERE id = ? AND provider_ref IS NULL', q.transactionId, intent.id);
+        }
+        return this.creditIntent(intent.id, `sync:nmi:${q.transactionId || intent.id}`);
+      });
+      this.audit.record({ actorId: actor, action: 'NMI_PAYMENT_RECONCILED', targetType: 'payment_intent', targetId: intent.id, details: { transactionId: q.transactionId, alreadyCredited: r.alreadyCredited } });
+      return { status: 'succeeded', alreadyCredited: r.alreadyCredited, providerStatus: q.condition || 'approved', intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
+    }
+    if (q.status === 'declined' || q.status === 'not_found') {
+      this.db.run("UPDATE payment_intents SET status = 'failed', failure_reason = ?, updated_at = ? WHERE id = ? AND status IN ('pending','review')", `nmi_${q.status}`, nowIso(), intent.id);
+    }
+    return { status: this.db.get('SELECT status FROM payment_intents WHERE id = ?', intent.id).status, providerStatus: q.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
   }
 
   createIntent(user, { packageId, customUsd, provider, method, network, token, idempotencyKey }, { geo = null } = {}) {
@@ -112,7 +505,7 @@ export class PaymentService {
     if (!prov.methods.includes(method)) throw bad('METHOD_UNSUPPORTED', 'Unsupported payment method.');
     const gcOnly = Boolean(this.config.store?.entertainmentOnly);
     const pkg = resolvePackage(packageId, customUsd, this.config.purchases.maxUsdCents, { entertainmentOnly: gcOnly });
-    this.accounts.assertWithinDepositLimits(user.id, pkg.usdCents);
+    this.accounts.assertWithinDepositLimits(user.id, pkg.amountUsdCents);
     const p = this.config.purchases;
     if (pkg.amountUsdCents < p.minUsdCents || pkg.amountUsdCents > p.maxUsdCents) throw bad('INVALID_AMOUNT', 'Amount outside allowed range.');
 
@@ -121,6 +514,9 @@ export class PaymentService {
       if (dup) {
         if (dup.package_id !== pkg.id || dup.provider !== provider) throw conflict('IDEMPOTENCY_MISMATCH', 'Idempotency key reused with different parameters.');
         return { intent: this.publicIntent(dup), clientAction: JSON.parse(dup.metadata).clientAction, replayed: true };
+      }
+      if (pkg.firstPurchaseOnly && !this.isFirstPurchaseEligible(user.id)) {
+        throw conflict('WELCOME_OFFER_CLAIMED', 'Your one-time First-Purchase Welcome Offer has already been claimed.');
       }
       const since = new Date(Date.now() - 86400e3).toISOString();
       const spent = this.db.get(
@@ -194,6 +590,25 @@ export class PaymentService {
       }
       throw new AppError(502, 'PROVIDER_ERROR', 'Unable to initialize payment with provider. Please try again.');
     }
+  }
+
+  /**
+   * Player-triggered status sync for their own NOWPayments intent.
+   * Never trusts the client — queries NOWPayments GET /v1/payment/:id directly and
+   * atomically credits only if independently verified as 'finished' with exact amount & order_id.
+   */
+  async syncNowPaymentsIntentForUser(user, intentId) {
+    const intent = this.getIntentForUser(user.id, intentId);
+    if (intent.provider === 'nmi') {
+      return this.syncNmiIntent(intent.id, { actor: user.id });
+    }
+    if (intent.provider !== 'nowpayments') {
+      return { status: intent.status, providerStatus: null, intent: this.publicIntent(intent) };
+    }
+    if (intent.status === 'succeeded') {
+      return { status: 'succeeded', alreadyCredited: true, providerStatus: 'finished', intent: this.publicIntent(intent) };
+    }
+    return this.syncNowPaymentsIntent(intent.id, { actor: user.id });
   }
 
   /**

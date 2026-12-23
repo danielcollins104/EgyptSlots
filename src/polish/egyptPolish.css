@@ -86,3 +86,58 @@ input:focus, select:focus, textarea:focus {
   box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.18);
   outline: none;
 }
+
+/* ---- 9. Cross-OS Safari / iPadOS / Firefox / Gamepad / TV hardening ----- */
+.reel-window-viewport,
+.mobile-floating-control-dock,
+.psd-bottom-control-bar,
+.mobile-dock-spin-btn,
+.psd-spin-btn-graphic {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Safari & iPadOS WebKit backdrop-filter parity */
+.mobile-floating-control-dock,
+.mobile-features-drawer,
+.dc-legal-footer,
+.ad-side-callout {
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Firefox / Legacy GPU graceful opaque fallback when backdrop-filter is unsupported */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mobile-floating-control-dock,
+  .mobile-features-drawer,
+  .dc-legal-footer {
+    background: rgba(8, 5, 18, 0.98) !important;
+  }
+}
+
+/* iPad Pro 12.9" / iPad Air / Stage Manager Portrait (681px..1100px tall portrait) */
+@media (min-width: 681px) and (max-width: 1100px) and (min-height: 980px) and (orientation: portrait) {
+  .slot-cabinet-wrapper {
+    gap: 8px !important;
+    max-width: min(94vw, calc((100dvh - 180px) * (2000 / 1350))) !important;
+  }
+  .reel-cabinet-stage-slot > .reel-cabinet-box {
+    width: min(100%, calc((100dvh - 240px) * (2000 / 1350))) !important;
+  }
+  .dc-casino-topbar {
+    padding: 4px 14px !important;
+  }
+}
+
+/* macOS Electron hiddenInset traffic-light clearance when running in frameless desktop mode */
+html[data-electron-macos="true"] .dc-casino-topbar {
+  padding-left: 78px !important;
+}
+
+/* Smart TV / Handheld Gamepad high-contrast focus visibility */
+button:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2.5px solid #fde047;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(253, 224, 71, 0.28);
+}

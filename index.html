@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#0c0414" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Egypt Slots" />
     <meta name="apple-touch-fullscreen" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="full-screen" content="yes" />
@@ -15,7 +16,9 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
     <title>DC Enterprises Casino — VIP Slot Lounge (By Daniel)</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/assets/symbols/high/high_scarab_no_frame.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
 
     <!-- Instant Preload of Splashscreen Key Art (WebP) with High Fetch Priority -->
     <link rel="preload" as="image" href="/assets/neon/dc_enterprises_splash_hd.webp" type="image/webp" fetchpriority="high" />
@@ -34,12 +37,17 @@
       :root {
         --font-royal: 'Cinzel', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, serif;
       }
+      html {
+        height: 100%;
+      }
       body {
         margin: 0;
         padding: 0;
         width: 100vw;
         height: 100%;
+        height: 100vh;
         height: 100dvh;
+        max-height: 100vh;
         max-height: 100dvh;
         background: #0c0414;
         color: #fff;
@@ -52,7 +60,9 @@
       #root {
         width: 100vw;
         height: 100%;
+        height: 100vh;
         height: 100dvh;
+        max-height: 100vh;
         max-height: 100dvh;
         overflow: hidden !important;
         display: flex;
@@ -254,14 +264,30 @@
           display: none;
         }
       }
+      [data-perf-tier="lite"] .ad-side-callout {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.85);
+      }
+      [data-perf-tier="lite"] .ad-splash-ambient-bg {
+        filter: none;
+        opacity: 0.28;
+      }
       @media (max-width: 680px) {
         .ad-splash-bottom-deck {
-          flex-direction: column-reverse;
+          flex-direction: row;
+          flex-wrap: wrap;
           gap: 10px;
         }
         .ad-splash-bottom-deck .ad-side-callout {
-          width: 88%;
-          max-width: 320px;
+          width: calc(50% - 8px);
+          max-width: 165px;
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+        }
+        .ad-hero-cta-bar {
+          order: -1;
+          width: 100%;
         }
       }
     </style>
@@ -316,12 +342,24 @@
       </div>
     </div>
     <script>
+      window.__dcSplashDismissed = false;
       window.__dismissPrebootSplash = function () {
+        if (window.__dcSplashDismissed) {
+          var existing = document.getElementById('preboot-splash');
+          if (existing) {
+            existing.classList.remove('splash-exit');
+            existing.style.display = 'none';
+            existing.style.pointerEvents = 'none';
+          }
+          return;
+        }
+        window.__dcSplashDismissed = true;
         try {
           sessionStorage.setItem('dc_session_splash_dismissed', 'true');
         } catch (e) {}
         var el = document.getElementById('preboot-splash');
         if (el) {
+          el.classList.remove('splash-exit');
           el.style.display = 'none';
           el.style.pointerEvents = 'none';
         }
@@ -330,7 +368,15 @@
         } catch (e) {}
       };
       try {
+        // Ensure any cached deferred stylesheet activates immediately even if onload already fired
+        var deferredLinks = document.querySelectorAll('link[rel="stylesheet"][media="print"]');
+        for (var i = 0; i < deferredLinks.length; i++) {
+          if (deferredLinks[i].sheet) deferredLinks[i].media = 'all';
+        }
+      } catch (e) {}
+      try {
         if (sessionStorage.getItem('dc_session_splash_dismissed') === 'true') {
+          window.__dcSplashDismissed = true;
           var pre = document.getElementById('preboot-splash');
           if (pre) {
             pre.style.display = 'none';
@@ -339,9 +385,43 @@
         } else {
           var preRoot = document.getElementById('preboot-splash');
           if (preRoot) {
+            var tapStartX = 0;
+            var tapStartY = 0;
+            var tapActive = false;
+            var onStart = function (x, y) {
+              tapStartX = x;
+              tapStartY = y;
+              tapActive = true;
+            };
+            var onEnd = function (x, y) {
+              if (!tapActive) return;
+              tapActive = false;
+              var dx = Math.abs(x - tapStartX);
+              var dy = Math.abs(y - tapStartY);
+              if (dx <= 28 && dy <= 28) {
+                window.__dismissPrebootSplash();
+              }
+            };
             preRoot.addEventListener('click', function () {
               window.__dismissPrebootSplash();
             });
+            if (window.PointerEvent) {
+              preRoot.addEventListener('pointerdown', function (ev) {
+                onStart(ev.clientX || 0, ev.clientY || 0);
+              }, { passive: true });
+              preRoot.addEventListener('pointerup', function (ev) {
+                onEnd(ev.clientX || 0, ev.clientY || 0);
+              }, { passive: true });
+            } else {
+              preRoot.addEventListener('touchstart', function (ev) {
+                var t = ev.changedTouches && ev.changedTouches[0];
+                if (t) onStart(t.clientX || 0, t.clientY || 0);
+              }, { passive: true });
+              preRoot.addEventListener('touchend', function (ev) {
+                var t = ev.changedTouches && ev.changedTouches[0];
+                if (t) onEnd(t.clientX || 0, t.clientY || 0);
+              }, { passive: true });
+            }
           }
         }
       } catch (e) {}

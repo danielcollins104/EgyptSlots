@@ -115,7 +115,25 @@ class AssetPreloader {
       return Promise.resolve(this.cache.get(item.src));
     }
 
+    const isLite =
+      typeof document !== 'undefined' &&
+      document.documentElement?.getAttribute('data-perf-tier') === 'lite';
+
     return new Promise((resolve) => {
+      let settled = false;
+      const done = (imgOrNull) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        this._onAssetDone(item.id);
+        resolve(imgOrNull);
+      };
+
+      // Hard per-image timeout so a stalled mobile WebView / network fetch never freezes the splash
+      const timeoutId = setTimeout(() => {
+        done(null);
+      }, 3000);
+
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.decoding = 'async';
@@ -124,20 +142,28 @@ class AssetPreloader {
           this.cache.set(item.src, img);
           if (item.id === 'bg_lowres') this.lowResLoaded = true;
           if (item.id === 'bg_main') this.highResLoaded = true;
-          this._onAssetDone(item.id);
-          resolve(img);
+          done(img);
         };
-        // Pre-decode reel & symbol textures off-thread so first spin never stutters on GPU upload
-        if (item.category === 'symbol' && typeof img.decode === 'function') {
-          img.decode().then(finalize, finalize);
+        // Pre-decode reel & symbol textures off-thread on capable hardware, bounded by a 600ms timeout
+        // so slow/low-RAM Android GPUs (e.g. Moto G Stylus) never stall in img.decode()
+        if (!isLite && item.category === 'symbol' && typeof img.decode === 'function') {
+          let decodeTimer = null;
+          const finishDecode = () => {
+            if (decodeTimer) {
+              clearTimeout(decodeTimer);
+              decodeTimer = null;
+            }
+            finalize();
+          };
+          decodeTimer = setTimeout(finishDecode, 600);
+          img.decode().then(finishDecode, finishDecode);
         } else {
           finalize();
         }
       };
       img.onerror = () => {
         console.warn(`[AssetPreloader] Warning: could not load ${item.src}, continuing.`);
-        this._onAssetDone(item.id);
-        resolve(null);
+        done(null);
       };
       img.src = item.src;
     });
@@ -156,8 +182,25 @@ class AssetPreloader {
     if (this.promise) return this.promise;
 
     this.promise = new Promise(async (resolve) => {
-      // 0. Yield bandwidth to the primary LCP Hero Image (#lcp-hero-img) first so secondary
-      // game textures never compete with Largest Contentful Paint on 3G/mobile networks.
+      let resolved = false;
+      const finishAll = () => {
+        if (resolved) return;
+        resolved = true;
+        clearTimeout(safetyTimer);
+        this.isComplete = true;
+        this.loaded = this.total;
+        this._notify();
+        resolve(true);
+      };
+
+      // 0a. Real overall safety timeout started UP FRONT (before any await) so poor mobile networks
+      //     or Android WebView quirks can NEVER hang the splash preloader bar.
+      const safetyTimer = setTimeout(() => {
+        finishAll();
+      }, 5000);
+
+      // 0b. Yield bandwidth to the primary LCP Hero Image (#lcp-hero-img) first so secondary
+      //     game textures never compete with Largest Contentful Paint on 3G/mobile networks.
       try {
         if (typeof document !== 'undefined') {
           const lcpImg = document.getElementById('lcp-hero-img');
@@ -166,16 +209,23 @@ class AssetPreloader {
               const done = () => r();
               lcpImg.addEventListener('load', done, { once: true });
               lcpImg.addEventListener('error', done, { once: true });
-              setTimeout(done, 1500);
+              setTimeout(done, 1200);
             });
           }
           if (typeof requestAnimationFrame === 'function') {
-            await new Promise((r) => requestAnimationFrame(() => r()));
+            await new Promise((r) => {
+              const done = () => r();
+              const rafFallback = setTimeout(done, 120);
+              requestAnimationFrame(() => {
+                clearTimeout(rafFallback);
+                done();
+              });
+            });
           }
         }
       } catch (_) {}
 
-      // 1. Load fonts readiness if available
+      // 1. Load fonts readiness if available (non-blocking)
       try {
         if (typeof document !== 'undefined' && document.fonts) {
           document.fonts.ready.catch(() => {});
@@ -188,31 +238,40 @@ class AssetPreloader {
         await this.loadImage(lowResItem);
       }
 
-      // 3. Load remaining critical assets in concurrent batches
-      const remaining = CRITICAL_ASSET_MANIFEST.filter((a) => a.id !== 'bg_lowres');
-      const batchSize = 6;
+      // 3. On mobile/lite hardware, keep concurrency gentle (batchSize=2) and skip hidden
+      //    desktop-only high-tier guardian images during boot so 4GB phones never spike RAM/CPU.
+      const isMobileOrLite =
+        typeof window !== 'undefined' &&
+        (window.innerWidth <= 920 ||
+          document.documentElement?.getAttribute('data-perf-tier') === 'lite');
+
+      const remaining = CRITICAL_ASSET_MANIFEST.filter((a) => {
+        if (a.id === 'bg_lowres') return false;
+        if (
+          isMobileOrLite &&
+          (a.id === 'char_anubis_charged' ||
+            a.id === 'char_bastet_charged' ||
+            a.id === 'char_anubis_apex' ||
+            a.id === 'char_bastet_apex')
+        ) {
+          this._onAssetDone(a.id);
+          return false;
+        }
+        return true;
+      });
+
+      const batchSize = isMobileOrLite ? 2 : 6;
       for (let i = 0; i < remaining.length; i += batchSize) {
+        if (resolved) break;
         const batch = remaining.slice(i, i + batchSize);
         await Promise.all(batch.map((item) => this.loadImage(item)));
       }
 
-      // 4. Safety timeout guarantee (never hang on poor mobile networks)
-      setTimeout(() => {
-        if (!this.isComplete) {
-          this.isComplete = true;
-          this.loaded = this.total;
-          this._notify();
-          resolve(true);
-        }
-      }, 7000);
+      finishAll();
 
-      this.isComplete = true;
-      this._notify();
-
-      // 5. Quietly pre-warm chroma-keyed Guardian & Arch Logo Blob URLs off-thread
-      // so Stage 0 -> 1 -> 2 -> 3 -> 4 transitions are 0ms swaps during gameplay!
+      // 4. Quietly pre-warm chroma-keyed Guardian Blob URLs off-thread
+      //    only after splash/boot settles so mobile splash screens stay 100% responsive.
       prewarmKeyedTextures([
-        { src: '/assets/neon/dc_enterprises_wide_logo.webp', threshold: 26, feather: 42 },
         { src: GUARDIANS.left.bodyImage, threshold: 26, feather: 44 },
         { src: GUARDIANS.right.bodyImage, threshold: 26, feather: 44 },
         { src: GUARDIANS.left.chargedBodyImage, threshold: 26, feather: 44 },
@@ -220,8 +279,6 @@ class AssetPreloader {
         { src: GUARDIANS.left.apexBodyImage, threshold: 26, feather: 44 },
         { src: GUARDIANS.right.apexBodyImage, threshold: 26, feather: 44 },
       ]);
-
-      resolve(true);
     });
 
     return this.promise;

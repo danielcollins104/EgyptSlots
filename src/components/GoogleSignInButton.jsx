@@ -12,15 +12,17 @@ import {
 } from '../services/googleIdentity';
 
 /**
- * Official "Sign in with Google" button:
- * - On Web: renders Google Identity Services' official pill button + optional One Tap prompt.
- * - On Native Android & iOS (Capacitor): renders a 52px minimum touch-target pill button that invokes the native OS
- *   Google Credential Manager (Android) or GoogleSignIn SDK (iOS) via `@capgo/capacitor-social-login`.
- * - Renders nothing when Google sign-in is not configured on the server or not supported in the current runtime.
+ * Official "Continue with Google" button:
+ * - On Web: renders Google Identity Services' official pill button (FedCM-enabled) + optional One Tap prompt,
+ *   with a zero-CLS placeholder while the button initializes.
+ * - On Native Android & iOS (Capacitor): renders a 52px minimum touch-target pill button invoking native
+ *   Android Credential Manager / iOS GoogleSignIn SDK via `@capgo/capacitor-social-login`.
+ * - Renders nothing when Google sign-in is not configured on the server or unsupported in the runtime.
  */
 export default function GoogleSignInButton({
   onCredential,
   oneTap = false,
+  autoSelect = true,
   text = 'continue_with',
   resetKey = 0,
   divider = true,
@@ -32,6 +34,7 @@ export default function GoogleSignInButton({
   const onErrorRef = useRef(onError);
   const oneTapShownRef = useRef(false);
   const [available, setAvailable] = useState(false);
+  const [gsiReady, setGsiReady] = useState(false);
   const [nativeBusy, setNativeBusy] = useState(false);
   const isNative = isNativeCapacitor();
   onCredentialRef.current = onCredential;
@@ -40,14 +43,15 @@ export default function GoogleSignInButton({
   useEffect(() => {
     if (!isGoogleSignInSupported()) return undefined;
     let live = true;
+    setGsiReady(false);
     (async () => {
       try {
         const cfg = await getGoogleProviderConfig();
         if (!live || !cfg?.clientId) return;
         if (isNative) {
-          // On iOS, native Google Sign-In also requires an iOS OAuth client ID.
           if (getCapacitorPlatform() === 'ios' && !cfg.iosClientId) return;
           setAvailable(true);
+          setGsiReady(true);
           return;
         }
         setAvailable(true);
@@ -56,13 +60,16 @@ export default function GoogleSignInButton({
         const gsi = await initGoogleIdentity({
           clientId: cfg.clientId,
           nonce,
+          autoSelect,
+          context: text === 'signup_with' ? 'signup' : 'signin',
           onCredential: (credential) => {
             if (credential) onCredentialRef.current?.(credential);
           },
         });
         if (!live) return;
-        const width = containerRef.current?.parentElement?.clientWidth || 320;
+        const width = containerRef.current?.parentElement?.clientWidth || 340;
         renderGoogleButton(gsi, containerRef.current, { width, text });
+        setGsiReady(true);
         if (oneTap && !oneTapShownRef.current) {
           oneTapShownRef.current = true;
           promptGoogleOneTap(gsi);
@@ -75,7 +82,7 @@ export default function GoogleSignInButton({
       live = false;
       if (!isNative) cancelGoogleOneTap();
     };
-  }, [resetKey, oneTap, text, isNative]);
+  }, [resetKey, oneTap, autoSelect, text, isNative]);
 
   if (!available) return null;
 
@@ -87,7 +94,6 @@ export default function GoogleSignInButton({
       if (idToken) onCredentialRef.current?.(idToken);
     } catch (err) {
       const msg = String(err?.message || err || '');
-      // Ignore user cancellation of the native account sheet
       if (!/cancel/i.test(msg)) {
         onErrorRef.current?.(err);
       }
@@ -100,32 +106,14 @@ export default function GoogleSignInButton({
     text === 'signin_with' ? 'Sign in with Google' : text === 'signup_with' ? 'Sign up with Google' : 'Continue with Google';
 
   return (
-    <div className="sc-google-signin" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 10, margin: '4px 0 2px' }}>
+    <div className="sc-google-signin" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 10, margin: '2px 0' }}>
       {isNative ? (
         <button
           type="button"
           onClick={handleNativePress}
           disabled={nativeBusy}
           aria-label={buttonLabel}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 12,
-            width: '100%',
-            minHeight: 52,
-            padding: '10px 18px',
-            borderRadius: 999,
-            border: '1px solid rgba(255, 255, 255, 0.22)',
-            background: '#131314',
-            color: '#e3e3e3',
-            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-            fontSize: '0.92rem',
-            fontWeight: 600,
-            letterSpacing: '0.01em',
-            cursor: nativeBusy ? 'wait' : 'pointer',
-            opacity: nativeBusy ? 0.72 : 1,
-          }}
+          className="sc-google-pill-btn"
         >
           <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true" style={{ flexShrink: 0 }}>
             <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
@@ -136,7 +124,14 @@ export default function GoogleSignInButton({
           <span>{nativeBusy ? 'Connecting to Google…' : buttonLabel}</span>
         </button>
       ) : (
-        <div ref={containerRef} style={{ display: 'flex', justifyContent: 'center', minHeight: 44 }} />
+        <div style={{ position: 'relative', display: 'flex', justifyContent: 'center', minHeight: 46 }}>
+          {!gsiReady && (
+            <div className="sc-google-pill-skeleton" aria-hidden="true">
+              Loading Google Sign-In…
+            </div>
+          )}
+          <div ref={containerRef} style={{ display: 'flex', justifyContent: 'center', width: '100%' }} />
+        </div>
       )}
       {divider && (
         <div

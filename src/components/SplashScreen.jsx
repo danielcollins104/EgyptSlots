@@ -1,13 +1,31 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Play, Sparkles, Gift, ShieldCheck, Loader2 } from 'lucide-react';
 import { THEME_ASSETS, SPLASH_CONFIG } from '../config/slotConfig';
 import { soundEngine } from '../audio/soundEngine';
+import { ambientMusicEngine } from '../audio/ambientMusicEngine';
 import { assetPreloader } from '../services/assetPreloader';
+
+function shouldRequestBrowserFullscreen() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  try {
+    // Native Capacitor & Android System WebView apps are already full-viewport;
+    // calling requestFullscreen() inside Android WebView can stall/recreate the Activity.
+    if (window.Capacitor?.isNativePlatform?.()) return false;
+    const ua = window.navigator?.userAgent || '';
+    if (/;\s*wv\)/i.test(ua)) return false;
+    if (document.fullscreenElement || document.webkitFullscreenElement) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export default function SplashScreen({ onEnterCasino }) {
   const [exiting, setExiting] = useState(false);
   const [preloadState, setPreloadState] = useState(() => assetPreloader.getState());
+  const hasEnteredRef = useRef(false);
+  const tapStartRef = useRef({ active: false, x: 0, y: 0 });
 
   useEffect(() => {
     const unsubscribe = assetPreloader.subscribe((state) => {
@@ -19,48 +37,57 @@ export default function SplashScreen({ onEnterCasino }) {
   const isReady = preloadState.isComplete;
 
   const handleEnter = useCallback(() => {
-    // 1. Request true browser fullscreen on the direct user gesture (hiding Chrome/Android address bar and tabs)
-    try {
-      const docEl = document.documentElement;
-      const requestFs =
-        docEl.requestFullscreen ||
-        docEl.webkitRequestFullscreen ||
-        docEl.mozRequestFullScreen ||
-        docEl.msRequestFullscreen;
-      if (requestFs && !document.fullscreenElement) {
-        requestFs.call(docEl).catch(() => {});
-      }
-    } catch {}
+    if (hasEnteredRef.current) return;
+    hasEnteredRef.current = true;
 
-    // 2. Trigger scroll to collapse mobile browser address bar (Safari iOS / mobile Chrome)
+    // 1. Mark dismissed immediately BEFORE any side-effects (fullscreen/audio/scroll) so
+    //    configuration changes or WebView activity recreations never bounce back to the splash.
     try {
-      window.scrollTo(0, 1);
-      setTimeout(() => window.scrollTo(0, 0), 50);
-    } catch {}
-
-    try {
-      soundEngine.init?.();
-      soundEngine.playWin?.(true);
-    } catch {}
-
-    try {
+      if (typeof window !== 'undefined') window.__dcSplashDismissed = true;
       sessionStorage.setItem('dc_session_splash_dismissed', 'true');
     } catch {}
 
     const pre = typeof document !== 'undefined' ? document.getElementById('preboot-splash') : null;
     if (pre) {
-      pre.classList.add('splash-exit');
+      pre.classList.remove('splash-exit');
+      pre.style.display = 'none';
       pre.style.pointerEvents = 'none';
     }
 
     setExiting(true);
-    setTimeout(() => {
-      if (pre) {
-        pre.classList.remove('splash-exit');
-        pre.style.display = 'none';
-      }
-      onEnterCasino?.();
-    }, 180);
+
+    // 2. Unlock Web Audio on the direct user gesture (required by iOS Safari & Android Chrome)
+    try {
+      soundEngine.init?.();
+      ambientMusicEngine.unlock?.();
+      soundEngine.playWin?.(true);
+    } catch {}
+
+    // 3. Immediately hand control to the casino stage so touch/stylus entry never stalls on timers
+    onEnterCasino?.();
+
+    // 4. Optional browser fullscreen & address-bar collapse on web browsers only (never Android WebView)
+    if (shouldRequestBrowserFullscreen()) {
+      try {
+        const docEl = document.documentElement;
+        const requestFs =
+          docEl.requestFullscreen ||
+          docEl.webkitRequestFullscreen ||
+          docEl.mozRequestFullScreen ||
+          docEl.msRequestFullscreen;
+        if (requestFs) {
+          const fsResult = requestFs.call(docEl);
+          if (fsResult && typeof fsResult.catch === 'function') {
+            fsResult.catch(() => {});
+          }
+        }
+      } catch {}
+
+      try {
+        window.scrollTo(0, 1);
+        setTimeout(() => window.scrollTo(0, 0), 50);
+      } catch {}
+    }
   }, [onEnterCasino]);
 
   // Synchronize with persistent Frame-0 #preboot-splash shell so the LCP <img> node
@@ -70,6 +97,13 @@ export default function SplashScreen({ onEnterCasino }) {
 
   useEffect(() => {
     if (!prebootSplash) return undefined;
+    if (typeof window !== 'undefined' && window.__dcSplashDismissed) {
+      prebootSplash.classList.remove('splash-exit');
+      prebootSplash.style.display = 'none';
+      prebootSplash.style.pointerEvents = 'none';
+      onEnterCasino?.();
+      return undefined;
+    }
     prebootSplash.style.display = '';
     prebootSplash.style.pointerEvents = 'auto';
     prebootSplash.setAttribute('role', 'button');
@@ -80,19 +114,20 @@ export default function SplashScreen({ onEnterCasino }) {
       prebootSplash.style.display = 'none';
       prebootSplash.style.pointerEvents = 'none';
     };
-  }, [prebootSplash]);
+  }, [prebootSplash, onEnterCasino]);
 
+  // Keep aria-label fresh without detaching/re-attaching touch/click listeners on every preload tick
   useEffect(() => {
-    if (!prebootSplash) return undefined;
-    if (exiting) {
-      prebootSplash.classList.add('splash-exit');
-    } else {
-      prebootSplash.classList.remove('splash-exit');
-    }
+    if (!prebootSplash) return;
     prebootSplash.setAttribute(
       'aria-label',
       isReady ? 'Click anywhere to enter casino' : 'Click to enter casino'
     );
+  }, [prebootSplash, isReady]);
+
+  // Reliable cross-input dismissal (mouse click, finger touch, and Moto G Stylus pen taps)
+  useEffect(() => {
+    if (!prebootSplash) return undefined;
 
     const onSplashClick = () => {
       handleEnter();
@@ -103,14 +138,53 @@ export default function SplashScreen({ onEnterCasino }) {
         handleEnter();
       }
     };
+    const onPointerDown = (e) => {
+      tapStartRef.current = { active: true, x: e.clientX || 0, y: e.clientY || 0 };
+    };
+    const onPointerUp = (e) => {
+      const st = tapStartRef.current;
+      if (!st.active) return;
+      st.active = false;
+      if (Math.abs((e.clientX || 0) - st.x) <= 28 && Math.abs((e.clientY || 0) - st.y) <= 28) {
+        handleEnter();
+      }
+    };
+    const onTouchStart = (e) => {
+      const t = e.changedTouches?.[0];
+      if (t) tapStartRef.current = { active: true, x: t.clientX || 0, y: t.clientY || 0 };
+    };
+    const onTouchEnd = (e) => {
+      const st = tapStartRef.current;
+      const t = e.changedTouches?.[0];
+      if (!st.active || !t) return;
+      st.active = false;
+      if (Math.abs((t.clientX || 0) - st.x) <= 28 && Math.abs((t.clientY || 0) - st.y) <= 28) {
+        handleEnter();
+      }
+    };
 
     prebootSplash.addEventListener('click', onSplashClick);
     prebootSplash.addEventListener('keydown', onSplashKeyDown);
+    if (typeof window !== 'undefined' && window.PointerEvent) {
+      prebootSplash.addEventListener('pointerdown', onPointerDown, { passive: true });
+      prebootSplash.addEventListener('pointerup', onPointerUp, { passive: true });
+    } else {
+      prebootSplash.addEventListener('touchstart', onTouchStart, { passive: true });
+      prebootSplash.addEventListener('touchend', onTouchEnd, { passive: true });
+    }
+
     return () => {
       prebootSplash.removeEventListener('click', onSplashClick);
       prebootSplash.removeEventListener('keydown', onSplashKeyDown);
+      if (typeof window !== 'undefined' && window.PointerEvent) {
+        prebootSplash.removeEventListener('pointerdown', onPointerDown);
+        prebootSplash.removeEventListener('pointerup', onPointerUp);
+      } else {
+        prebootSplash.removeEventListener('touchstart', onTouchStart);
+        prebootSplash.removeEventListener('touchend', onTouchEnd);
+      }
     };
-  }, [prebootSplash, exiting, isReady, handleEnter]);
+  }, [prebootSplash, handleEnter]);
 
   // Clear static preboot deck placeholders before React portals interactive controls into it
   useEffect(() => {
@@ -190,7 +264,10 @@ export default function SplashScreen({ onEnterCasino }) {
             e.stopPropagation();
             handleEnter();
           }}
-          autoFocus
+          onPointerUp={(e) => {
+            e.stopPropagation();
+            handleEnter();
+          }}
           aria-label="Enter Casino"
         >
           <span className="cta-shimmer-layer" />
@@ -231,6 +308,7 @@ export default function SplashScreen({ onEnterCasino }) {
     <div
       className={`ad-creative-splash-root ${exiting ? 'splash-exit' : ''}`}
       onClick={handleEnter}
+      onPointerUp={handleEnter}
       role="button"
       tabIndex={0}
       aria-label="Click anywhere to enter casino"

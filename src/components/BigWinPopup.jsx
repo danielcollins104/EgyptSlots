@@ -2,6 +2,9 @@ import React, { useEffect, useState, useRef, useCallback } from 'react';
 import PsdGoldNumber from './PsdGoldNumber';
 import { CASINO_BRAND, THEME_COPY } from '../config/slotConfig';
 import { soundEngine } from '../audio/soundEngine';
+import { guardianAcrobatics } from '../plugins/guardianAcrobaticsPlugin';
+import { tactileImpact } from '../plugins/tactileImpactPlugin';
+import { shareOrDownloadBigWinCard } from '../services/bigWinShareCard';
 
 /**
  * Brand-New 2026 60FPS Celestial Pharaoh Mega Win Canvas Engine:
@@ -386,6 +389,7 @@ export default function BigWinPopup({
   coinValue = 1.0,
   currencyMode = 'GC',
   betAmount = 1,
+  playerName = 'Pharaoh VIP',
   onClose,
   onClaimVipOffer,
 }) {
@@ -394,7 +398,22 @@ export default function BigWinPopup({
   const [activeStage, setActiveStage] = useState('big');
   const [surgeCount, setSurgeCount] = useState(0);
   const [screenFlash, setScreenFlash] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState('');
   const animFrameRef = useRef(null);
+  const leftWingRef = useRef(null);
+  const rightWingRef = useRef(null);
+
+  useEffect(() => {
+    if (!winCoins || winCoins <= 0) return;
+    const preset = activeStage === 'ultra' ? 'climax' : 'bigWin';
+    const timer = setTimeout(() => {
+      guardianAcrobatics.playDualCombo(leftWingRef.current, rightWingRef.current, preset, {
+        intensity: activeStage === 'ultra' ? 1.1 : 0.95,
+        staggerMs: 90,
+      });
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [winCoins, activeStage]);
 
   const safeBet = betAmount > 0 ? betAmount : 1;
   const finalRatio = winCoins / safeBet;
@@ -461,6 +480,7 @@ export default function BigWinPopup({
         setActiveStage('ultra');
         triggerStageFlash();
         try {
+          tactileImpact.onWinCelebration('ultra', { role: 'cabinet' });
           soundEngine.playThunderStrike?.();
         } catch (_) {}
       } else if (liveRatio >= 30 && currentStageTracker === 'big') {
@@ -468,6 +488,7 @@ export default function BigWinPopup({
         setActiveStage('mega');
         triggerStageFlash();
         try {
+          tactileImpact.onWinCelebration('mega', { role: 'cabinet' });
           soundEngine.playSolarFireball?.();
         } catch (_) {}
       }
@@ -572,6 +593,7 @@ export default function BigWinPopup({
         <div className="bigwin-guardians-flank" aria-hidden="true">
           <div className="bigwin-guardian-wing guardian-left">
             <img
+              ref={leftWingRef}
               src="/assets/characters/anubis_apex_overcharged.webp"
               alt=""
               className="bigwin-guardian-statue"
@@ -580,6 +602,7 @@ export default function BigWinPopup({
           </div>
           <div className="bigwin-guardian-wing guardian-right">
             <img
+              ref={rightWingRef}
               src="/assets/characters/bastet_apex_overcharged.webp"
               alt=""
               className="bigwin-guardian-statue"
@@ -701,6 +724,34 @@ export default function BigWinPopup({
         >
           {isRollComplete ? THEME_COPY.bigWinCollectButton : '⚡ TAP TO INSTANT COLLECT'}
         </button>
+
+        {/* One-Tap Shareable Big Win Trophy Card (Web Share API / PNG Download) */}
+        {isRollComplete && (
+          <button
+            type="button"
+            className="bigwin-share-trophy-btn"
+            onClick={async (e) => {
+              e.stopPropagation();
+              soundEngine.playButtonClick(760);
+              const res = await shareOrDownloadBigWinCard({
+                winAmount: winCoins,
+                currencyMode,
+                multiplier: finalMultiplier,
+                tier: activeStage,
+                playerName,
+                casinoTitle: CASINO_BRAND.gameTitle,
+              });
+              if (res?.ok) {
+                setShareFeedback(
+                  res.method === 'share' ? '🏆 TROPHY CARD SHARED!' : '🏆 TROPHY CARD SAVED AS PNG!'
+                );
+                setTimeout(() => setShareFeedback(''), 3000);
+              }
+            }}
+          >
+            {shareFeedback || '🏆 SHARE / SAVE TROPHY CARD'}
+          </button>
+        )}
       </div>
     </div>
   );

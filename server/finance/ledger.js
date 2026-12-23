@@ -2,10 +2,11 @@ import crypto from 'node:crypto';
 
 /** Error carrying an HTTP status + machine code; messages are safe to show to clients. */
 export class AppError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, details = null) {
     super(message);
     this.status = status;
     this.code = code;
+    if (details) this.details = details;
   }
 }
 export const bad = (code, msg) => new AppError(400, code, msg);
@@ -29,6 +30,8 @@ export const centsToSc = (c) => Number((c / 100).toFixed(2));
 const CONTRA = {
   WELCOME_GC: 'ISSUED:WELCOME_GC', AMOE_GC: 'ISSUED:AMOE_GC', AMOE_SC: 'ISSUED:AMOE_SC',
   MISSION_GC: 'ISSUED:MISSION_GC', MISSION_SC: 'ISSUED:MISSION_SC',
+  ROYAL_PASS_GC: 'ISSUED:ROYAL_PASS_GC', ANKH_SHIELD_GC: 'ISSUED:ANKH_SHIELD_GC',
+  STREAK_BONUS_GC: 'ISSUED:STREAK_BONUS_GC', BONUS_BOOST_GC: 'ISSUED:BONUS_BOOST_GC',
   VIP_GC: 'ISSUED:VIP_GC', VIP_SC: 'ISSUED:VIP_SC',
   PURCHASE_GC: 'ISSUED:PURCHASED_GC', PROMO_SC: 'ISSUED:PROMO_SC',
   BET: 'GAME:WAGERS', WIN: 'GAME:WINNINGS', BONUS_WIN: 'GAME:BONUS_WINNINGS',

@@ -131,14 +131,25 @@ export default function BonusGameModal({
   const [multiplierBlaze, setMultiplierBlaze] = useState(false);
   const [jackpotCelebration, setJackpotCelebration] = useState(null);
 
-  // Game 2: Fortune Wheel State
+  // Game 2: 3-Ring Concentric Fortune Wheel State
   const [wheelSpinsLeft, setWheelSpinsLeft] = useState(bonusSession?.wheelSpins || 3);
   const [wheelMultiplier, setWheelMultiplier] = useState(bonusSession?.startingMultiplier || 1);
+  const [wheelRing, setWheelRing] = useState(1);
   const [wheelSpinning, setWheelSpinning] = useState(false);
   const [wheelWinCoins, setWheelWinCoins] = useState(0);
   const [wheelBanner, setWheelBanner] = useState(BONUS_CONFIG.wheelDefaultBanner);
   const [activeWedgeIdx, setActiveWedgeIdx] = useState(null);
   const [wheelWinPop, setWheelWinPop] = useState(null);
+
+  // Interactive Server-Authoritative Tactical States (Standalone 3-Floor Vault & Forked Ascension)
+  const [tacticalVault, setTacticalVault] = useState(null);
+  const [tacticalAscension, setTacticalAscension] = useState(null);
+  const [tacticalBusy, setTacticalBusy] = useState(false);
+  const [armSolarShield, setArmSolarShield] = useState(false);
+  const [armAnkhShield, setArmAnkhShield] = useState(false);
+  const tacticalMissionsRef = useRef(null);
+  const isStandaloneTacticalVault = bonusSession?.defaultGame === 'vault';
+  const isStandaloneTacticalAscension = bonusSession?.defaultGame === 'ascension';
 
   const effectiveCurrency = bonusSession?.currency || currencyMode;
   const isSC = effectiveCurrency === 'SC';
@@ -153,8 +164,11 @@ export default function BonusGameModal({
   );
   const unitLabel = isSC ? 'SC' : 'COINS';
 
-  // Game 3: Pharaoh's Hold & Win Respins State (5x3 = 15 cells)
+  // Game 3: Pharaoh's Stone-Locked Hold & Win Respins State (5x3 = 15 cells)
   const [hwCells, setHwCells] = useState([]);
+  const [hwStoneSealed, setHwStoneSealed] = useState([true, true, true, true, true, false, false, false, false, false, false, false, false, false, false]);
+  const [hwCursedCell, setHwCursedCell] = useState(null);
+  const [hwModifierBanner, setHwModifierBanner] = useState(null);
   const [hwSpinsLeft, setHwSpinsLeft] = useState(3);
   const [hwTotalWin, setHwTotalWin] = useState(0);
   const [hwIsSpinning, setHwIsSpinning] = useState(false);
@@ -234,10 +248,12 @@ export default function BonusGameModal({
       return {
         ...match,
         type: srvCoin.type || match.type || 'coins',
+        modifier: srvCoin.modifier || null,
         mult: srvCoin.mult ?? match.mult ?? 1,
         label: srvCoin.label || match.label || 'COIN',
         jackpotId: srvCoin.jackpotId || match.jackpotId || null,
         coins: unitsToCoins(srvCoin.units),
+        boosted: Boolean(srvCoin.boosted),
       };
     },
     [unitsToCoins]
@@ -300,10 +316,22 @@ export default function BonusGameModal({
       return;
     }
     const initialTab = bonusSession.defaultGame || 'doors';
+    const isInteractiveStand = initialTab === 'vault' || initialTab === 'ascension';
     setActiveTab(initialTab);
     setHwEntered(initialTab === 'holdspin');
-    setAutoPlayBonus(true);
-    autoPlayBonusRef.current = true;
+    // Default standalone tactical Vault & Ascension to manual choice mode so players make real risk decisions!
+    setAutoPlayBonus(!isInteractiveStand);
+    autoPlayBonusRef.current = !isInteractiveStand;
+    setTacticalVault(null);
+    setTacticalAscension(null);
+    setTacticalBusy(false);
+    setArmSolarShield(false);
+    setArmAnkhShield(false);
+    tacticalMissionsRef.current = null;
+    setWheelRing(1);
+    setHwStoneSealed([true, true, true, true, true, false, false, false, false, false, false, false, false, false, false]);
+    setHwCursedCell(null);
+    setHwModifierBanner(null);
     setDoorsCountdown(3);
     setTourFinishedCountdown(null);
     vaultRefillingRef.current = false;
@@ -366,6 +394,36 @@ export default function BonusGameModal({
     setServerTotalWin(null);
     setServerBonusReady(false);
     if (bonusSession.sessionId && api.hasSession()) {
+      // Standalone Vault & Ascension use interactive multi-step server API (`/step`)!
+      if (bonusSession.defaultGame === 'vault' || bonusSession.defaultGame === 'ascension') {
+        api
+          .stepBonus(bonusSession.sessionId, {
+            game: bonusSession.defaultGame,
+            action: 'init',
+          })
+          .then((res) => {
+            if (cancelled) return;
+            const b = res?.bonus;
+            if (!b?.state) return;
+            serverBonusRef.current = b;
+            if (b.missions) tacticalMissionsRef.current = b.missions;
+            if (bonusSession.defaultGame === 'vault') {
+              setTacticalVault(b.state);
+              setVaultBanner(b.state.lastEvent || '3-FLOOR RELIC VAULT UNSEALED!');
+              if (b.completed) setServerTotalWin(b.totalWin ?? 0);
+            } else {
+              setTacticalAscension(b.state);
+              setRaBanner(b.state.lastEvent || 'CHOOSE SAFE NILE OR STORM DUAT!');
+              if (b.completed) setServerTotalWin(b.totalWin ?? 0);
+            }
+            setServerBonusReady(true);
+          })
+          .catch(() => {
+            if (!cancelled) {
+              onCompleteBonus?.({ totalWin: 0, balance: null, error: 'Unable to initialize tactical bonus session.' });
+            }
+          });
+      } else {
       api
         .resolveBonus(bonusSession.sessionId, {
           mode: 'bonus_chamber',
@@ -376,6 +434,7 @@ export default function BonusGameModal({
           const b = res?.bonus;
           if (!b) return;
           serverBonusRef.current = b;
+          if (b.missions) tacticalMissionsRef.current = b.missions;
           setServerTotalWin(b.totalWin ?? 0);
 
           // 1. Hydrate Vault tiles & exact server pick count
@@ -403,15 +462,20 @@ export default function BonusGameModal({
             setPicksLeft(srvVault.picks.length);
           }
 
-          // 2. Hydrate Fortune Wheel spin count
+          // 2. Hydrate Fortune Wheel spin count & ring 1
           const srvWheelSpins = b.result?.wheel?.spins;
           if (Array.isArray(srvWheelSpins) && srvWheelSpins.length > 0) {
             setWheelSpinsLeft(srvWheelSpins.length);
           }
+          setWheelRing(1);
 
-          // 3. Hydrate Hold & Win 5x3 initial locked orbs from server
+          // 3. Hydrate Stone-Locked Hold & Win 5x3 initial locked orbs from server
           const srvHs = b.result?.holdspin;
           if (srvHs && Array.isArray(srvHs.initialLocked)) {
+            const initialSealed = srvHs.stoneRowInitiallySealed
+              ? [true, true, true, true, true, false, false, false, false, false, false, false, false, false, false]
+              : Array(15).fill(false);
+            setHwStoneSealed(initialSealed);
             const cells = Array.from({ length: 15 }, (_, id) => ({
               id,
               locked: false,
@@ -449,6 +513,7 @@ export default function BonusGameModal({
             onCompleteBonus?.({ totalWin: 0, balance: null, error: 'Unable to verify bonus session.' });
           }
         });
+      }
     } else {
       onCompleteBonus?.({ totalWin: 0, balance: null, error: 'Bonus session requires server verification.' });
     }
@@ -576,15 +641,28 @@ export default function BonusGameModal({
       ctx.restore();
     });
 
-    // Inner Gold Ring
+    // Concentric Ring 2 (Middle Sapphire) & Ring 3 (Inner Sovereign Gold) Visual Tracks
     ctx.save();
     ctx.translate(cx, cy);
     ctx.beginPath();
+    ctx.arc(0, 0, outerR * 0.64, 0, Math.PI * 2);
+    ctx.lineWidth = wheelRing >= 2 ? 4 : 2;
+    ctx.strokeStyle = wheelRing >= 2 ? '#38bdf8' : 'rgba(56, 189, 248, 0.35)';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, outerR * 0.38, 0, Math.PI * 2);
+    ctx.lineWidth = wheelRing >= 3 ? 4.5 : 2;
+    ctx.strokeStyle = wheelRing >= 3 ? '#fde047' : 'rgba(253, 224, 71, 0.35)';
+    ctx.stroke();
+
+    // Inner Gold Hub
+    ctx.beginPath();
     ctx.arc(0, 0, 50, 0, Math.PI * 2);
-    ctx.fillStyle = '#451a03';
+    ctx.fillStyle = wheelRing >= 3 ? '#78350f' : wheelRing === 2 ? '#1e3a8a' : '#451a03';
     ctx.fill();
     ctx.lineWidth = 5;
-    ctx.strokeStyle = '#fde047';
+    ctx.strokeStyle = wheelRing >= 3 ? '#fef08a' : wheelRing === 2 ? '#38bdf8' : '#fde047';
     ctx.stroke();
     ctx.restore();
 
@@ -592,7 +670,7 @@ export default function BonusGameModal({
     if (wheelCanvasRef.current) {
       wheelCanvasRef.current.style.transform = `rotate(${wheelRotationRef.current.deg}deg)`;
     }
-  }, [wedges, wheelMultiplier, activeWedgeIdx]);
+  }, [wedges, wheelMultiplier, activeWedgeIdx, wheelRing]);
 
   useEffect(() => {
     drawWheelCanvas();
@@ -673,9 +751,9 @@ export default function BonusGameModal({
     return () => clearInterval(interval);
   }, [bonusSession, serverBonusReady, activeTab, autoPlayBonus, nextChamberId]);
 
-  // 2. SACRED RELIC VAULT: Rapid auto-pick unsealed relics every 520ms while picks remain
+  // 2. SACRED RELIC VAULT: Auto-pick only in non-tactical / doors mode (standalone tactical vault puts player in control!)
   useEffect(() => {
-    if (!bonusSession || !serverBonusReady || activeTab !== 'vault' || !autoPlayBonus || jackpotCelebration) {
+    if (!bonusSession || !serverBonusReady || activeTab !== 'vault' || !autoPlayBonus || jackpotCelebration || isStandaloneTacticalVault) {
       return;
     }
     if (picksLeft > 0) {
@@ -689,7 +767,7 @@ export default function BonusGameModal({
       }, 520);
       return () => clearTimeout(tm);
     }
-  }, [bonusSession, serverBonusReady, activeTab, autoPlayBonus, jackpotCelebration, picksLeft, vaultTiles]);
+  }, [bonusSession, serverBonusReady, activeTab, autoPlayBonus, jackpotCelebration, picksLeft, vaultTiles, isStandaloneTacticalVault]);
 
   // 3. 3D FORTUNE WHEEL: Rapid auto-spin wheel while wheel spins remain
   useEffect(() => {
@@ -707,9 +785,9 @@ export default function BonusGameModal({
     }
   }, [bonusSession, serverBonusReady, activeTab, autoPlayBonus, jackpotCelebration, wheelSpinning, wheelSpinsLeft, wheelWinPop]);
 
-  // 4. ASCENSION OF RA: Rapid auto-launch Sun Chariot flights while flights remain
+  // 4. ASCENSION OF RA: Auto-launch only in 4-chamber doors tour (standalone tactical ascension lets player pick Nile vs. Duat!)
   useEffect(() => {
-    if (!bonusSession || !serverBonusReady || activeTab !== 'ascension' || !autoPlayBonus || jackpotCelebration || raFlying) {
+    if (!bonusSession || !serverBonusReady || activeTab !== 'ascension' || !autoPlayBonus || jackpotCelebration || raFlying || isStandaloneTacticalAscension) {
       return;
     }
     if (raFlightsLeft > 0) {
@@ -721,15 +799,15 @@ export default function BonusGameModal({
       }, delay);
       return () => clearTimeout(tm);
     }
-  }, [bonusSession, serverBonusReady, activeTab, autoPlayBonus, jackpotCelebration, raFlying, raFlightsLeft, raCashedOut, raCrashed]);
+  }, [bonusSession, serverBonusReady, activeTab, autoPlayBonus, jackpotCelebration, raFlying, raFlightsLeft, raCashedOut, raCrashed, isStandaloneTacticalAscension]);
 
   // 5. BONUS CHAMBER PROGRESSION & COMPLETION: Advance 4-Chamber Tour automatically, then bank winnings in 2s
   const isMultiChamberTour = !bonusSession?.defaultGame || bonusSession.defaultGame === 'doors';
   const currentChamberDone =
     (activeTab === 'holdspin' && hwCompleted) ||
-    (activeTab === 'vault' && picksLeft <= 0) ||
+    (activeTab === 'vault' && (isStandaloneTacticalVault ? Boolean(tacticalVault?.completed) : picksLeft <= 0)) ||
     (activeTab === 'wheel' && !wheelSpinning && wheelSpinsLeft <= 0) ||
-    (activeTab === 'ascension' && !raFlying && raFlightsLeft <= 0);
+    (activeTab === 'ascension' && (isStandaloneTacticalAscension ? Boolean(tacticalAscension?.completed) : !raFlying && raFlightsLeft <= 0));
   const allChambersFinished =
     Boolean(bonusSession) &&
     !jackpotCelebration &&
@@ -773,20 +851,147 @@ export default function BonusGameModal({
 
   if (!bonusSession) return null;
 
-  const localDisplayWin = roundWin(
-    (bonusSession.scatterWinCoins || 0) +
-      vaultWinCoins +
-      wheelWinCoins +
-      (hwEntered ? hwTotalWin : 0) +
-      raWinCoins
-  );
+  const tacticalLiveWin = isStandaloneTacticalVault
+    ? unitsToCoins(tacticalVault?.totalWinUnits || 0)
+    : isStandaloneTacticalAscension
+    ? unitsToCoins(tacticalAscension?.totalWinUnits || 0)
+    : null;
+
+  const localDisplayWin =
+    tacticalLiveWin !== null
+      ? tacticalLiveWin
+      : roundWin(
+          (bonusSession.scatterWinCoins || 0) +
+            vaultWinCoins +
+            wheelWinCoins +
+            (hwEntered ? hwTotalWin : 0) +
+            raWinCoins
+        );
   // Display the server-verified payout as authoritative whenever resolved
   const totalCombinedBonusWin =
-    serverTotalWin !== null
+    tacticalLiveWin !== null
+      ? serverTotalWin !== null
+        ? serverTotalWin
+        : tacticalLiveWin
+      : serverTotalWin !== null
       ? allChambersFinished
         ? serverTotalWin
         : Math.min(localDisplayWin, serverTotalWin)
       : 0;
+
+  // --- INTERACTIVE SERVER-AUTHORITATIVE TACTICAL VAULT HANDLER ---
+  const handleTacticalVaultAction = async (action, tileIndex = null, e = null) => {
+    if (!bonusSession?.sessionId || tacticalBusy || !tacticalVault || tacticalVault.completed) return;
+    setTacticalBusy(true);
+    try {
+      const res = await api.stepBonus(bonusSession.sessionId, {
+        game: 'vault',
+        action,
+        ...(tileIndex !== null ? { tileIndex } : {}),
+      });
+      const b = res?.bonus;
+      if (!b?.state) return;
+      serverBonusRef.current = b;
+      if (b.missions) tacticalMissionsRef.current = b.missions;
+      const prevTotal = unitsToCoins(tacticalVault.totalWinUnits || 0);
+      const nextTotal = unitsToCoins(b.state.totalWinUnits || 0);
+      const delta = roundWin(Math.max(0, nextTotal - prevTotal));
+
+      setTacticalVault(b.state);
+      setVaultMultiplier(b.state.multiplier || 1);
+      setVaultWinCoins(nextTotal);
+      setVaultBanner(b.state.lastEvent || 'VAULT UPDATED!');
+      triggerBonusShake();
+
+      if (action === 'pick' && tileIndex !== null) {
+        const pickedTile = b.state.tiles?.find((t) => t.idx === tileIndex);
+        if (pickedTile?.kind === 'trap') {
+          soundEngine.playAscensionCrash?.();
+        } else if (pickedTile?.kind === 'key') {
+          soundEngine.playBonusTrigger?.();
+          spawnFloatingWinBurst(`🗝️ ${pickedTile.label}!`, 'BANK OR DESCEND DEEPER!', { variant: 'emerald', deltaCoins: delta });
+        } else if (pickedTile?.kind === 'jackpot') {
+          soundEngine.playWin(true);
+          soundEngine.playThunderStrike?.();
+          spawnFloatingWinBurst(`+${formatAmt(delta)}`, `${pickedTile.label}!`, { isJackpot: true, variant: 'royal', deltaCoins: delta });
+        } else {
+          soundEngine.playBonusPick?.(false);
+          if (delta > 0) spawnFloatingWinBurst(`+${formatAmt(delta)}`, pickedTile?.label || 'RELIC!', { variant: 'gold', deltaCoins: delta });
+        }
+      } else if (action === 'use_shield') {
+        soundEngine.playBonusPick?.(true);
+        spawnFloatingWinBurst('🛡️ CURSE BLOCKED!', 'ANKH SHIELD SAVED 100% LOOT!', { variant: 'emerald' });
+      } else if (action === 'descend') {
+        soundEngine.playBonusTrigger?.();
+        spawnFloatingWinBurst(`FLOOR ${b.state.floor}!`, 'PRIOR FLOOR 100% SAFELY BANKED!', { variant: 'royal' });
+      } else if (action === 'bank') {
+        soundEngine.playAscensionCashOut?.();
+      }
+
+      if (b.completed) {
+        setServerTotalWin(b.totalWin ?? nextTotal);
+        soundEngine.playWinCelebration?.('epic');
+      }
+    } catch (err) {
+      setVaultBanner(err?.message || 'Unable to process vault action.');
+    } finally {
+      setTacticalBusy(false);
+    }
+  };
+
+  // --- INTERACTIVE SERVER-AUTHORITATIVE FORKED ASCENSION HANDLER ---
+  const handleTacticalAscensionAction = async (action, lane = 'nile') => {
+    if (!bonusSession?.sessionId || tacticalBusy || !tacticalAscension || tacticalAscension.completed) return;
+    setTacticalBusy(true);
+    try {
+      const res = await api.stepBonus(bonusSession.sessionId, {
+        game: 'ascension',
+        action,
+        lane,
+        useShield: armSolarShield,
+        useAnkhShield: armAnkhShield,
+      });
+      const b = res?.bonus;
+      if (!b?.state) return;
+      serverBonusRef.current = b;
+      if (b.missions) tacticalMissionsRef.current = b.missions;
+      const nextTotal = unitsToCoins(b.state.totalWinUnits || 0);
+      setTacticalAscension(b.state);
+      setRaStep(b.state.gateIndex ?? -1);
+      setRaCrashed(Boolean(b.state.crashed));
+      setRaCashedOut(Boolean(b.state.completed && !b.state.crashed));
+      setRaWinCoins(nextTotal);
+      setRaShieldActive(Boolean(b.state.solarShieldAvailable));
+      setRaBanner(b.state.lastEvent || 'SUN CHARIOT UPDATED!');
+      setArmSolarShield(false);
+      setArmAnkhShield(false);
+      triggerBonusShake();
+
+      if (b.state.crashed) {
+        soundEngine.playAscensionCrash?.();
+      } else if (action === 'cashout') {
+        soundEngine.playAscensionCashOut?.();
+        setRaCashoutShower(true);
+      } else {
+        soundEngine.playAscensionStep?.(Math.max(0, b.state.gateIndex || 0));
+        setRaGateBurstStep(b.state.gateIndex);
+        spawnFloatingWinBurst(
+          `${b.state.currentMult}× GATE #${(b.state.gateIndex || 0) + 1}!`,
+          lane === 'duat' ? '⚡ STORM DUAT CONQUERED (+SHARDS)!' : '🌊 SAFE NILE CLEARED!',
+          { variant: lane === 'duat' ? 'royal' : 'emerald', deltaCoins: nextTotal }
+        );
+      }
+
+      if (b.completed) {
+        setServerTotalWin(b.totalWin ?? nextTotal);
+        if (!b.state.crashed) soundEngine.playWinCelebration?.('epic');
+      }
+    } catch (err) {
+      setRaBanner(err?.message || 'Unable to process ascension step.');
+    } finally {
+      setTacticalBusy(false);
+    }
+  };
 
   // --- 1. PICK VAULT HANDLER (100% SERVER-AUTHORITATIVE PICK REPLAY) ---
   const handlePickTile = (tileId, e) => {
@@ -953,9 +1158,14 @@ export default function BonusGameModal({
         const srvWinAmt = srvSpin
           ? (isSC ? Number(((srvSpin.awardedUnits || 0) / 100).toFixed(2)) : Math.round(srvSpin.awardedUnits || 0))
           : null;
+        if (srvSpin?.ring && srvSpin.ring > wheelRing) {
+          setWheelRing(srvSpin.ring);
+        }
 
-        if (wedge.type === 'upgrade') {
-          const nextWMult = wheelMultiplier * 2;
+        if (wedge.type === 'upgrade' || srvSpin?.ascended) {
+          const nextWMult = srvSpin?.multiplier || wheelMultiplier * 2;
+          const nextRingNum = srvSpin?.ring || Math.min(3, wheelRing + 1);
+          setWheelRing(nextRingNum);
           setWheelMultiplier(nextWMult);
           if (!hasServerWheel) {
             setWheelSpinsLeft((prev) => prev + 1);
@@ -963,21 +1173,19 @@ export default function BonusGameModal({
           soundEngine.playBonusTrigger();
           setWheelWinPop({
             id: Date.now(),
-            title: `WHEEL UPGRADED TO ${nextWMult}×!`,
-            subtitle: hasServerWheel ? 'MULTIPLIER DOUBLED FOR NEXT WHEEL SPIN!' : '+1 FREE BONUS RESPIN AWARDED!',
+            title: srvSpin?.ringName ? `ASCENDED TO ${srvSpin.ringName}!` : `WHEEL UPGRADED TO ${nextWMult}×!`,
+            subtitle: `RING ${nextRingNum}/3 UNLOCKED • ${nextWMult}× MULTIPLIER ACTIVE!`,
             coins: 0,
-            color: wedge.gemColor || '#34d399',
+            color: nextRingNum >= 3 ? '#fde047' : '#38bdf8',
             type: 'upgrade',
           });
-          spawnFloatingWinBurst(`${nextWMult}× UPGRADE!`, hasServerWheel ? 'MULTIPLIER DOUBLED!' : '+1 FREE WHEEL SPIN!', {
+          spawnFloatingWinBurst(`RING ${nextRingNum} (${nextWMult}×)!`, 'CONCENTRIC WHEEL ASCENSION!', {
             x: wCenterX,
             y: wCenterY,
             variant: 'emerald',
           });
           setWheelBanner(
-            hasServerWheel
-              ? `${BONUS_CONFIG.wheelUpgradeBannerPrefix} ${nextWMult}× MULTIPLIER!`
-              : `${BONUS_CONFIG.wheelUpgradeBannerPrefix} ${nextWMult}× + 1 FREE RESPIN!`
+            `👑 ASCENDED TO RING ${nextRingNum}/3 (${srvSpin?.ringName || 'INNER RING'}) • ${nextWMult}× MULTIPLIER!`
           );
         } else if (wedge.type === 'jackpot') {
           const jpCoins = srvWinAmt !== null ? srvWinAmt : roundWin(wedge.mult * effectiveBet);
@@ -1101,15 +1309,36 @@ export default function BonusGameModal({
         newWonCoins = roundWin(newWonCoins + coin.coins);
       }
 
+      const updatedBoardUnits = Array.isArray(srvRound?.updatedBoardUnits) ? srvRound.updatedBoardUnits : null;
       const updatedCells = hwCellsRef.current.map((cell) => {
         if (landedByIdx.has(cell.id)) {
           return { ...cell, locked: true, coin: landedByIdx.get(cell.id), isNew: true };
         }
+        if (cell.locked && cell.coin && updatedBoardUnits && updatedBoardUnits[cell.id] > 0) {
+          const nextCoins = unitsToCoins(updatedBoardUnits[cell.id]);
+          const boosted = nextCoins > cell.coin.coins;
+          return {
+            ...cell,
+            isNew: boosted,
+            coin: boosted ? { ...cell.coin, coins: nextCoins, boosted: true } : cell.coin,
+          };
+        }
         return cell.locked ? { ...cell, isNew: false } : cell;
       });
 
+      if (Array.isArray(srvRound?.stoneSealedAfter)) {
+        setHwStoneSealed(srvRound.stoneSealedAfter);
+      }
+      setHwCursedCell(srvRound?.cursedSandCell ?? null);
+      if (Array.isArray(srvRound?.modifierEvents) && srvRound.modifierEvents.length > 0) {
+        setHwModifierBanner(srvRound.modifierEvents.map((ev) => ev.message).join(' • '));
+      } else {
+        setHwModifierBanner(null);
+      }
+
       const totalLocked = updatedCells.filter((c) => c.locked).length;
-      const nextTotalWin = roundWin(hwTotalWinRef.current + newWonCoins);
+      const computedBoardSum = updatedCells.reduce((acc, c) => acc + (c.locked && c.coin ? c.coin.coins : 0), 0);
+      const nextTotalWin = roundWin(Math.max(hwTotalWinRef.current + newWonCoins, computedBoardSum));
 
       hwCellsRef.current = updatedCells;
       hwTotalWinRef.current = nextTotalWin;
@@ -1339,8 +1568,9 @@ export default function BonusGameModal({
     soundEngine.playWin(true);
     const srv = serverBonusRef.current;
     onCompleteBonus({
-      totalWin: srv?.totalWin ?? 0,
+      totalWin: srv?.totalWin ?? totalCombinedBonusWin ?? 0,
       balance: srv?.balance ?? null,
+      missions: tacticalMissionsRef.current || srv?.missions || null,
       currency: srv?.currency || effectiveCurrency,
       mode: 'bonus_chamber',
     });
@@ -1616,16 +1846,31 @@ export default function BonusGameModal({
 
             <div className={`bonus-live-banner hw-rainbow-banner ${hwIsSpinning ? 'banner-pulsing' : ''}`}>
               <Sparkles size={16} className="hw-banner-spark" />
-              <span>{hwBanner}</span>
+              <span>{hwModifierBanner || hwBanner}</span>
               <Sparkles size={16} className="hw-banner-spark" />
             </div>
 
+            {hwStoneSealed.some(Boolean) && (
+              <div className="hw-stone-seal-callout">
+                🪨 TOP ROW SEALED IN ANCIENT STONE ({hwStoneSealed.filter(Boolean).length}/5 LOCKED) — LAND 6+ ORBS OR A 🔨 HAMMER ORB TO SHATTER &amp; UNLOCK 500× GRAND!
+              </div>
+            )}
+
             <div className={`hw-grid-board ${hwIsSpinning ? 'board-cascading' : ''}`}>
               {hwCells.map((cell) => {
+                const isStoneSealed = Boolean(hwStoneSealed[cell.id]);
+                const isCursedSand = hwCursedCell === cell.id && !cell.locked;
                 const cMult = cell.coin?.mult || 1;
                 const isJpOrb = cell.coin?.type === 'jackpot';
+                const modType = cell.coin?.modifier || null;
                 const orbTierClass = isJpOrb
                   ? 'orb-tier-jackpot'
+                  : modType === 'collector'
+                  ? 'orb-tier-collector'
+                  : modType === 'multiplier'
+                  ? 'orb-tier-multiplier'
+                  : modType === 'hammer'
+                  ? 'orb-tier-hammer'
                   : cMult >= 12
                   ? 'orb-tier-solar'
                   : cMult >= 8
@@ -1635,17 +1880,44 @@ export default function BonusGameModal({
                   : cMult >= 3
                   ? 'orb-tier-sapphire'
                   : 'orb-tier-emerald';
-                const orbAccent = cell.coin?.color || '#fde047';
+                const orbAccent =
+                  modType === 'collector'
+                    ? '#06b6d4'
+                    : modType === 'multiplier'
+                    ? '#f59e0b'
+                    : modType === 'hammer'
+                    ? '#10b981'
+                    : cell.coin?.color || '#fde047';
 
                 return (
                   <div
                     key={cell.id}
-                    className={`hw-cell-tile ${cell.locked ? `cell-locked ${orbTierClass}` : 'cell-empty'} ${
-                      cell.isNew ? 'cell-new-land' : ''
-                    } ${!cell.locked && hwIsSpinning ? 'cell-spinning-active' : ''}`}
+                    className={`hw-cell-tile ${
+                      isStoneSealed
+                        ? 'cell-stone-sealed'
+                        : isCursedSand
+                        ? 'cell-cursed-sand'
+                        : cell.locked
+                        ? `cell-locked ${orbTierClass}`
+                        : 'cell-empty'
+                    } ${cell.isNew ? 'cell-new-land' : ''} ${
+                      !cell.locked && !isStoneSealed && !isCursedSand && hwIsSpinning ? 'cell-spinning-active' : ''
+                    }`}
                     style={cell.locked ? { '--orb-accent': orbAccent } : undefined}
                   >
                     <div className="hw-cell-bg-carving" />
+                    {isStoneSealed ? (
+                      <div className="hw-stone-lock-overlay">
+                        <span className="hw-stone-lock-icon">🪨</span>
+                        <span className="hw-stone-lock-label">SEALED STONE</span>
+                      </div>
+                    ) : isCursedSand ? (
+                      <div className="hw-cursed-sand-overlay">
+                        <span className="hw-cursed-icon">⏳</span>
+                        <span className="hw-cursed-label">CURSED SAND</span>
+                      </div>
+                    ) : (
+                      <>
                     {cell.isNew && cell.coin && (
                       <div className="hw-cell-win-micro-burst" aria-hidden="true">
                         <span className="hw-cell-shockwave" />
@@ -1676,7 +1948,13 @@ export default function BonusGameModal({
                             background: orbAccent,
                           }}
                         >
-                          {cell.coin.label}
+                          {modType === 'collector'
+                            ? '⚡ COLLECTOR'
+                            : modType === 'multiplier'
+                            ? '🔥 2× SURGE'
+                            : modType === 'hammer'
+                            ? '🔨 HAMMER'
+                            : cell.coin.label}
                         </span>
                         <div className="hw-orb-coins">
                           <PsdGoldNumber value={isSC ? Number(cell.coin.coins).toFixed(2) : cell.coin.coins} height={18} gap={-2} />
@@ -1698,6 +1976,8 @@ export default function BonusGameModal({
                         <span className="hw-empty-ring" />
                         <span className="hw-empty-dot" />
                       </div>
+                    )}
+                      </>
                     )}
                   </div>
                 );
@@ -1748,9 +2028,182 @@ export default function BonusGameModal({
           </div>
         )}
 
-        {/* SCREEN 3: 3D POP-OUT PICK VAULT (12 TILES) */}
+        {/* SCREEN 3: 3-FLOOR PUSH-YOUR-LUCK "CURSE OR CROWN" RELIC VAULT */}
         {activeTab === 'vault' && (
           <div className="bonus-vault-stage">
+            {isStandaloneTacticalVault && tacticalVault ? (
+              <>
+                {/* 3-Floor Descent Stepper */}
+                <div className="tactical-floor-ladder">
+                  {[
+                    { f: 1, label: 'FLOOR 1: OUTER CRYPT (1× • 3 TRAPS)' },
+                    { f: 2, label: "FLOOR 2: PHARAOH'S TREASURY (2.5× • 3 TRAPS)" },
+                    { f: 3, label: 'FLOOR 3: SOVEREIGN SANCTUM (5× • 50/50 TRAPS)' },
+                  ].map((item) => (
+                    <div
+                      key={item.f}
+                      className={`tactical-floor-pip ${
+                        tacticalVault.floor === item.f
+                          ? 'floor-current'
+                          : tacticalVault.floor > item.f
+                          ? 'floor-cleared'
+                          : 'floor-locked'
+                      }`}
+                    >
+                      {tacticalVault.floor > item.f ? '✓ ' : ''}
+                      {item.label}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Banked (100% Safe) vs Unbanked (50% At Risk on Trap) HUD */}
+                <div className="bonus-stats-ribbon bonus-stats-ribbon-4">
+                  <div className="bonus-stat-pill">
+                    <span>🔒 BANKED (100% SAFE)</span>
+                    <strong>+{formatAmt(unitsToCoins(tacticalVault.bankedUnits))} {unitLabel}</strong>
+                  </div>
+                  <div className="bonus-stat-pill mult-pill">
+                    <span>⚡ UNBANKED FLOOR {tacticalVault.floor}</span>
+                    <strong>+{formatAmt(unitsToCoins(tacticalVault.unbankedFloorUnits))} {unitLabel}</strong>
+                  </div>
+                  <div className="bonus-stat-pill">
+                    <span>MULTIPLIER / TRAPS</span>
+                    <strong>{tacticalVault.multiplier}× • {tacticalVault.trapCount} 💀</strong>
+                  </div>
+                  <div className="bonus-stat-pill">
+                    <span>🛡️ ANKH SHIELDS</span>
+                    <strong>{tacticalVault.ankhShieldsAvailable} READY</strong>
+                  </div>
+                </div>
+
+                <div className="bonus-live-banner">
+                  <Flame size={16} />
+                  <span>{vaultBanner}</span>
+                </div>
+
+                {/* Trap Hit -> Ankh Shield Save Prompt (Prospect Theory calibrated) */}
+                {tacticalVault.trapPendingShield && (
+                  <div className="tactical-decision-card trap-alert-card">
+                    <div className="tdc-title">⚠️ BRUTAL CURSE TRAP SPRUNG ON FLOOR {tacticalVault.floor}!</div>
+                    <p className="tdc-desc">
+                      Your previously banked floors are <strong>100% SAFE</strong>, but this curse will <strong>WIPE 100% of unbanked Floor {tacticalVault.floor} loot</strong> unless you deflect it with an <strong>Ankh Shield</strong>!
+                    </p>
+                    <div className="tdc-actions">
+                      <button
+                        type="button"
+                        disabled={tacticalBusy}
+                        className="tdc-btn btn-shield-save"
+                        onClick={() => handleTacticalVaultAction('use_shield')}
+                      >
+                        🛡️ USE ANKH SHIELD (BLOCK WIPEOUT &amp; KEEP 100% LOOT • {tacticalVault.ankhShieldsAvailable} LEFT)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={tacticalBusy}
+                        className="tdc-btn btn-accept-curse"
+                        onClick={() => handleTacticalVaultAction('accept_curse')}
+                      >
+                        💀 ACCEPT CURSE (WIPE UNBANKED FLOOR &amp; KEEP BANKED FLOORS)
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Floor Key Found -> Bank vs Descend Decision Card */}
+                {tacticalVault.awaitingFloorDecision && !tacticalVault.completed && !tacticalVault.trapPendingShield && (
+                  <div className="tactical-decision-card descend-choice-card">
+                    <div className="tdc-title">🗝️ KEY UNLOCKED! BANK SAFELY OR DESCEND DEEPER?</div>
+                    <p className="tdc-desc">
+                      Descending locks all current Floor {tacticalVault.floor} winnings into your <strong>100% PROTECTED BANK</strong> and opens Floor {tacticalVault.floor + 1} with massive multipliers!
+                    </p>
+                    <div className="tdc-actions">
+                      <button
+                        type="button"
+                        disabled={tacticalBusy}
+                        className="tdc-btn btn-bank-safe"
+                        onClick={() => handleTacticalVaultAction('bank')}
+                      >
+                        🔒 BANK +{formatAmt(unitsToCoins(tacticalVault.totalWinUnits))} {unitLabel} &amp; EXIT
+                      </button>
+                      <button
+                        type="button"
+                        disabled={tacticalBusy}
+                        className="tdc-btn btn-descend-deeper"
+                        onClick={() => handleTacticalVaultAction('descend')}
+                      >
+                        🗝️ DESCEND TO FLOOR {tacticalVault.floor + 1} (LOCK FLOOR {tacticalVault.floor} SAFE!)
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Interactive Vault Grid for Current Floor (12 / 9 / 6 tiles) */}
+                <div className={`vault-3d-grid vault-floor-count-${tacticalVault.tileCount}`}>
+                  {(tacticalVault.tiles || []).map((t) => {
+                    const style = BONUS_CONFIG.vaultTileStyles[t.idx % BONUS_CONFIG.vaultTileStyles.length];
+                    const isRev = Boolean(t.picked || tacticalVault.completed);
+                    const isTrap = t.kind === 'trap';
+                    const isKey = t.kind === 'key';
+                    return (
+                      <button
+                        key={t.idx}
+                        type="button"
+                        disabled={tacticalBusy || t.picked || tacticalVault.completed || tacticalVault.trapPendingShield}
+                        className={`vault-3d-tile ${style.tileClass} ${t.picked ? 'tile-picked-win' : ''} ${
+                          isRev && isTrap ? 'tile-trap-revealed' : ''
+                        } ${isRev && isKey ? 'tile-key-revealed' : ''}`}
+                        onClick={(e) => handleTacticalVaultAction('pick', t.idx, e)}
+                      >
+                        <div className="vault-tile-velvet-cushion">
+                          <span className="corner-gem tl" />
+                          <span className="corner-gem tr" />
+                          <span className="corner-gem bl" />
+                          <span className="corner-gem br" />
+                        </div>
+                        <div className="vault-tile-pop-artifact" style={{ '--tile-tilt': style.tilt }}>
+                          <img src={style.art} alt={style.title} className="vault-pop-img" draggable={false} />
+                        </div>
+                        {isRev ? (
+                          <div className={`vault-prize-overlay ${t.picked ? 'picked-win-shimmer' : ''}`}>
+                            <span className="vault-prize-tag">
+                              {isTrap ? `💀 ${t.label}` : isKey ? `🗝️ ${t.label}` : t.label}
+                            </span>
+                            {!isTrap && (
+                              <div className="vault-prize-digits">
+                                <PsdGoldNumber
+                                  value={isSC ? Number(unitsToCoins(t.units)).toFixed(2) : unitsToCoins(t.units)}
+                                  height={20}
+                                  gap={-2}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="vault-tile-caption">
+                            <span>FLOOR {tacticalVault.floor} SEAL #{t.idx + 1}</span>
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Anytime Voluntary Bank Button (once player has earned anything on the current floor) */}
+                {!tacticalVault.completed && !tacticalVault.trapPendingShield && tacticalVault.totalWinUnits > 0 && (
+                  <div className="hw-controls-panel" style={{ marginTop: 10 }}>
+                    <button
+                      type="button"
+                      disabled={tacticalBusy}
+                      className="tdc-btn btn-bank-safe"
+                      onClick={() => handleTacticalVaultAction('bank')}
+                    >
+                      🔒 WALK AWAY &amp; BANK ALL +{formatAmt(unitsToCoins(tacticalVault.totalWinUnits))} {unitLabel} SAFELY
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
             <div className="bonus-stats-ribbon">
               <div className="bonus-stat-pill">
                 <span>VAULT PICKS LEFT</span>
@@ -1863,13 +2316,37 @@ export default function BonusGameModal({
                 </div>
               </div>
             )}
+              </>
+            )}
           </div>
         )}
 
-        {/* SCREEN 4: 3D CABOCHON FORTUNE WHEEL */}
+        {/* SCREEN 4: 3-RING CONCENTRIC CABOCHON FORTUNE WHEEL */}
         {activeTab === 'wheel' && (
           <div className="bonus-wheel-stage">
+            <div className="tactical-floor-ladder">
+              {[
+                { r: 1, label: 'RING 1: OUTER BRONZE (1×)' },
+                { r: 2, label: 'RING 2: MIDDLE SAPPHIRE (2×)' },
+                { r: 3, label: 'RING 3: INNER SOVEREIGN (5× • 500×)' },
+              ].map((item) => (
+                <div
+                  key={item.r}
+                  className={`tactical-floor-pip ${
+                    wheelRing === item.r ? 'floor-current' : wheelRing > item.r ? 'floor-cleared' : 'floor-locked'
+                  }`}
+                >
+                  {wheelRing > item.r ? '✓ ' : ''}
+                  {item.label}
+                </div>
+              ))}
+            </div>
+
             <div className="bonus-stats-ribbon">
+              <div className="bonus-stat-pill">
+                <span>ACTIVE RING</span>
+                <strong>RING {wheelRing} / 3</strong>
+              </div>
               <div className="bonus-stat-pill">
                 <span>WHEEL SPINS LEFT</span>
                 <strong>{wheelSpinsLeft}</strong>
@@ -1978,9 +2455,151 @@ export default function BonusGameModal({
           </div>
         )}
 
-        {/* SCREEN 5: ASCENSION OF RA (CRASH-STYLE MULTIPLIER RUN) */}
+        {/* SCREEN 5: FORKED ASCENSION OF RA (NILE vs. STORM DUAT + TACTICAL SHIELD) */}
         {activeTab === 'ascension' && (
           <div className="bonus-ascension-stage">
+            {isStandaloneTacticalAscension && tacticalAscension ? (
+              <>
+                <div className="bonus-stats-ribbon bonus-stats-ribbon-4">
+                  <div className="bonus-stat-pill">
+                    <span>CURRENT GATE</span>
+                    <strong>
+                      {tacticalAscension.gateIndex >= 0
+                        ? `GATE #${tacticalAscension.gateIndex + 1} (${tacticalAscension.currentMult}×)`
+                        : 'GATE #1 READY'}
+                    </strong>
+                  </div>
+                  <div className="bonus-stat-pill mult-pill">
+                    <span>BANKABLE WIN</span>
+                    <strong>+{formatAmt(unitsToCoins(tacticalAscension.totalWinUnits))} {unitLabel}</strong>
+                  </div>
+                  <div className="bonus-stat-pill">
+                    <span>SOLAR / ANKH SHIELDS</span>
+                    <strong>
+                      {tacticalAscension.solarShieldAvailable ? '☀️ 1 SOLAR' : '☀️ USED'} • 🛡️ {tacticalAscension.ankhShieldsAvailable}
+                    </strong>
+                  </div>
+                  <div className="bonus-stat-pill">
+                    <span>DUAT SHARDS EARNED</span>
+                    <strong>+{tacticalAscension.shardBonus || 0} SHARDS</strong>
+                  </div>
+                </div>
+
+                <div className="bonus-live-banner">
+                  <Sun size={16} />
+                  <span>{raBanner}</span>
+                </div>
+
+                {/* 8 Celestial Gates Dual-Lane Ladder */}
+                <div className="ra-gates-track">
+                  {(tacticalAscension.gates || []).map((g, idx) => {
+                    const isPassed = tacticalAscension.gateIndex > idx;
+                    const isCurrent = tacticalAscension.gateIndex === idx;
+                    const isDead = tacticalAscension.crashed && isCurrent;
+                    const hist = (tacticalAscension.history || []).find((h) => h.gate === g.gate);
+                    return (
+                      <div
+                        key={g.gate}
+                        className={`ra-gate-node ${isPassed ? 'gate-passed' : ''} ${
+                          isCurrent ? 'gate-current' : ''
+                        } ${isDead ? 'gate-dead' : ''}`}
+                      >
+                        <div className="gate-number-tag">GATE #{g.gate}</div>
+                        <div className="gate-sun-disk">
+                          {isCurrent && <div className="ra-solar-chariot-avatar">☀️</div>}
+                          <span className="gate-mult-val">
+                            {hist ? `${hist.mult}×` : `${g.nileMult}× / ${g.duatMult}×`}
+                          </span>
+                        </div>
+                        <div className="gate-lane-mini">
+                          {hist ? (hist.lane === 'duat' ? '⚡ DUAT' : '🌊 NILE') : `🌊${Math.round((1 - g.nileCrash) * 100)}% ⚡${Math.round((1 - g.duatCrash) * 100)}%`}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Interactive Lane Choice + Shield Toggles */}
+                {!tacticalAscension.completed && tacticalAscension.nextGate ? (
+                  <div className="tactical-ascension-controls">
+                    <div className="tactical-shield-toggles">
+                      <button
+                        type="button"
+                        disabled={!tacticalAscension.solarShieldAvailable || tacticalBusy}
+                        onClick={() => {
+                          setArmSolarShield((p) => !p);
+                          if (!armSolarShield) setArmAnkhShield(false);
+                        }}
+                        className={`shield-toggle-pill ${armSolarShield ? 'shield-armed' : ''}`}
+                      >
+                        🛡️ {armSolarShield ? 'SOLAR SHIELD ARMED FOR THIS GATE!' : tacticalAscension.solarShieldAvailable ? 'ARM FREE SOLAR SHIELD (1 USE)' : 'SOLAR SHIELD EXPENDED'}
+                      </button>
+
+                      {tacticalAscension.ankhShieldsAvailable > 0 && (
+                        <button
+                          type="button"
+                          disabled={tacticalBusy}
+                          onClick={() => {
+                            setArmAnkhShield((p) => !p);
+                            if (!armAnkhShield) setArmSolarShield(false);
+                          }}
+                          className={`shield-toggle-pill ${armAnkhShield ? 'shield-armed' : ''}`}
+                        >
+                          🛡️ {armAnkhShield ? 'ANKH SHIELD ARMED!' : `ARM ANKH SHIELD (${tacticalAscension.ankhShieldsAvailable} AVAIL)`}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="ascension-fork-grid">
+                      <button
+                        type="button"
+                        disabled={tacticalBusy}
+                        className="ascension-lane-btn lane-nile"
+                        onClick={() => handleTacticalAscensionAction('climb', 'nile')}
+                      >
+                        <strong>🌊 SAFE NILE PATH — GATE #{tacticalAscension.nextGate.gate}</strong>
+                        <span>
+                          {tacticalAscension.nextGate.nileMult}× MULTIPLIER • {Math.round(tacticalAscension.nextGate.nileCrash * 100)}% STORM RISK
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={tacticalBusy}
+                        className="ascension-lane-btn lane-duat"
+                        onClick={() => handleTacticalAscensionAction('climb', 'duat')}
+                      >
+                        <strong>⚡ STORM DUAT PATH — GATE #{tacticalAscension.nextGate.gate}</strong>
+                        <span>
+                          {tacticalAscension.nextGate.duatMult}× MULTIPLIER + {tacticalAscension.nextGate.duatShards} SHARDS • {Math.round(tacticalAscension.nextGate.duatCrash * 100)}% RISK
+                        </span>
+                      </button>
+                    </div>
+
+                    {tacticalAscension.canCashOut && (
+                      <button
+                        type="button"
+                        disabled={tacticalBusy}
+                        className="ra-cashout-btn cashout-pulsing"
+                        onClick={() => handleTacticalAscensionAction('cashout')}
+                      >
+                        <TrendingUp size={20} />
+                        <span>
+                          🔒 CASH OUT SAFELY NOW: +{formatAmt(unitsToCoins(tacticalAscension.totalWinUnits))} {unitLabel} ({tacticalAscension.currentMult}×)
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="ra-banner" style={{ textAlign: 'center', fontWeight: 800, marginTop: 10 }}>
+                    {tacticalAscension.crashed
+                      ? `⚡ STORM STRUCK — CONSOLATION SAFETY FLOOR +${formatAmt(unitsToCoins(tacticalAscension.totalWinUnits))} ${unitLabel} BANKED!`
+                      : `👑 ASCENSION SECURED! +${formatAmt(unitsToCoins(tacticalAscension.totalWinUnits))} ${unitLabel} (${tacticalAscension.currentMult}×) CREDITED!`}
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
             <div className="bonus-stats-ribbon bonus-stats-ribbon-4">
               <div className="bonus-stat-pill">
                 <span>ACTIVE GATE</span>
@@ -2100,6 +2719,8 @@ export default function BonusGameModal({
                 </button>
               )}
             </div>
+              </>
+            )}
           </div>
         )}
 
@@ -2160,20 +2781,41 @@ export default function BonusGameModal({
             <button
               className="bonus-collect-btn"
               onClick={() => {
+                if (isStandaloneTacticalVault && tacticalVault && !tacticalVault.completed) {
+                  handleTacticalVaultAction('bank');
+                  return;
+                }
+                if (isStandaloneTacticalAscension && tacticalAscension && !tacticalAscension.completed && tacticalAscension.canCashOut) {
+                  handleTacticalAscensionAction('cashout');
+                  return;
+                }
                 soundEngine.playWin(true);
                 const srv = serverBonusRef.current;
                 onCompleteBonus({
-                  totalWin: srv?.totalWin ?? 0,
+                  totalWin: srv?.totalWin ?? totalCombinedBonusWin ?? 0,
                   balance: srv?.balance ?? null,
+                  missions: tacticalMissionsRef.current || srv?.missions || null,
                   currency: srv?.currency || effectiveCurrency,
                   mode: 'bonus_chamber',
                 });
               }}
-              disabled={wheelSpinning || hwIsSpinning || raFlying}
+              disabled={
+                wheelSpinning ||
+                hwIsSpinning ||
+                raFlying ||
+                tacticalBusy ||
+                (isStandaloneTacticalAscension && tacticalAscension && !tacticalAscension.completed && !tacticalAscension.canCashOut)
+              }
             >
               <CheckCircle2 size={18} />
               <span>
-                {tourFinishedCountdown !== null
+                {isStandaloneTacticalVault && tacticalVault && !tacticalVault.completed
+                  ? `🔒 BANK & COLLECT ${formatAmt(totalCombinedBonusWin)} ${unitLabel}`
+                  : isStandaloneTacticalAscension && tacticalAscension && !tacticalAscension.completed
+                  ? tacticalAscension.canCashOut
+                    ? `🔒 CASH OUT ${formatAmt(totalCombinedBonusWin)} ${unitLabel}`
+                    : 'CHOOSE A LANE FOR GATE #1'
+                  : tourFinishedCountdown !== null
                   ? `🎉 AUTO-COLLECTING ${formatAmt(totalCombinedBonusWin)} ${unitLabel} IN ${tourFinishedCountdown}s!`
                   : `COLLECT ${formatAmt(totalCombinedBonusWin)} ${unitLabel}`}
               </span>

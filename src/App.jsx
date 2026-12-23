@@ -52,7 +52,14 @@ import {
   getRegularSymbols,
 } from './config/slotConfig';
 import { SWEEPSTAKES_CONFIG } from './config/sweepstakesConfig';
-import { api, ApiError, sessionStore } from './services/cashierApi';
+import { api, ApiError, sessionStore, isNativeCapacitor } from './services/cashierApi';
+import {
+  preloadGoogleIdentity,
+  triggerLobbyGoogleOneTap,
+  triggerNativeGoogleSignIn,
+  cancelGoogleOneTap,
+} from './services/googleIdentity';
+import { authenticateWithImmediateUi } from './services/passkeyAuth';
 import { probeSilentDeviceGeo, verifyDeviceGeoInteractive } from './services/geoSensor';
 import { soundEngine } from './audio/soundEngine';
 import SplashScreen from './components/SplashScreen';
@@ -60,20 +67,36 @@ import WinCelebrationSplash from './components/WinCelebrationSplash';
 import MajorIlluminationEffect from './components/MajorIlluminationEffect';
 import PsdGoldNumber from './components/PsdGoldNumber';
 import NeonKeyedImage from './components/NeonKeyedImage';
+import GuardianMotionVideo from './components/GuardianMotionVideo';
 import DcLogoPlaque from './components/DcLogoPlaque';
 import AmbientMusicBar from './components/AmbientMusicBar';
 import { ambientMusicEngine } from './audio/ambientMusicEngine';
 import AmbientAtmosphere from './components/AmbientAtmosphere';
+import CelestialSkyCycle from './components/CelestialSkyCycle';
 import CabinetPillars from './components/CabinetPillars';
 import JackpotMarqueeBar from './components/JackpotMarqueeBar';
 import CabinetGlassOverlay from './components/CabinetGlassOverlay';
 import GuardianLightningStrike from './components/GuardianLightningStrike';
 import GuardianElementalFx from './components/GuardianElementalFx';
+import GuardianAcrobaticsFx from './components/GuardianAcrobaticsFx';
 import MissionsPanel from './components/MissionsPanel';
+import FirstTimeCoach, { FTUE_STEPS } from './components/FirstTimeCoach';
+import CoinBuyingGuideModal from './components/CoinBuyingGuideModal';
 import { useMissions } from './retention/useMissions';
+import { useRelicAlbum } from './retention/useRelicAlbum';
+import { useSolarCup } from './retention/useSolarCup';
+import { useStreakCalendar } from './retention/useStreakCalendar';
+import { classifySpinOutcome, formatNetOutcomeLabel } from './retention/netWinClassifier';
+import { useGamepadControls } from './hooks/useGamepadControls';
 import PhaserReelEngine from './engine/PhaserReelEngine';
 import { assetPreloader } from './services/assetPreloader';
 import { smoothPerformance } from './plugins/smoothPerformancePlugin';
+import {
+  guardianAcrobatics,
+  ACROBATICS_MOVES,
+  STAGE_SIGNATURE_MOVES,
+} from './plugins/guardianAcrobaticsPlugin';
+import { tactileImpact } from './plugins/tactileImpactPlugin';
 import './App.css';
 
 // Lazy-loaded secondary modals & bonus stages (cuts critical boot JS parse/eval time by >55% on mobile CPUs)
@@ -91,6 +114,9 @@ const VipPromoAdModal = lazy(() => import('./components/VipPromoAdModal'));
 const ResponsibleGamingModal = lazy(() => import('./components/ResponsibleGamingModal'));
 const PrivacyTermsModal = lazy(() => import('./components/PrivacyTermsModal'));
 const BigWinPopup = lazy(() => import('./components/BigWinPopup'));
+const RelicAlbumModal = lazy(() => import('./components/RelicAlbumModal'));
+const SolarCupModal = lazy(() => import('./components/SolarCupModal'));
+const StreakCalendarModal = lazy(() => import('./components/StreakCalendarModal'));
 const PaytableModal = lazy(loadPaytableModal);
 const BonusGameModal = lazy(() => import('./components/BonusGameModal'));
 const FreeSpinsScreen = lazy(() => import('./components/FreeSpinsScreen'));
@@ -220,9 +246,10 @@ function formatCoinValue(val) {
 export default function App() {
   const [showSplash, setShowSplash] = useState(() => {
     try {
+      if (typeof window !== 'undefined' && window.__dcSplashDismissed === true) return false;
       return sessionStorage.getItem('dc_session_splash_dismissed') !== 'true';
     } catch {
-      return true;
+      return !(typeof window !== 'undefined' && window.__dcSplashDismissed === true);
     }
   });
   const [muted, setMuted] = useState(() => {
@@ -282,12 +309,27 @@ export default function App() {
     return unsubscribe;
   }, []);
 
+  const handleEnterCasino = useCallback(() => {
+    try {
+      if (typeof window !== 'undefined') window.__dcSplashDismissed = true;
+      sessionStorage.setItem('dc_session_splash_dismissed', 'true');
+    } catch {}
+    setShowSplash(false);
+    setIsAssetsLoaded(true);
+  }, []);
+
   // Synchronize Frame-0 #preboot-splash DOM shell with showSplash state so it never stays stuck on reload
   useEffect(() => {
     if (typeof document === 'undefined') return undefined;
     const prebootSplash = document.getElementById('preboot-splash');
+    const alreadyDismissed =
+      !showSplash || (typeof window !== 'undefined' && window.__dcSplashDismissed === true);
+    if (alreadyDismissed && showSplash) {
+      setShowSplash(false);
+      setIsAssetsLoaded(true);
+    }
     if (prebootSplash) {
-      if (!showSplash) {
+      if (alreadyDismissed) {
         prebootSplash.classList.remove('splash-exit');
         prebootSplash.style.display = 'none';
         prebootSplash.style.pointerEvents = 'none';
@@ -297,20 +339,23 @@ export default function App() {
       }
     }
     const onPrebootEnter = () => {
-      setShowSplash(false);
-      setIsAssetsLoaded(true);
+      handleEnterCasino();
     };
     window.addEventListener('dc-enter-casino', onPrebootEnter);
     return () => {
       window.removeEventListener('dc-enter-casino', onPrebootEnter);
     };
-  }, [showSplash]);
+  }, [showSplash, handleEnterCasino]);
 
   // Server-Authoritative Player Session, Wallet Balances & Store Mode
   // Balances are NEVER read from or written to localStorage; the backend SQLite ledger is the sole authority.
   const [currentUser, setCurrentUser] = useState(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalReason, setAuthModalReason] = useState('spin_required');
+  const [googleAuthAvailable, setGoogleAuthAvailable] = useState(false);
+  const [pendingGoogleAuth, setPendingGoogleAuth] = useState(null);
+  const [quickAuthBusy, setQuickAuthBusy] = useState(false);
+  const lobbyOneTapTriedRef = useRef(false);
   const [entertainmentOnly, setEntertainmentOnly] = useState(true);
   const [scPlayEnabled, setScPlayEnabled] = useState(false);
   const [geoStatus, setGeoStatus] = useState({
@@ -429,20 +474,58 @@ export default function App() {
     }
   };
 
+  // Server-authoritative Last-50 Bonus Boost (+500 GC when balance <= 50 GC)
+  const [claimingLast50Boost, setClaimingLast50Boost] = useState(false);
+  const claimingLast50Ref = useRef(false);
+  const handleClaimLast50Boost = useCallback(async () => {
+    if (claimingLast50Ref.current || !api.hasSession()) return false;
+    claimingLast50Ref.current = true;
+    setClaimingLast50Boost(true);
+    try {
+      const res = await api.claimLast50Boost();
+      if (res?.balance) applyServerBalance(res.balance);
+      const added = Number(res?.boost?.amountGc || 500);
+      soundEngine.playWinCelebration?.('super');
+      setFloatingWinText(`⚡ LAST-50 BONUS BOOST! +${added.toLocaleString()} GC!`);
+      setFloatingWinKey((k) => k + 1);
+      setStatusMessage(
+        `⚡ DOWN TO YOUR LAST 50! PHARAOH'S BONUS BOOST ADDED +${added.toLocaleString()} FREE GC TO YOUR WALLET!`
+      );
+      return true;
+    } catch (e) {
+      if (e?.message) setStatusMessage(e.message);
+      return false;
+    } finally {
+      claimingLast50Ref.current = false;
+      setClaimingLast50Boost(false);
+    }
+  }, [applyServerBalance]);
+
   // Server-authoritative Daily Missions & Retention Engine
   const [missionsModalOpen, setMissionsModalOpen] = useState(false);
   const handleMissionAward = useCallback(
-    ({ gc = 0, sc = 0, balance = null } = {}) => {
+    ({ gc = 0, sc = 0, shards = 0, passXp = 0, shields = 0, aura = null, label = null, balance = null } = {}) => {
       if (balance) applyServerBalance(balance);
       const addedGC = Math.max(0, Math.round(Number(gc) || 0));
       const addedSC = Number(Math.max(0, Number(sc) || 0).toFixed(2));
+      const addedShards = Math.max(0, Math.round(Number(shards) || 0));
+      const addedXp = Math.max(0, Math.round(Number(passXp) || 0));
+      const addedShields = Math.max(0, Math.round(Number(shields) || 0));
+      if (addedShards > 0) {
+        relicAlbumRef.current?.grantBonusShards?.(addedShards);
+      }
       const parts = [];
       if (addedGC > 0) parts.push(`+${addedGC.toLocaleString()} GC`);
       if (addedSC > 0) parts.push(`+$${addedSC.toFixed(2)} SC`);
-      if (parts.length > 0) {
-        setFloatingWinText(`📜 DECREE CLAIMED ${parts.join(' & ')}!`);
+      if (addedShards > 0) parts.push(`+${addedShards} Shards`);
+      if (addedXp > 0) parts.push(`+${addedXp} Pass XP`);
+      if (addedShields > 0) parts.push(`+${addedShields} 🛡️`);
+      if (aura) parts.push(`✨ New Aura`);
+      if (parts.length > 0 || label) {
+        const headline = label || 'DECREE CLAIMED';
+        setFloatingWinText(`📜 ${headline} ${parts.join(' • ')}!`);
         setFloatingWinKey((k) => k + 1);
-        setStatusMessage(`📜 DAILY ROYAL DECREE CLAIMED! ${parts.join(' & ')} CREDITED TO YOUR SERVER LEDGER!`);
+        setStatusMessage(`📜 ${headline}! ${parts.join(' • ')} CREDITED TO YOUR SERVER LEDGER!`);
       }
     },
     [applyServerBalance]
@@ -460,9 +543,90 @@ export default function App() {
   const missionsRecordSpinRef = useRef(missions.applyServerView);
   missionsRecordSpinRef.current = missions.applyServerView;
   const claimableMissionsCount =
-    missions.view.list.filter((m) => m.complete && !m.claimed).length +
-    (missions.view.trioReady ? 1 : 0);
-  const completedMissionsCount = missions.view.list.filter((m) => m.complete).length;
+    typeof missions.view.claimableCount === 'number'
+      ? missions.view.claimableCount
+      : missions.view.list.filter((m) => m.complete && !m.claimed).length +
+        (missions.view.trioReady ? 1 : 0);
+  const completedMissionsCount = missions.view.list.filter((m) => m.tier1Complete || m.complete).length;
+
+  // Persistent Multi-Day Sacred Relic Album & Guardian Mastery Meta-Loop
+  const [relicAlbumOpen, setRelicAlbumOpen] = useState(false);
+  const relicAlbum = useRelicAlbum({ userId: currentUser?.id });
+  const relicAlbumRef = useRef(relicAlbum);
+  relicAlbumRef.current = relicAlbum;
+
+  // Sync unlocked Relic Set Mastery martial moves into the live GSAP Acrobatics Plugin pool
+  useEffect(() => {
+    guardianAcrobatics.setUnlockedMasteryMoves(relicAlbum.view.unlockedMoves);
+  }, [relicAlbum.view.unlockedMoves]);
+
+  // Weekly Pharaoh's Solar Cup Tournament + 7-Day Escalating Streak Calendar + 60s FTUE Coach
+  const [solarCupOpen, setSolarCupOpen] = useState(false);
+  const [streakCalendarOpen, setStreakCalendarOpen] = useState(false);
+  const handleMetaShardsAwarded = useCallback((shards, sourceLabel) => {
+    if (!shards || shards <= 0) return;
+    relicAlbumRef.current?.addBonusShards(shards);
+    setStatusMessage(`✨ +${shards} SACRED SHARDS EARNED FROM ${String(sourceLabel || 'TEMPLE').toUpperCase()}!`);
+  }, []);
+
+  const solarCup = useSolarCup({
+    userId: currentUser?.id,
+    playerName: currentUser?.displayName || currentUser?.name || 'You (Pharaoh)',
+    onShardsAwarded: handleMetaShardsAwarded,
+  });
+  const solarCupRef = useRef(solarCup);
+  solarCupRef.current = solarCup;
+
+  const streakCalendar = useStreakCalendar({
+    userId: currentUser?.id,
+    onShardsAwarded: handleMetaShardsAwarded,
+  });
+
+  // Zero-Friction 60-Second Contextual FTUE Coach (shown once per user, never blocks spin #1)
+  const ftueStorageKey = `egyptslots_ftue_v1:${currentUser?.id || 'guest'}`;
+  const [ftueStep, setFtueStep] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`egyptslots_ftue_v1:guest`);
+      return saved === 'done' ? -1 : 0;
+    } catch {
+      return 0;
+    }
+  });
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(ftueStorageKey);
+      setFtueStep(saved === 'done' ? -1 : 0);
+    } catch {
+      setFtueStep(0);
+    }
+  }, [ftueStorageKey]);
+
+  const dismissFtue = useCallback(() => {
+    setFtueStep(-1);
+    try {
+      localStorage.setItem(ftueStorageKey, 'done');
+    } catch {}
+  }, [ftueStorageKey]);
+
+  const advanceFtue = useCallback(
+    (expectedId = null) => {
+      setFtueStep((curr) => {
+        if (curr < 0) return -1;
+        if (expectedId && FTUE_STEPS[curr]?.id !== expectedId) return curr;
+        const next = curr + 1;
+        if (next >= FTUE_STEPS.length) {
+          try {
+            localStorage.setItem(ftueStorageKey, 'done');
+          } catch {}
+          return -1;
+        }
+        return next;
+      });
+    },
+    [ftueStorageKey]
+  );
+  const advanceFtueRef = useRef(advanceFtue);
+  advanceFtueRef.current = advanceFtue;
 
   // Bottom UI State (Multi-Line Wagering & Per-Line Bet Selector) — Saved across foldable/rotation configuration changes
   const [selectedLines, setSelectedLines] = useState(() => {
@@ -550,9 +714,21 @@ export default function App() {
 
   // Casino Game Juice & Physical Cabinet Feedback (direct DOM class toggle avoids 2x full-tree React re-renders per column slam)
   const cabinetBoxRef = useRef(null);
+  const cabinetStageSlotRef = useRef(null);
+  const reelViewportRef = useRef(null);
   const cabinetImpactTimerRef = useRef(null);
   const [floatingWinText, setFloatingWinText] = useState(null);
   const [floatingWinKey, setFloatingWinKey] = useState(0);
+
+  // Register GPU-composited pseudo-haptic recoil targets for Desktop/Electron & mobile visual weight
+  useEffect(() => {
+    const unregViewport = tactileImpact.registerPseudoHapticTarget(reelViewportRef.current, 'viewport');
+    const unregCabinet = tactileImpact.registerPseudoHapticTarget(cabinetStageSlotRef.current, 'cabinet');
+    return () => {
+      unregViewport();
+      unregCabinet();
+    };
+  }, []);
 
   const triggerCabinetImpact = useCallback((type) => {
     const el = cabinetBoxRef.current;
@@ -612,26 +788,10 @@ export default function App() {
   // 3 = Celestial Energy Orbs & Flames Manifest (Plasma & Solar Sunfire)
   // 4 = Incandescent Apex Overcharge (Maximum Scale, Blinding Glow, Crackling Lightning)
   // 5 = Grand Celestial Strike Laser
-  const [anubisCharge, setAnubisCharge] = useState(() => {
-    try {
-      const raw = sessionStorage.getItem('dc_session_anubis_charge');
-      if (raw === null) return 1;
-      const saved = parseInt(raw, 10);
-      return Number.isNaN(saved) ? 1 : saved;
-    } catch {
-      return 1;
-    }
-  });
-  const [bastetCharge, setBastetCharge] = useState(() => {
-    try {
-      const raw = sessionStorage.getItem('dc_session_bastet_charge');
-      if (raw === null) return 1;
-      const saved = parseInt(raw, 10);
-      return Number.isNaN(saved) ? 1 : saved;
-    } catch {
-      return 1;
-    }
-  });
+  // Always begin sealed in Stage 0 (Dormant Ancient Stone Statue) until a win awakens
+  // a guardian or the authoritative server ledger hydrates an active signed-in session.
+  const [anubisCharge, setAnubisCharge] = useState(0);
+  const [bastetCharge, setBastetCharge] = useState(0);
   const anubisChargeRef = useRef(anubisCharge);
   const bastetChargeRef = useRef(bastetCharge);
 
@@ -645,8 +805,8 @@ export default function App() {
       sessionStorage.setItem('dc_session_line_bet_sc', String(lineBetIndexSC));
       sessionStorage.setItem('dc_session_line_bet_gc', String(lineBetIndexGC));
       sessionStorage.setItem('dc_session_bonus_meter', String(bonusMeter));
-      sessionStorage.setItem('dc_session_anubis_charge', String(anubisCharge));
-      sessionStorage.setItem('dc_session_bastet_charge', String(bastetCharge));
+      sessionStorage.removeItem('dc_session_anubis_charge');
+      sessionStorage.removeItem('dc_session_bastet_charge');
     } catch {}
   }, [
     showSplash,
@@ -656,17 +816,155 @@ export default function App() {
     lineBetIndexSC,
     lineBetIndexGC,
     bonusMeter,
-    anubisCharge,
-    bastetCharge,
   ]);
   const [anubisPowerUp, setAnubisPowerUp] = useState(null);
   const [bastetPowerUp, setBastetPowerUp] = useState(null);
   const [anubisMartialMove, setAnubisMartialMove] = useState(null);
   const [bastetMartialMove, setBastetMartialMove] = useState(null);
+  const [anubisAcroFx, setAnubisAcroFx] = useState(null);
+  const [bastetAcroFx, setBastetAcroFx] = useState(null);
   const anubisTimerRef = useRef(null);
   const bastetTimerRef = useRef(null);
   const anubisMartialTimerRef = useRef(null);
   const bastetMartialTimerRef = useRef(null);
+  const anubisAcrobaticsRef = useRef(null);
+  const bastetAcrobaticsRef = useRef(null);
+  const anubisCompactAcroRef = useRef(null);
+  const bastetCompactAcroRef = useRef(null);
+  const acroFxSeqRef = useRef(1);
+  const spinAcroTurnRef = useRef('left');
+
+  const playAcroAudio = useCallback((move, phase) => {
+    if (!move) return;
+    if (phase === 'impact') {
+      if (move.sfx === 'tornado') {
+        soundEngine.playStaffFlourish?.();
+      } else {
+        soundEngine.playMartialSwoosh?.(move.sfx === 'roundhouse' ? 1.18 : 1.0);
+      }
+    } else if (phase === 'land') {
+      soundEngine.playMartialImpact?.();
+    }
+  }, []);
+
+  const triggerGuardianAcrobatics = useCallback(
+    (side = 'left', explicitMoveId = null, opts = {}) => {
+      const isLeft = side === 'left';
+      const primaryEl = isLeft ? anubisAcrobaticsRef.current : bastetAcrobaticsRef.current;
+      const compactEl = isLeft ? anubisCompactAcroRef.current : bastetCompactAcroRef.current;
+      const rawStage = isLeft ? anubisChargeRef.current : bastetChargeRef.current;
+
+      // Dormant Stage 0 Stone Statues stay still unless tapped (stone tremor) or explicitly unlocked
+      if (rawStage <= 0 && !opts.allowStone) {
+        if (!opts.interactiveTap) return null;
+        explicitMoveId = 'stoneTremor';
+      }
+
+      const stage = Math.max(0, rawStage);
+      const moveId = explicitMoveId || guardianAcrobatics.pickNextMove(side, Math.max(1, stage));
+      const showBadge = opts.showBadge !== false;
+      const playAudio = Boolean(opts.playAudio);
+      const intensity = opts.intensity ?? 1.0;
+
+      const setFx = isLeft ? setAnubisAcroFx : setBastetAcroFx;
+      const fxKey = acroFxSeqRef.current++;
+
+      if (primaryEl) {
+        guardianAcrobatics.playMove(primaryEl, moveId, {
+          side,
+          intensity,
+          onStart: (move) => {
+            setFx({
+              id: move.id,
+              label: move.label,
+              arcType: move.arcType,
+              showBadge,
+              key: fxKey,
+            });
+          },
+          onImpact: (move) => {
+            if (playAudio) playAcroAudio(move, 'impact');
+          },
+          onLand: (move) => {
+            if (playAudio) playAcroAudio(move, 'land');
+          },
+          onComplete: () => {
+            setFx((curr) => (curr && curr.key === fxKey ? null : curr));
+          },
+        });
+      }
+
+      if (compactEl) {
+        guardianAcrobatics.playMove(compactEl, moveId, {
+          side,
+          compact: true,
+          intensity: intensity * 0.92,
+          onImpact: !primaryEl && playAudio ? (move) => playAcroAudio(move, 'impact') : undefined,
+          onLand: !primaryEl && playAudio ? (move) => playAcroAudio(move, 'land') : undefined,
+        });
+      }
+
+      return moveId;
+    },
+    [playAcroAudio]
+  );
+
+  const triggerDualGuardianAcrobatics = useCallback(
+    (preset = 'standardWin', opts = {}) => {
+      const { showBadge = true, playAudio = false, intensity = 1.0, forceBoth = false } = opts;
+      const leftAwake = forceBoth || anubisChargeRef.current >= 1;
+      const rightAwake = forceBoth || bastetChargeRef.current >= 1;
+      if (!leftAwake && !rightAwake) return null;
+
+      const leftEl = leftAwake ? anubisAcrobaticsRef.current : null;
+      const rightEl = rightAwake ? bastetAcrobaticsRef.current : null;
+      const leftCompactEl = leftAwake ? anubisCompactAcroRef.current : null;
+      const rightCompactEl = rightAwake ? bastetCompactAcroRef.current : null;
+      const leftKey = acroFxSeqRef.current++;
+      const rightKey = acroFxSeqRef.current++;
+
+      const res = guardianAcrobatics.playDualCombo(leftEl, rightEl, preset, {
+        intensity,
+        staggerMs: 85,
+        onLeftStart: (m) =>
+          setAnubisAcroFx({ id: m.id, label: m.label, arcType: m.arcType, showBadge, key: leftKey }),
+        onLeftImpact: (m) => {
+          if (playAudio) playAcroAudio(m, 'impact');
+        },
+        onLeftLand: (m) => {
+          if (playAudio) playAcroAudio(m, 'land');
+        },
+        onLeftComplete: () => setAnubisAcroFx((curr) => (curr && curr.key === leftKey ? null : curr)),
+        onRightStart: (m) =>
+          setBastetAcroFx({ id: m.id, label: m.label, arcType: m.arcType, showBadge, key: rightKey }),
+        onRightImpact: (m) => {
+          if (playAudio) playAcroAudio(m, 'impact');
+        },
+        onRightComplete: () =>
+          setBastetAcroFx((curr) => (curr && curr.key === rightKey ? null : curr)),
+      });
+
+      if (leftCompactEl) {
+        guardianAcrobatics.playMove(leftCompactEl, res.leftMove, {
+          side: 'left',
+          compact: true,
+          intensity: intensity * 0.9,
+        });
+      }
+      if (rightCompactEl) {
+        setTimeout(() => {
+          guardianAcrobatics.playMove(rightCompactEl, res.rightMove, {
+            side: 'right',
+            compact: true,
+            intensity: intensity * 0.9,
+          });
+        }, 85);
+      }
+
+      return res;
+    },
+    [playAcroAudio]
+  );
 
   // Spin Lock & Fast-Forward State for Guardian Power-Up / Zap / Cascade / Win Line Highlight Sequences
   const [isGuardianSequenceActive, setIsGuardianSequenceActive] = useState(false);
@@ -688,6 +986,7 @@ export default function App() {
   const [majorIlluminationActive, setMajorIlluminationActive] = useState(false);
   const [majorIlluminationCells, setMajorIlluminationCells] = useState([]);
   const [guardianBonusCelebrationOpen, setGuardianBonusCelebrationOpen] = useState(false);
+  const [coinGuideOpen, setCoinGuideOpen] = useState(false);
   const [devBonusInspectorOpen, setDevBonusInspectorOpen] = useState(false);
   const [devBonusBusy, setDevBonusBusy] = useState(false);
   const bonusLaunchTimerRef = useRef(null);
@@ -740,12 +1039,22 @@ export default function App() {
       anubisMartialTimerRef.current = setTimeout(() => {
         setAnubisMartialMove(null);
       }, 1450);
+      const sigMove = STAGE_SIGNATURE_MOVES[next];
+      if (sigMove) {
+        triggerGuardianAcrobatics('left', sigMove, {
+          showBadge: true,
+          playAudio: true,
+          allowStone: true,
+          intensity: next >= 4 ? 1.15 : 1.0,
+        });
+      }
+      relicAlbumRef.current?.onGuardianPowerUp('left', next);
     } else {
       setAnubisMartialMove(null);
     }
 
     return next;
-  }, []);
+  }, [triggerGuardianAcrobatics]);
 
   const triggerBastetPowerUp = useCallback((targetLevel) => {
     const next = Math.max(0, Math.min(4, targetLevel));
@@ -794,12 +1103,22 @@ export default function App() {
       bastetMartialTimerRef.current = setTimeout(() => {
         setBastetMartialMove(null);
       }, 1450);
+      const sigMove = STAGE_SIGNATURE_MOVES[next];
+      if (sigMove) {
+        triggerGuardianAcrobatics('right', sigMove, {
+          showBadge: true,
+          playAudio: true,
+          allowStone: true,
+          intensity: next >= 4 ? 1.15 : 1.0,
+        });
+      }
+      relicAlbumRef.current?.onGuardianPowerUp('right', next);
     } else {
       setBastetMartialMove(null);
     }
 
     return next;
-  }, []);
+  }, [triggerGuardianAcrobatics]);
 
   const updateGuardianCharge = useCallback((updater) => {
     const curr = Math.max(anubisChargeRef.current, bastetChargeRef.current);
@@ -914,6 +1233,9 @@ export default function App() {
       vipPromoAdOpen ||
       responsibleGamingOpen ||
       missionsModalOpen ||
+      relicAlbumOpen ||
+      solarCupOpen ||
+      streakCalendarOpen ||
       keyboardShortcutsOpen ||
       bonusSession ||
       freeSpinsOpen ||
@@ -927,6 +1249,51 @@ export default function App() {
   autoPlayCountRef.current = autoPlayCount;
   const bigWinAmountRef = useRef(bigWinAmount);
   bigWinAmountRef.current = bigWinAmount;
+
+  // Autonomous GSAP Guardian Acrobatics Choreographer:
+  // Periodically performs crisp in-place kick flips, roundhouse kicks, sweeps & backflips
+  // whenever the stage is visible and the guardians are awakened (Stage 1+).
+  useEffect(() => {
+    const choreographer = guardianAcrobatics.createIdleChoreographer({
+      getTargets: () => ({
+        left: anubisAcrobaticsRef.current,
+        right: bastetAcrobaticsRef.current,
+        leftCompact: anubisCompactAcroRef.current,
+        rightCompact: bastetCompactAcroRef.current,
+      }),
+      getState: () => ({
+        anubisCharge: anubisChargeRef.current,
+        bastetCharge: bastetChargeRef.current,
+        isSpinning: isSpinningRef.current,
+        paused: Boolean(
+          isAnyModalOrBonusActiveRef.current ||
+            bigWinAmountRef.current > 0 ||
+            isGuardianSequenceActiveRef.current
+        ),
+      }),
+      onMoveStart: (side, move) => {
+        const fxKey = acroFxSeqRef.current++;
+        const payload = {
+          id: move.id,
+          label: move.label,
+          arcType: move.arcType,
+          showBadge: true,
+          key: fxKey,
+        };
+        if (side === 'left') setAnubisAcroFx(payload);
+        else setBastetAcroFx(payload);
+      },
+      onMoveEnd: (side) => {
+        if (side === 'left') setAnubisAcroFx(null);
+        else setBastetAcroFx(null);
+      },
+    });
+
+    choreographer.start(2100);
+    return () => {
+      choreographer.stop();
+    };
+  }, []);
 
   useEffect(() => {
     const handleFsChange = () => {
@@ -969,6 +1336,10 @@ export default function App() {
   // Psychological Flow State & Rhythm Cadence Engine
   const [turboFlow, setTurboFlow] = useState(false);
   const [flowStreak, setFlowStreak] = useState(0);
+  const [hotRollStreak, setHotRollStreak] = useState(0);
+  const [streakBonusToast, setStreakBonusToast] = useState(null);
+  const streakToastTimerRef = useRef(null);
+  const winStreakRef = useRef(0);
   const isHoldingSpinRef = useRef(false);
   const lastSpinEndTimeRef = useRef(0);
 
@@ -1144,6 +1515,12 @@ export default function App() {
       goldCoinsRef.current = 0;
       setSweepsCoins(0);
       sweepsCoinsRef.current = 0;
+      setAnubisCharge(0);
+      anubisChargeRef.current = 0;
+      setBastetCharge(0);
+      bastetChargeRef.current = 0;
+      setNextPowerUpGuardian('anubis');
+      nextPowerUpGuardianRef.current = 'anubis';
       setCanClaimDaily(false);
       setPendingBonusTrigger(null);
       setCurrencyMode('GC');
@@ -1179,10 +1556,10 @@ export default function App() {
       }
       if (st) {
         setBonusMeter(st.bonusMeter ?? 0);
-        setAnubisCharge(st.anubisCharge ?? 1);
-        anubisChargeRef.current = st.anubisCharge ?? 1;
-        setBastetCharge(st.bastetCharge ?? 1);
-        bastetChargeRef.current = st.bastetCharge ?? 1;
+        setAnubisCharge(st.anubisCharge ?? 0);
+        anubisChargeRef.current = st.anubisCharge ?? 0;
+        setBastetCharge(st.bastetCharge ?? 0);
+        bastetChargeRef.current = st.bastetCharge ?? 0;
         setNextPowerUpGuardian(st.nextGuardian || 'anubis');
         nextPowerUpGuardianRef.current = st.nextGuardian || 'anubis';
         const resolvedCanClaimDaily =
@@ -1230,6 +1607,12 @@ export default function App() {
         goldCoinsRef.current = 0;
         setSweepsCoins(0);
         sweepsCoinsRef.current = 0;
+        setAnubisCharge(0);
+        anubisChargeRef.current = 0;
+        setBastetCharge(0);
+        bastetChargeRef.current = 0;
+        setNextPowerUpGuardian('anubis');
+        nextPowerUpGuardianRef.current = 'anubis';
         setCanClaimDaily(false);
         setCurrencyMode('GC');
       }
@@ -1267,6 +1650,125 @@ export default function App() {
     },
     [applyServerBalance]
   );
+
+  // Prewarm Google Identity Services (FedCM / Native) & wire 1-tap Immediate Quick Sign-In
+  const completeInstantLogin = useCallback(
+    async (fallbackMe = null) => {
+      setDailyCoinDismissed(false);
+      setPendingGoogleAuth(null);
+      const syncedMe = await syncFromServer();
+      const resolvedMe = syncedMe || fallbackMe;
+      const uName = resolvedMe?.user?.name || resolvedMe?.user?.email || 'Player';
+      const dailyReady = typeof resolvedMe?.canClaimDaily === 'boolean' ? resolvedMe.canClaimDaily : false;
+      const showScCoin = !entertainmentOnly && resolvedMe?.scAllowed !== false;
+      soundEngine.playBigWinCelebration?.('mini');
+      setStatusMessage(
+        dailyReady
+          ? showScCoin
+            ? `WELCOME, ${String(uName).toUpperCase()} — TAP YOUR FREE DAILY BONUS COIN (+1.00 SC) TO CLAIM!`
+            : `WELCOME, ${String(uName).toUpperCase()} — TAP YOUR FREE DAILY BONUS COIN (+2,000 GC) TO CLAIM!`
+          : `WELCOME BACK, ${String(uName).toUpperCase()} — SERVER WALLET SYNCHRONIZED!`
+      );
+    },
+    [syncFromServer, entertainmentOnly]
+  );
+
+  const handleLobbyGoogleCredential = useCallback(
+    async (credential) => {
+      if (!credential || api.hasSession()) return;
+      setQuickAuthBusy(true);
+      try {
+        const res = await api.googleSignIn({ credential, remember: true });
+        if (res.needsProfile || res.needsLink) {
+          setPendingGoogleAuth(res);
+          setAuthModalReason('header_click');
+          setAuthModalOpen(true);
+          return;
+        }
+        await completeInstantLogin(res);
+      } catch (err) {
+        setStatusMessage(err instanceof ApiError ? err.message : 'Google sign-in could not complete. Tap Sign In to retry.');
+      } finally {
+        setQuickAuthBusy(false);
+      }
+    },
+    [completeInstantLogin]
+  );
+
+  // User-initiated Quick Sign-In (`uiMode: 'immediate'`): authenticates returning passkey/saved-password
+  // players in 1 tap without leaving the stage, falling back cleanly to AuthModal on NotAllowedError.
+  const handleQuickSignInClick = useCallback(
+    async (reason = 'header_click') => {
+      soundEngine.playButtonClick(750);
+      if (quickAuthBusy) return;
+      setQuickAuthBusy(true);
+      try {
+        const authRes = await authenticateWithImmediateUi();
+        await completeInstantLogin(authRes);
+      } catch (err) {
+        if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') {
+          setStatusMessage(err instanceof ApiError ? err.message : 'Choose your sign-in method below.');
+        }
+        setAuthModalReason(reason);
+        setAuthModalOpen(true);
+      } finally {
+        setQuickAuthBusy(false);
+      }
+    },
+    [quickAuthBusy, completeInstantLogin]
+  );
+
+  const handleDirectGoogleClick = useCallback(async () => {
+    soundEngine.playButtonClick(750);
+    if (quickAuthBusy) return;
+    if (isNativeCapacitor()) {
+      setQuickAuthBusy(true);
+      try {
+        const idToken = await triggerNativeGoogleSignIn();
+        if (idToken) await handleLobbyGoogleCredential(idToken);
+      } catch (err) {
+        if (!/cancel/i.test(String(err?.message || ''))) {
+          setAuthModalReason('header_click');
+          setAuthModalOpen(true);
+        }
+      } finally {
+        setQuickAuthBusy(false);
+      }
+      return;
+    }
+    setAuthModalReason('header_click');
+    setAuthModalOpen(true);
+  }, [quickAuthBusy, handleLobbyGoogleCredential]);
+
+  useEffect(() => {
+    let live = true;
+    preloadGoogleIdentity().then((cfg) => {
+      if (live) setGoogleAuthAvailable(Boolean(cfg?.clientId));
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // Gentle non-blocking FedCM Google One Tap in the lobby for returning signed-out visitors
+  useEffect(() => {
+    if (showSplash || currentUser || authModalOpen || !googleAuthAvailable || lobbyOneTapTriedRef.current) {
+      return undefined;
+    }
+    lobbyOneTapTriedRef.current = true;
+    const tm = setTimeout(() => {
+      if (!api.hasSession()) {
+        triggerLobbyGoogleOneTap({
+          autoSelect: true,
+          onCredential: handleLobbyGoogleCredential,
+        });
+      }
+    }, 900);
+    return () => {
+      clearTimeout(tm);
+      cancelGoogleOneTap();
+    };
+  }, [showSplash, currentUser, authModalOpen, googleAuthAvailable, handleLobbyGoogleCredential]);
 
   // Boot: fetch public store mode and hydrate active authenticated session if present
   useEffect(() => {
@@ -1324,6 +1826,7 @@ export default function App() {
 
   useEffect(() => {
     ambientMusicEngine.setMuted(muted);
+    tactileImpact.setMuted(muted);
   }, [muted]);
 
   // Auto-duck ambient music during Big Wins, Free Spins, or 3D Bonus rounds
@@ -1331,6 +1834,12 @@ export default function App() {
     const isSpecialActive = bigWinAmount > 0 || Boolean(bonusSession) || freeSpinsOpen || celestialBonusOpen;
     ambientMusicEngine.duck(isSpecialActive);
   }, [bigWinAmount, bonusSession, freeSpinsOpen, celestialBonusOpen]);
+
+  // Adaptive Soundtrack: Sync Guardian Charge Stage (0 -> 4) & dual-guardian apex energy
+  useEffect(() => {
+    const peakStage = Math.max(anubisCharge, bastetCharge);
+    ambientMusicEngine.setGuardianCharge?.(peakStage, anubisCharge + bastetCharge);
+  }, [anubisCharge, bastetCharge]);
 
   // Periodic Guardian eye blink is handled 100% in CSS (guardianEyeBlink /
   // guardianBlinkOverlay keyframes) so it costs zero React re-renders.
@@ -1360,8 +1869,10 @@ export default function App() {
       }
       if (didExpand) {
         setGuardianAction(true);
-        soundEngine.playAnubisExpand();
+        tactileImpact.onExpandingWildLock(colIdx, { isTurbo: turboFlow });
+        soundEngine.playAnubisExpand(colIdx);
         triggerCabinetImpact('win');
+        triggerDualGuardianAcrobatics('bigWin', { showBadge: true, playAudio: false, intensity: 1.08 });
         setTimeout(() => setGuardianAction(false), 1200);
       } else if (hasSpecialSlam) {
         // Tactile physical cabinet recoil when a special tile slams into place!
@@ -1411,6 +1922,11 @@ export default function App() {
           });
           soundEngine.playThunderStrike();
           triggerCabinetImpact('win');
+          triggerGuardianAcrobatics('left', 'roundhouseKick', {
+            showBadge: false,
+            playAudio: false,
+            intensity: 1.05,
+          });
           setStatusMessage(
             `⚡ SPECIAL TILE SLAMS IN (1/3 ILLUMINATED)! WATCH FOR 2 MORE TO DETONATE SUPERNOVA BONUS!`
           );
@@ -1433,14 +1949,21 @@ export default function App() {
           soundEngine.playSolarFireball();
           if (colIdx < COLS - 1) {
             soundEngine.playAnticipationRiser(1.65);
+            ambientMusicEngine.setSuspense?.(0.85, 2800);
           }
           triggerCabinetImpact('win');
+          triggerGuardianAcrobatics('right', 'spinningHeelKick', {
+            showBadge: false,
+            playAudio: false,
+            intensity: 1.08,
+          });
           setStatusMessage(
             `⚡🔥 2/3 SPECIAL TILES SLAMMED & ILLUMINATED! FINAL REEL ACCELERATING IN HIGH SUSPENSE!`
           );
         } else if (hitCount >= 3) {
           // 3rd Illuminated Tile: Twin Guardian Supernova Convergence + 3-Tile Explosion!
           setGuardianAction(true);
+          triggerDualGuardianAcrobatics('climax', { showBadge: true, playAudio: false, intensity: 1.15 });
           setTimeout(() => setGuardianAction(false), 1800);
           const allTargets =
             Array.isArray(rareTileHit.allIlluminatedCells) &&
@@ -1470,6 +1993,8 @@ export default function App() {
           soundEngine.playThunderStrike();
           setTimeout(() => soundEngine.playSolarFireball(), 90);
           setTimeout(() => soundEngine.playBonusTrigger(), 260);
+          ambientMusicEngine.setSuspense?.(1.0, 1800);
+          tactileImpact.onSpecialTileSlam(colIdx, 3, { isTurbo: turboFlow, row: hitCell[1] });
           triggerCabinetImpact('mega');
           setMajorIlluminationCells(allTargets);
           setMajorIlluminationActive(true);
@@ -1492,9 +2017,10 @@ export default function App() {
 
       if (scattersLanded >= 2 && colIdx < COLS - 1) {
         soundEngine.playAnticipationRiser(1.65);
+        ambientMusicEngine.setSuspense?.(0.85, 2800);
       }
     },
-    [triggerCabinetImpact]
+    [triggerCabinetImpact, turboFlow]
   );
 
   const handleSpinComplete = useCallback(() => {
@@ -1530,10 +2056,22 @@ export default function App() {
     if (s.gameState) {
       setBonusMeter(s.gameState.bonusMeter ?? 0);
       if (!cascade) {
-        setAnubisCharge(s.gameState.anubisCharge ?? 1);
-        anubisChargeRef.current = s.gameState.anubisCharge ?? 1;
-        setBastetCharge(s.gameState.bastetCharge ?? 1);
-        bastetChargeRef.current = s.gameState.bastetCharge ?? 1;
+        const srvA = s.gameState.anubisCharge ?? 0;
+        const srvB = s.gameState.bastetCharge ?? 0;
+        const prevA = anubisChargeRef.current;
+        const prevB = bastetChargeRef.current;
+        if (srvA > prevA) {
+          triggerAnubisPowerUp(srvA);
+        } else {
+          setAnubisCharge(srvA);
+          anubisChargeRef.current = srvA;
+        }
+        if (srvB > prevB) {
+          triggerBastetPowerUp(srvB);
+        } else {
+          setBastetCharge(srvB);
+          bastetChargeRef.current = srvB;
+        }
         setNextPowerUpGuardian(s.gameState.nextGuardian || 'anubis');
         nextPowerUpGuardianRef.current = s.gameState.nextGuardian || 'anubis';
       }
@@ -1541,8 +2079,75 @@ export default function App() {
     if (s.missions) {
       missionsRecordSpinRef.current?.(s.missions);
     }
+    // Sync server-authoritative Hot-Roll Win Streak (2, 3, 4, 5+ wins in a row)
+    const serverWinStreak =
+      typeof s.winStreak === 'number'
+        ? s.winStreak
+        : finalTotalWin > 0
+        ? winStreakRef.current + 1
+        : 0;
+    winStreakRef.current = serverWinStreak;
+    setHotRollStreak(serverWinStreak);
+
+    // Feed evaluated spin into persistent Sacred Relic Album & Mastery meta-progression
+    try {
+      const winningSymbolIds = wins.map((w) => w?.symbol?.id).filter(Boolean);
+      const landedSymbolIds = Array.isArray(pending.nextGrid)
+        ? pending.nextGrid.flat().map((cell) => cell?.id).filter(Boolean)
+        : [];
+      const didExpandAny = Array.isArray(pending.nextExpanded)
+        ? pending.nextExpanded.some(Boolean)
+        : false;
+      relicAlbumRef.current?.onSpinEvaluated({
+        winAmount: finalTotalWin,
+        betAmount: spinBet,
+        winningSymbolIds,
+        landedSymbolIds,
+        flowStreak: serverWinStreak,
+        bonusTriggered: Boolean(bonusTrigger || bonusCount >= 3 || meterTriggeredBonus),
+        didExpand: didExpandAny,
+        anubisCharge: s.gameState?.anubisCharge ?? anubisChargeRef.current,
+        bastetCharge: s.gameState?.bastetCharge ?? bastetChargeRef.current,
+      });
+      solarCupRef.current?.onSpinEvaluated({
+        winAmount: finalTotalWin,
+        betAmount: spinBet,
+        didExpand: didExpandAny,
+        bonusTriggered: Boolean(bonusTrigger || bonusCount >= 3 || meterTriggeredBonus),
+        winStreak: serverWinStreak,
+      });
+      advanceFtueRef.current?.('spin');
+    } catch {}
+    if (s.streakBonus && serverWinStreak >= 2) {
+      const sb = s.streakBonus;
+      soundEngine.playFlowStreak?.(Math.min(5, serverWinStreak));
+      const payload = {
+        streak: serverWinStreak,
+        label: sb.label || `HOT ROLL ${serverWinStreak}×`,
+        gcBonus: Number(sb.gcBonus || 0),
+        bonusVipXp: Number(sb.bonusVipXp || 0),
+        cupBonusPoints: Number(sb.cupBonusPoints || 0),
+        bonusShards: Number(sb.bonusShards || 0),
+        id: Date.now(),
+      };
+      setStreakBonusToast(payload);
+      if (streakToastTimerRef.current) clearTimeout(streakToastTimerRef.current);
+      streakToastTimerRef.current = setTimeout(() => {
+        setStreakBonusToast((curr) => (curr && curr.id === payload.id ? null : curr));
+      }, 3600);
+    }
     if (s.vip) {
       setVipProg((prev) => ({ ...prev, ...s.vip }));
+    }
+    if (s.last50BonusBoost?.triggered) {
+      const boostGc = Number(s.last50BonusBoost.amountGc || 500);
+      soundEngine.playWinCelebration?.('super');
+      triggerDualGuardianAcrobatics('bigWin', { showBadge: true, playAudio: false, intensity: 1.1 });
+      setFloatingWinText(`⚡ LAST-50 BONUS BOOST! +${boostGc.toLocaleString()} GC!`);
+      setFloatingWinKey((k) => k + 1);
+      setStatusMessage(
+        `⚡ DOWN TO YOUR LAST 50! PHARAOH'S BONUS BOOST AUTOMATICALLY ADDED +${boostGc.toLocaleString()} FREE GC!`
+      );
     }
     if (bonusTrigger) {
       setPendingBonusTrigger(bonusTrigger);
@@ -1638,14 +2243,31 @@ export default function App() {
       if (!shouldTriggerGuardianPowerUpSequence) {
         commitAuthoritativeBalance();
       }
+      const spinOutcome = classifySpinOutcome(finalTotalWin, spinBet);
+      const isEthicalPartial = spinOutcome.isPartialReturn || spinOutcome.category === 'break_even';
       setLastWinCoins(baseWin);
       setWinningLines(wins);
       setWinningCells(winCoordSet);
       setWinSplashAmount(0);
       setBigWinAmount(0);
       setFloatingWinText(null);
-      triggerCabinetImpact(isBigBase ? 'mega' : 'win');
-      soundEngine.playWin(false);
+      if (!isEthicalPartial) {
+        triggerCabinetImpact(isBigBase ? 'mega' : 'win');
+        if (isBigBase) {
+          tactileImpact.onWinCelebration('big', { isTurbo: turboFlow });
+        }
+        soundEngine.playWin(false);
+        if (!shouldTriggerGuardianPowerUpSequence) {
+          triggerDualGuardianAcrobatics(isBigBase || bonusCount >= 3 ? 'bigWin' : 'standardWin', {
+            showBadge: isBigBase || bonusCount >= 3,
+            playAudio: false,
+            intensity: isBigBase ? 1.12 : 0.96,
+          });
+        }
+      } else {
+        // Anti-LDW Ethical Calibration: understated soft chime & honest net-return display
+        soundEngine.playPartialReturnChime?.();
+      }
 
       if (bonusCount >= 3) {
         setGuardianAction(true);
@@ -1671,11 +2293,15 @@ export default function App() {
       } else if (!shouldTriggerGuardianPowerUpSequence) {
         setGuardianAction(false);
         const firstWin = wins[0];
-        setStatusMessage(
-          `VERIFIED WIN! ${wins.length} PAYLINE${wins.length > 1 ? 'S' : ''} (${firstWin?.matchCount || 3}× ${firstWin?.symbol?.name || 'Relic'}) PAID ${
-            isSC ? `${formatCoinValue(finalTotalWin)} SC` : `${finalTotalWin.toLocaleString()} GC`
-          }!`
-        );
+        if (isEthicalPartial) {
+          setStatusMessage(formatNetOutcomeLabel(spinOutcome, isSC));
+        } else {
+          setStatusMessage(
+            `VERIFIED WIN! ${wins.length} PAYLINE${wins.length > 1 ? 'S' : ''} (${firstWin?.matchCount || 3}× ${firstWin?.symbol?.name || 'Relic'}) PAID ${
+              isSC ? `${formatCoinValue(finalTotalWin)} SC` : `${finalTotalWin.toLocaleString()} GC`
+            }!`
+          );
+        }
 
         isGuardianSequenceActiveRef.current = true;
         setIsGuardianSequenceActive(true);
@@ -1712,8 +2338,10 @@ export default function App() {
       setWinSplashAmount(0);
       if (nearMiss?.isNearMiss) {
         soundEngine.playAnticipationRiser();
+        ambientMusicEngine.setSuspense?.(0.55, 1100);
         setStatusMessage(`⚡ NEAR-MISS! ${nearMiss.description} • GUARDIANS PERCHED IN SUSPENSE!`);
       } else {
+        ambientMusicEngine.clearSuspense?.();
         setStatusMessage(`${CASINO_BRAND.casinoFullTitle} • ${CASINO_BRAND.edition}`);
       }
     }
@@ -1823,6 +2451,9 @@ export default function App() {
           setWinningLines(newCascadeWins);
           setWinningCells(newWinCoordSet);
           triggerCabinetImpact(isBigTotal ? 'mega' : 'win');
+          if (isBigTotal) {
+            tactileImpact.onWinCelebration('mega', { isTurbo: turboFlow });
+          }
           soundEngine.playWin(false);
 
           const firstCascadeWin = newCascadeWins[0];
@@ -1888,6 +2519,15 @@ export default function App() {
         setTimeout(() => finishGuardianCascadeSequence(false), 1100);
       }
     }
+
+    // Adaptive Soundtrack: Update consecutive win streak & release final-reel suspense
+    if (finalTotalWin > 0) {
+      winStreakRef.current = Math.min(10, winStreakRef.current + 1);
+      ambientMusicEngine.clearSuspense?.();
+    } else {
+      winStreakRef.current = 0;
+    }
+    ambientMusicEngine.setWinStreak?.(winStreakRef.current);
 
     // Flow State Momentum Tracking
     const nowMs = performance.now();
@@ -2065,6 +2705,7 @@ export default function App() {
   const handleCompleteBonus = (payload) => {
     const totalBonusCoins = typeof payload === 'object' && payload !== null ? Number(payload.totalWin || 0) : 0;
     const srvBalance = typeof payload === 'object' && payload !== null ? payload.balance : null;
+    if (payload?.missions) missionsRecordSpinRef.current?.(payload.missions);
     if (srvBalance) applyServerBalance(srvBalance);
     else syncFromServer();
 
@@ -2226,6 +2867,7 @@ export default function App() {
 
       // QUICK STOP / SLAM STOP: If reels are already spinning, immediately land on the server grid
       if (isSpinningRef.current) {
+        ambientMusicEngine.clearSuspense?.();
         triggerCabinetImpact('slam');
         phaserEngineRef.current?.instantStop();
         return;
@@ -2328,6 +2970,14 @@ export default function App() {
               activeSpinBet = Math.round(activeLineBet * activeLinesCount);
             }
           } else {
+            // Auto-claim Last-50 Bonus Boost if player is at <= 50 GC before blocking spin!
+            if (liveGC <= 50) {
+              const boosted = await handleClaimLast50Boost();
+              if (boosted) {
+                triggerDualGuardianAcrobatics('bigWin', { showBadge: true, playAudio: false, intensity: 1.1 });
+                return;
+              }
+            }
             setAutoPlayCount(0);
             isHoldingSpinRef.current = false;
             soundEngine.playButtonClick(420);
@@ -2452,7 +3102,23 @@ export default function App() {
       isSpinningRef.current = true;
       setIsSpinning(true);
       setStatusMessage(THEME_COPY.spinningTicker);
+      ambientMusicEngine.clearSuspense?.();
       soundEngine.playSpinStart();
+
+      // Occasional crisp spin-start martial flourish (only for awakened Stage 1+ guardians!)
+      if (!turboFlow && Math.random() < 0.45) {
+        const spinSide = spinAcroTurnRef.current;
+        spinAcroTurnRef.current = spinSide === 'left' ? 'right' : 'left';
+        const sideStage = spinSide === 'left' ? anubisChargeRef.current : bastetChargeRef.current;
+        if (sideStage >= 1) {
+          const chosenSpinMove = guardianAcrobatics.pickNextMove(spinSide, sideStage);
+          triggerGuardianAcrobatics(spinSide, chosenSpinMove, {
+            showBadge: true,
+            playAudio: false,
+            intensity: 0.96,
+          });
+        }
+      }
 
       pendingSpinRef.current = {
         serverSpin: spin,
@@ -2610,6 +3276,9 @@ export default function App() {
         if (vipPromoAdOpen) setVipPromoAdOpen(false);
         if (responsibleGamingOpen) setResponsibleGamingOpen(false);
         if (missionsModalOpen) setMissionsModalOpen(false);
+        if (relicAlbumOpen) setRelicAlbumOpen(false);
+        if (solarCupOpen) setSolarCupOpen(false);
+        if (streakCalendarOpen) setStreakCalendarOpen(false);
         if (mobileMenuOpen) setMobileMenuOpen(false);
         return;
       }
@@ -2666,8 +3335,11 @@ export default function App() {
         }
       }
 
-      // Spacebar: Spin trigger (only when no modal or bonus game overlay is open)
-      if (e.code === 'Space' && !isAnyModalOrBonusActiveRef.current && isAssetsLoaded) {
+      // Spacebar / Smart TV Remote Select/Play: Spin trigger (only when no modal or bonus game overlay is open)
+      const isTvSpinKey =
+        e.code === 'MediaPlayPause' ||
+        (e.code === 'Enter' && !['BUTTON', 'A'].includes(e.target?.tagName));
+      if ((e.code === 'Space' || isTvSpinKey) && !isAnyModalOrBonusActiveRef.current && isAssetsLoaded) {
         e.preventDefault();
         if (e.repeat) return; // Prevent browser repeat events
         isHoldingSpinRef.current = true;
@@ -2735,6 +3407,17 @@ export default function App() {
         setPaytableOpen((prev) => !prev);
         return;
       }
+
+      // Turbo Flow Toggle: KeyT
+      if (e.code === 'KeyT' && !showSplash && !isAnyModalOrBonusActiveRef.current && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        if (e.repeat) return;
+        setTurboFlow((prev) => {
+          soundEngine.playButtonClick(prev ? 440 : 880);
+          return !prev;
+        });
+        return;
+      }
     };
 
     const onKeyUp = (e) => {
@@ -2758,6 +3441,9 @@ export default function App() {
     authModalOpen,
     lowBalanceOfferOpen,
     missionsModalOpen,
+    relicAlbumOpen,
+    solarCupOpen,
+    streakCalendarOpen,
     bonusSession,
     freeSpinsOpen,
     bigWinAmount,
@@ -2771,6 +3457,50 @@ export default function App() {
     lineBetIndexGC,
     isAssetsLoaded,
   ]);
+
+  // Handhelds (Steam Deck, ROG Ally), Smart TVs & Controllers (Xbox / PlayStation / Switch)
+  useGamepadControls({
+    enabled: !showSplash && isAssetsLoaded,
+    onSpin: () => {
+      if (isAnyModalOrBonusActiveRef.current) return;
+      if (bigWinAmount > 0) {
+        setBigWinAmount(0);
+      } else if (winSplashAmount > 0) {
+        setWinSplashAmount(0);
+        triggerSpin();
+      } else {
+        triggerSpin();
+      }
+    },
+    onCancel: () => {
+      if (autoPlayCount > 0) setAutoPlayCount(0);
+      else if (bigWinAmount > 0) setBigWinAmount(0);
+      else if (winSplashAmount > 0) setWinSplashAmount(0);
+      else if (paytableOpen) setPaytableOpen(false);
+      else if (paymentModalOpen) setPaymentModalOpen(false);
+      else if (missionsModalOpen) setMissionsModalOpen(false);
+      else if (relicAlbumOpen) setRelicAlbumOpen(false);
+      else if (solarCupOpen) setSolarCupOpen(false);
+      else if (streakCalendarOpen) setStreakCalendarOpen(false);
+      else if (mobileMenuOpen) setMobileMenuOpen(false);
+    },
+    onToggleAuto: () => {
+      if (!isAnyModalOrBonusActiveRef.current) handleAutoPlayToggle();
+    },
+    onToggleTurbo: () => {
+      if (isAnyModalOrBonusActiveRef.current) return;
+      setTurboFlow((prev) => {
+        soundEngine.playButtonClick(prev ? 440 : 880);
+        return !prev;
+      });
+    },
+    onBetChange: (dir) => {
+      if (!isSpinning && !isAnyModalOrBonusActiveRef.current) handleBetChange(dir);
+    },
+    onLinesChange: (dir) => {
+      if (!isSpinning && !isAnyModalOrBonusActiveRef.current) handleLinesChange(dir);
+    },
+  });
 
   // Operator entry point: opening the app with the #admin URL hash opens the Payout Center
   useEffect(() => {
@@ -2924,6 +3654,8 @@ export default function App() {
         return;
       }
     }
+    setWinningLines([]);
+    setLastWinCoins(0);
     setCurrencyMode('SC');
     if ((sweepsCoinsRef.current ?? sweepsCoins) < 0.25) {
       setStatusMessage('OUT OF SWEEPS COINS! REFILL GOLD COINS TO CLAIM FREE BONUS SC.');
@@ -2942,12 +3674,7 @@ export default function App() {
     >
       {/* Welcome Screen */}
       {showSplash && (
-        <SplashScreen
-          onEnterCasino={() => {
-            setShowSplash(false);
-            setIsAssetsLoaded(true);
-          }}
-        />
+        <SplashScreen onEnterCasino={handleEnterCasino} />
       )}
 
       {/* Adaptive Keyboard Shortcuts & Foldable Tabletop Helper Modal */}
@@ -3061,8 +3788,13 @@ export default function App() {
       )}
       <div
         className={`temple-background neon-temple-bg ${isHighResBgLoaded ? 'loaded' : 'loading'}`}
-        style={{ backgroundImage: `url('${THEME_ASSETS.mainBackground}')` }}
+        style={{
+          backgroundImage: `url('/assets/background/background_celestial.webp'), url('${THEME_ASSETS.mainBackground}')`,
+        }}
       />
+
+      {/* Dynamic Sun & Moon Egyptian Day-to-Night Sky Cycle */}
+      <CelestialSkyCycle active={!showSplash} />
 
       {/* Ambient Spark & Ray Overlays */}
       <img
@@ -3106,6 +3838,8 @@ export default function App() {
               className={`mode-switch-btn gc-mode ${currencyMode === 'GC' ? 'active' : ''}`}
               onClick={() => {
                 soundEngine.playButtonClick(660);
+                setWinningLines([]);
+                setLastWinCoins(0);
                 setCurrencyMode('GC');
                 setStatusMessage('SWITCHED TO GOLD COINS (GC) • PURE CASINO SOCIAL FUN!');
               }}
@@ -3217,6 +3951,96 @@ export default function App() {
                   {claimableMissionsCount > 0
                     ? `${claimableMissionsCount} READY!`
                     : `${completedMissionsCount}/${missions.view.list.length} DONE`}
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              className="dc-pay-btn relic-album-btn"
+              onClick={() => {
+                soundEngine.playButtonClick(760);
+                setRelicAlbumOpen(true);
+                advanceFtueRef.current?.('meta');
+              }}
+              title={`Pharaoh's Sacred Relic Album — ${relicAlbum.view.unlockedCount}/${relicAlbum.view.totalRelics} Relics • ${relicAlbum.view.shards} Shards`}
+              style={
+                relicAlbum.view.actionBadgeCount > 0
+                  ? {
+                      background: 'linear-gradient(135deg, #7c3aed 0%, #0284c7 100%)',
+                      borderColor: '#fde68a',
+                      boxShadow: '0 0 14px rgba(124, 58, 237, 0.6)',
+                    }
+                  : undefined
+              }
+            >
+              <Gem size={15} className="pay-btn-icon" />
+              <div className="pay-btn-labels">
+                <span className="pay-btn-primary">RELICS</span>
+                <span className="pay-btn-secondary">
+                  {relicAlbum.view.canForge
+                    ? 'FORGE!'
+                    : `${relicAlbum.view.unlockedCount}/${relicAlbum.view.totalRelics}`}
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              className="dc-pay-btn solar-cup-btn"
+              onClick={() => {
+                soundEngine.playButtonClick(770);
+                setSolarCupOpen(true);
+                advanceFtueRef.current?.('meta');
+              }}
+              title={`Pharaoh's Solar Cup Weekly Leaderboard — Rank #${solarCup.view.playerRank} (${solarCup.view.division.name})`}
+              style={
+                solarCup.view.pendingWeeklyReward
+                  ? {
+                      background: 'linear-gradient(135deg, #d97706 0%, #0284c7 100%)',
+                      borderColor: '#fde68a',
+                      boxShadow: '0 0 14px rgba(245, 158, 11, 0.6)',
+                    }
+                  : undefined
+              }
+            >
+              <Crown size={15} className="pay-btn-icon" />
+              <div className="pay-btn-labels">
+                <span className="pay-btn-primary">CUP</span>
+                <span className="pay-btn-secondary">
+                  {solarCup.view.pendingWeeklyReward
+                    ? 'REWARD!'
+                    : `#${solarCup.view.playerRank}`}
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              className="dc-pay-btn streak-cal-btn"
+              onClick={() => {
+                soundEngine.playButtonClick(780);
+                setStreakCalendarOpen(true);
+                advanceFtueRef.current?.('meta');
+              }}
+              title={`7-Day Solar Streak Calendar — Day ${Math.max(1, streakCalendar.view.streakDay)} • ${streakCalendar.view.shields} Ankh Shield${streakCalendar.view.shields === 1 ? '' : 's'}`}
+              style={
+                streakCalendar.view.canClaimToday
+                  ? {
+                      background: 'linear-gradient(135deg, #059669 0%, #d97706 100%)',
+                      borderColor: '#fde68a',
+                      boxShadow: '0 0 14px rgba(16, 185, 129, 0.6)',
+                    }
+                  : undefined
+              }
+            >
+              <Flame size={15} className="pay-btn-icon" />
+              <div className="pay-btn-labels">
+                <span className="pay-btn-primary">STREAK</span>
+                <span className="pay-btn-secondary">
+                  {streakCalendar.view.canClaimToday
+                    ? `DAY ${streakCalendar.view.nextClaimDay}!`
+                    : `DAY ${streakCalendar.view.streakDay}/7`}
                 </span>
               </div>
             </button>
@@ -3335,7 +4159,7 @@ export default function App() {
               setPaytableOpen(true);
             }}
             onMouseEnter={() => soundEngine.playButtonHover()}
-            title="Verify Provably Fair HMAC-SHA256 Seeds, Spin Receipts & Certified 90.0% RTP"
+            title="Verify Provably Fair HMAC-SHA256 Seeds, Spin Receipts & Certified 80.0% RTP"
             aria-label="Verify Provably Fair & RTP"
           >
             <ShieldCheck size={15} color="#4ade80" />
@@ -3401,23 +4225,65 @@ export default function App() {
               </button>
             </div>
           ) : (
-            <button
-              className="topbar-auth-btn"
-              onClick={() => {
-                soundEngine.playButtonClick(750);
-                setAuthModalReason('header_click');
-                setAuthModalOpen(true);
-              }}
-              title="Sign In or Create Free Account"
-            >
-              <Lock size={13} />
-              <span>SIGN IN / REGISTER</span>
-            </button>
+            <div className="topbar-auth-group">
+              {googleAuthAvailable && (
+                <button
+                  type="button"
+                  className="topbar-google-quick-btn"
+                  disabled={quickAuthBusy}
+                  onClick={handleDirectGoogleClick}
+                  title="Continue with Google in 1 tap"
+                >
+                  <svg width="15" height="15" viewBox="0 0 48 48" aria-hidden="true">
+                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                  </svg>
+                  <span>Google</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="topbar-auth-btn"
+                disabled={quickAuthBusy}
+                onClick={() => handleQuickSignInClick('header_click')}
+                title="Quick Sign In with Passkey, Google, or Email"
+              >
+                <Lock size={13} />
+                <span>{quickAuthBusy ? 'SIGNING IN…' : 'SIGN IN / REGISTER'}</span>
+              </button>
+            </div>
           )}
         </div>
 
         {/* Mobile Quick Action Buttons (Compact Viewport) */}
         <div className="dc-topbar-actions mobile-quick-actions">
+          {!currentUser && (
+            <button
+              type="button"
+              className="mobile-auth-quick-btn"
+              disabled={quickAuthBusy}
+              onClick={() =>
+                googleAuthAvailable && isNativeCapacitor()
+                  ? handleDirectGoogleClick()
+                  : handleQuickSignInClick('header_click')
+              }
+              aria-label="Quick Sign In with Google or Passkey"
+            >
+              {googleAuthAvailable ? (
+                <svg width="14" height="14" viewBox="0 0 48 48" aria-hidden="true">
+                  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                </svg>
+              ) : (
+                <Lock size={13} />
+              )}
+              <span>{quickAuthBusy ? '…' : 'SIGN IN'}</span>
+            </button>
+          )}
           {canClaimDaily && (
             <button
               type="button"
@@ -3587,6 +4453,28 @@ export default function App() {
               </button>
             )}
 
+            {/* How to Buy Coins Step-by-Step Guide Card */}
+            <button
+              type="button"
+              className="mobile-drawer-card"
+              style={{
+                gridColumn: '1 / -1',
+                borderColor: 'rgba(255, 217, 120, 0.72)',
+                background: 'linear-gradient(135deg, rgba(255, 217, 120, 0.16), rgba(16, 185, 129, 0.12))',
+              }}
+              onClick={() => {
+                soundEngine.playButtonClick(760);
+                setMobileMenuOpen(false);
+                setCoinGuideOpen(true);
+              }}
+            >
+              <Coins size={20} color="#ffd978" className="card-icon" />
+              <div className="card-txt">
+                <strong style={{ color: '#ffd978' }}>📘 HOW TO BUY COINS GUIDE</strong>
+                <small style={{ color: '#e7ddc1' }}>4 simple steps · 1 action per page walkthrough</small>
+              </div>
+            </button>
+
             {/* Daily Royal Decrees (Missions) Quick Card */}
             <button
               type="button"
@@ -3611,6 +4499,95 @@ export default function App() {
                   {claimableMissionsCount > 0
                     ? `${claimableMissionsCount} reward${claimableMissionsCount > 1 ? 's' : ''} ready to claim!`
                     : 'Complete daily decrees for bonus GC + SC & Triumvirate reward'}
+                </small>
+              </div>
+            </button>
+
+            {/* Persistent Sacred Relic Album & Guardian Mastery Card */}
+            <button
+              type="button"
+              className="mobile-drawer-card"
+              style={{
+                gridColumn: '1 / -1',
+                borderColor:
+                  relicAlbum.view.actionBadgeCount > 0
+                    ? 'rgba(103, 232, 249, 0.9)'
+                    : 'rgba(192, 132, 252, 0.45)',
+                background:
+                  'linear-gradient(135deg, rgba(124, 58, 237, 0.2), rgba(0, 240, 255, 0.12))',
+              }}
+              onClick={() => {
+                soundEngine.playButtonClick(760);
+                setMobileMenuOpen(false);
+                setRelicAlbumOpen(true);
+                advanceFtueRef.current?.('meta');
+              }}
+            >
+              <Gem size={20} color="#67e8f9" className="card-icon" />
+              <div className="card-txt">
+                <strong style={{ color: '#fde68a' }}>
+                  🏺 SACRED RELIC ALBUM ({relicAlbum.view.unlockedCount}/{relicAlbum.view.totalRelics})
+                </strong>
+                <small style={{ color: relicAlbum.view.canForge ? '#6ee7b7' : '#cbd5e1' }}>
+                  {relicAlbum.view.canForge
+                    ? `${relicAlbum.view.shards} Shards ready — tap to FORGE a locked relic!`
+                    : `${relicAlbum.view.masteryRank} • Unlock Guardian Auras & Mastery Flips`}
+                </small>
+              </div>
+            </button>
+
+            {/* Weekly Pharaoh's Solar Cup Leaderboard Card */}
+            <button
+              type="button"
+              className="mobile-drawer-card"
+              style={{
+                borderColor: 'rgba(251, 191, 36, 0.55)',
+                background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.16), rgba(2, 132, 199, 0.14))',
+              }}
+              onClick={() => {
+                soundEngine.playButtonClick(770);
+                setMobileMenuOpen(false);
+                setSolarCupOpen(true);
+                advanceFtueRef.current?.('meta');
+              }}
+            >
+              <Crown size={20} color="#fbbf24" className="card-icon" />
+              <div className="card-txt">
+                <strong style={{ color: '#fde68a' }}>
+                  🏆 SOLAR CUP (#{solarCup.view.playerRank})
+                </strong>
+                <small style={{ color: '#67e8f9' }}>
+                  {solarCup.view.division.name} • {solarCup.view.points.toLocaleString()} pts
+                </small>
+              </div>
+            </button>
+
+            {/* 7-Day Escalating Streak Calendar + Ankh Shield Card */}
+            <button
+              type="button"
+              className="mobile-drawer-card"
+              style={{
+                borderColor: streakCalendar.view.canClaimToday
+                  ? 'rgba(52, 211, 153, 0.9)'
+                  : 'rgba(16, 185, 129, 0.45)',
+                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(245, 158, 11, 0.14))',
+              }}
+              onClick={() => {
+                soundEngine.playButtonClick(780);
+                setMobileMenuOpen(false);
+                setStreakCalendarOpen(true);
+                advanceFtueRef.current?.('meta');
+              }}
+            >
+              <Flame size={20} color="#34d399" className="card-icon" />
+              <div className="card-txt">
+                <strong style={{ color: '#6ee7b7' }}>
+                  🔥 7-DAY STREAK ({streakCalendar.view.streakDay}/7)
+                </strong>
+                <small style={{ color: '#fde68a' }}>
+                  {streakCalendar.view.canClaimToday
+                    ? `Claim Day ${streakCalendar.view.nextClaimDay} Shards! • ${streakCalendar.view.shields} 🛡️`
+                    : `${streakCalendar.view.shields} Ankh Shield${streakCalendar.view.shields === 1 ? '' : 's'} active`}
                 </small>
               </div>
             </button>
@@ -3879,12 +4856,29 @@ export default function App() {
             anubisCharge >= 4 ? 'guardian-charge-overcharged' : ''
           } ${guardianStrikeEvent ? 'guardian-charge-strike' : ''} ${
             anubisPowerUp ? 'guardian-pedestal-powerup-surge anubis-powerup-active' : ''
-          } ${anubisMartialMove ? `guardian-martial-active guardian-martial-${anubisMartialMove}` : ''}`}
+          } ${anubisMartialMove ? `guardian-martial-active guardian-martial-${anubisMartialMove}` : ''} ${anubisAcroFx ? 'guardian-acro-playing' : ''} guardian-aura-${relicAlbum.view.equippedAura}`}
           onClick={() => {
-            setStatusMessage(`⚡ LORD ANUBIS STAGE ${anubisCharge}/4 — POWER UP THROUGH SERVER-VERIFIED SPINS!`);
+            const performed = triggerGuardianAcrobatics('left', null, {
+              showBadge: true,
+              playAudio: true,
+              interactiveTap: true,
+              intensity: 1.05,
+            });
+            relicAlbumRef.current?.onGuardianTap();
+            advanceFtueRef.current?.('guardian');
+            if (performed === 'stoneTremor') {
+              setStatusMessage(
+                '🗿 LORD ANUBIS IS SEALED IN STONE (STAGE 0/4) — LAND WINS & RELICS TO AWAKEN HIS MARTIAL ARTS!'
+              );
+            } else {
+              const moveLabel = ACROBATICS_MOVES[performed]?.label || 'MARTIAL FLIP';
+              setStatusMessage(
+                `⚡ LORD ANUBIS PERFORMS ${moveLabel}! (STAGE ${anubisCharge}/4 — TAP AGAIN FOR MORE MOVES)`
+              );
+            }
           }}
-          title={`Lord Anubis — Stage ${anubisCharge}/4`}
-          style={{ cursor: 'default' }}
+          title={`Lord Anubis — Stage ${anubisCharge}/4 (Click for Kick Flip / Roundhouse Kick!)`}
+          style={{ cursor: 'pointer' }}
         >
           {/* Pedestal Power-Up Vertical Energy Surge Effect */}
           {anubisPowerUp && (
@@ -3901,97 +4895,103 @@ export default function App() {
           {anubisMartialMove && <div className="guardian-martial-shockwave" />}
 
           <div className="anubis-guardian-figure">
-            {/* Living Aura: Continuous hypnotic ambient pulsation (Stage 1+) */}
-            {anubisCharge >= 1 && (
-              <div className="guardian-living-aura anubis-living-aura" />
-            )}
-            {/* Stage 2+ Spinning Sacred Chakra Halo Ring */}
-            {anubisCharge >= 2 && (
-              <div className="guardian-stage-2-halo-ring anubis-halo-ring" />
-            )}
-            {/* Divine Eyes: Only lit at Stage 2+ */}
-            {anubisCharge >= 2 && (
-              <div className="guardian-divine-eyes anubis-divine-eyes" />
-            )}
-            {/* Celestial Power Orb: Only manifests at Stage 3+ */}
-            {anubisCharge >= 3 && (
-              <div className="guardian-power-orb anubis-power-orb" />
-            )}
-            {/* Blinding Crackling Lightning Aura & Crown Halo: Only manifests at Stage 4+ */}
-            {anubisCharge >= 4 && (
-              <>
-                <div className="guardian-charged-crackling-aura" />
-                <div className="guardian-stage-4-crown-halo anubis-crown-halo" />
-              </>
-            )}
-            {anubisCharge >= 2 && GUARDIANS.left.auraImage && (
-              <img
-                src={GUARDIANS.left.auraImage}
-                alt=""
-                className="guardian-blue-aura"
-                draggable={false}
-              />
-            )}
-            {anubisCharge >= 4 && GUARDIANS.left.apexBodyImage ? (
-              <NeonKeyedImage
-                src={GUARDIANS.left.apexBodyImage}
-                alt={GUARDIANS.left.name}
-                className="guardian-body-img neon-char-filter guardian-apex-overcharged"
-                threshold={26}
-                feather={44}
-              />
-            ) : anubisCharge === 3 && GUARDIANS.left.chargedBodyImage ? (
-              <NeonKeyedImage
-                src={GUARDIANS.left.chargedBodyImage}
-                alt={GUARDIANS.left.name}
-                className="guardian-body-img neon-char-filter guardian-perched-charged"
-                threshold={26}
-                feather={44}
-              />
-            ) : anubisCharge === 2 && GUARDIANS.left.tallColumnImage ? (
-              <img
-                src={GUARDIANS.left.tallColumnImage}
-                alt={GUARDIANS.left.name}
-                className="guardian-body-img neon-char-filter guardian-stage-2-armored"
-                draggable={false}
-                decoding="async"
-              />
-            ) : GUARDIANS.left.keyedBackground ? (
-              <NeonKeyedImage
-                src={GUARDIANS.left.bodyImage}
-                alt={GUARDIANS.left.name}
-                className="guardian-body-img neon-char-filter"
-                threshold={26}
-                feather={44}
-              />
-            ) : (
-              <img
-                ref={setLowFetchPriorityRef}
-                src={GUARDIANS.left.bodyImage}
-                alt={GUARDIANS.left.name}
-                className="guardian-body-img neon-char-filter"
-                draggable={false}
-                decoding="async"
-              />
-            )}
-            {anubisCharge >= 1 && GUARDIANS.left.eyesClosedImage && (
-              <img
-                src={GUARDIANS.left.eyesClosedImage}
-                alt=""
-                className="guardian-blink-overlay neon-char-filter"
-                draggable={false}
-              />
-            )}
-            {anubisCharge >= 3 && GUARDIANS.left.handFxImage && (
-              <img
-                src={GUARDIANS.left.handFxImage}
-                alt=""
-                className="guardian-hand-flame"
-                draggable={false}
-              />
-            )}
-            {/* Low-memory GPU-composited moving electricity & plasma arcs around Anubis */}
-            <GuardianElementalFx variant="electricity" stage={anubisCharge} />
+            <div ref={anubisAcrobaticsRef} className="guardian-acrobatics-rig left-rig">
+              {/* Living Aura: Continuous hypnotic ambient pulsation (Stage 1+) */}
+              {anubisCharge >= 1 && (
+                <div className="guardian-living-aura anubis-living-aura" />
+              )}
+              {/* Stage 2+ Spinning Sacred Chakra Halo Ring */}
+              {anubisCharge >= 2 && (
+                <div className="guardian-stage-2-halo-ring anubis-halo-ring" />
+              )}
+              {/* Divine Eyes: Only lit at Stage 2+ */}
+              {anubisCharge >= 2 && (
+                <div className="guardian-divine-eyes anubis-divine-eyes" />
+              )}
+              {/* Celestial Power Orb: Only manifests at Stage 3+ */}
+              {anubisCharge >= 3 && (
+                <div className="guardian-power-orb anubis-power-orb" />
+              )}
+              {/* Blinding Crackling Lightning Aura & Crown Halo: Only manifests at Stage 4+ */}
+              {anubisCharge >= 4 && (
+                <>
+                  <div className="guardian-charged-crackling-aura" />
+                  <div className="guardian-stage-4-crown-halo anubis-crown-halo" />
+                </>
+              )}
+              {anubisCharge >= 2 && GUARDIANS.left.auraImage && (
+                <img
+                  src={GUARDIANS.left.auraImage}
+                  alt=""
+                  className="guardian-blue-aura"
+                  draggable={false}
+                />
+              )}
+              {anubisCharge >= 1 ? (
+                <GuardianMotionVideo
+                  webmSrc="/assets/videos/anubis_martial_flow.webm"
+                  mp4Src="/assets/videos/anubis_martial_flow.mp4"
+                  stage={anubisCharge}
+                  alt={GUARDIANS.left.name}
+                  className={`guardian-body-img neon-char-filter ${
+                    anubisCharge >= 4
+                      ? 'guardian-apex-overcharged'
+                      : anubisCharge === 3
+                      ? 'guardian-perched-charged'
+                      : anubisCharge === 2
+                      ? 'guardian-stage-2-armored'
+                      : ''
+                  }`}
+                  fallback={
+                    <img
+                      ref={setLowFetchPriorityRef}
+                      src={GUARDIANS.left.bodyImage}
+                      alt={GUARDIANS.left.name}
+                      className="guardian-body-img neon-char-filter"
+                      draggable={false}
+                      decoding="async"
+                    />
+                  }
+                />
+              ) : GUARDIANS.left.keyedBackground ? (
+                <NeonKeyedImage
+                  src={GUARDIANS.left.bodyImage}
+                  alt={GUARDIANS.left.name}
+                  className="guardian-body-img neon-char-filter"
+                  threshold={26}
+                  feather={44}
+                />
+              ) : (
+                <img
+                  ref={setLowFetchPriorityRef}
+                  src={GUARDIANS.left.bodyImage}
+                  alt={GUARDIANS.left.name}
+                  className="guardian-body-img neon-char-filter"
+                  draggable={false}
+                  decoding="async"
+                />
+              )}
+              {anubisCharge === 1 && !anubisAcroFx && GUARDIANS.left.eyesClosedImage && (
+                <img
+                  src={GUARDIANS.left.eyesClosedImage}
+                  alt=""
+                  className="guardian-blink-overlay neon-char-filter"
+                  draggable={false}
+                />
+              )}
+              {anubisCharge >= 3 && GUARDIANS.left.handFxImage && (
+                <img
+                  src={GUARDIANS.left.handFxImage}
+                  alt=""
+                  className="guardian-hand-flame"
+                  draggable={false}
+                />
+              )}
+              {/* Low-memory GPU-composited moving electricity & plasma arcs around Anubis */}
+              <GuardianElementalFx variant="electricity" stage={anubisCharge} />
+            </div>
+            {/* GSAP-Synchronized Kinetic Kick-Slash & Flip Trail FX */}
+            <GuardianAcrobaticsFx side="left" activeMove={anubisAcroFx} />
           </div>
           <div className="guardian-pedestal-plaque">
             <img
@@ -4043,6 +5043,7 @@ export default function App() {
           {/* 2026 Volumetric Temple Light & 3D Gold Dust Engine */}
           <AmbientAtmosphere
             isSpinning={isSpinning}
+            paused={showSplash}
             hasWin={winningLines.length > 0}
             intensity={flowStreak >= 3 ? 1.4 : 1.0}
           />
@@ -4063,12 +5064,26 @@ export default function App() {
               type="button"
               className={`mpg-companion-pill mpg-anubis stage-${anubisCharge} ${anubisPowerUp ? 'mpg-surge' : ''}`}
               onClick={() => {
-                setStatusMessage(`⚡ LORD ANUBIS STAGE ${anubisCharge}/4 — POWER UP THROUGH SERVER-VERIFIED SPINS!`);
+                const performed = triggerGuardianAcrobatics('left', null, {
+                  showBadge: true,
+                  playAudio: true,
+                  interactiveTap: true,
+                  intensity: 1.0,
+                });
+                relicAlbumRef.current?.onGuardianTap();
+                advanceFtueRef.current?.('guardian');
+                if (performed === 'stoneTremor') {
+                  setStatusMessage('🗿 LORD ANUBIS IS SEALED IN STONE (0/4) — LAND WINS TO AWAKEN HIM!');
+                } else {
+                  const moveLabel = ACROBATICS_MOVES[performed]?.label || 'MARTIAL FLIP';
+                  setStatusMessage(`⚡ LORD ANUBIS PERFORMS ${moveLabel}! (STAGE ${anubisCharge}/4)`);
+                }
               }}
               title={`Lord Anubis — Stage ${anubisCharge}/4`}
             >
               <span className="mpg-avatar-wrap">
                 <img
+                  ref={anubisCompactAcroRef}
                   src={
                     anubisCharge >= 4 && GUARDIANS.left.apexBodyImage
                       ? GUARDIANS.left.apexBodyImage
@@ -4115,7 +5130,20 @@ export default function App() {
               type="button"
               className={`mpg-companion-pill mpg-bastet stage-${bastetCharge} ${bastetPowerUp ? 'mpg-surge' : ''}`}
               onClick={() => {
-                setStatusMessage(`🌸 QUEEN BASTET STAGE ${bastetCharge}/4 — POWER UP THROUGH SERVER-VERIFIED SPINS!`);
+                const performed = triggerGuardianAcrobatics('right', null, {
+                  showBadge: true,
+                  playAudio: true,
+                  interactiveTap: true,
+                  intensity: 1.0,
+                });
+                relicAlbumRef.current?.onGuardianTap();
+                advanceFtueRef.current?.('guardian');
+                if (performed === 'stoneTremor') {
+                  setStatusMessage('🗿 QUEEN BASTET IS SEALED IN STONE (0/4) — LAND WINS TO AWAKEN HER!');
+                } else {
+                  const moveLabel = ACROBATICS_MOVES[performed]?.label || 'MARTIAL FLIP';
+                  setStatusMessage(`🌸 QUEEN BASTET PERFORMS ${moveLabel}! (STAGE ${bastetCharge}/4)`);
+                }
               }}
               title={`Queen Bastet — Stage ${bastetCharge}/4`}
             >
@@ -4146,6 +5174,7 @@ export default function App() {
               </div>
               <span className="mpg-avatar-wrap">
                 <img
+                  ref={bastetCompactAcroRef}
                   src={
                     bastetCharge >= 4 && GUARDIANS.right.apexBodyImage
                       ? GUARDIANS.right.apexBodyImage
@@ -4163,7 +5192,7 @@ export default function App() {
           </div>
 
           {/* 3D Slot Cabinet Container sized deterministically inside flex stage */}
-          <div className="reel-cabinet-stage-slot">
+          <div ref={cabinetStageSlotRef} className="reel-cabinet-stage-slot">
           <div ref={cabinetBoxRef} className={`reel-cabinet-box ${flowStreak >= 3 ? 'flow-momentum-active' : ''}`}>
             <img
               ref={setLowFetchPriorityRef}
@@ -4219,6 +5248,7 @@ export default function App() {
 
             {/* 5x3 Reel Window - Tap anywhere on reels/symbols to spin or instant stop */}
             <div
+              ref={reelViewportRef}
               className={`reel-window-viewport tap-to-spin-viewport ${isSpinning ? 'reels-spinning' : 'reels-idle'}`}
               onClick={handleReelClick}
               onPointerDown={handleReelPointerDown}
@@ -4243,6 +5273,7 @@ export default function App() {
                 activeWinLineIdx={activeWinLineIdx}
                 selectedLines={selectedLines}
                 linesPreviewTrigger={linesPreviewTrigger}
+                isSplashActive={showSplash}
               />
 
               {/* 2026 Curved OLED Glass Overlay, Perimeter LEDs & 24K Micro-Filigree Corners */}
@@ -4572,7 +5603,7 @@ export default function App() {
                             activeW.symbol.name
                           } = +${
                             currencyMode === 'SC'
-                              ? `$${formatCoinValue(activeW.lineWinSC || (activeW.lineWin / (15 * activeLevel)) * currentBetSC)} SC`
+                              ? `$${formatCoinValue(activeW.lineWinSC ?? (activeW.lineWin / Math.max(1, totalBetGC)) * currentBetSC)} SC`
                               : `${activeW.lineWin.toLocaleString()} GC`
                           }`
                         : `LINE #${activeW.line.id} (${activeW.line.name}): ${
@@ -4581,7 +5612,7 @@ export default function App() {
                             activeW.wildMultiplier > 1 ? ' [2× WILD]' : ''
                           } = +${
                             currencyMode === 'SC'
-                              ? `$${formatCoinValue(activeW.lineWinSC || (activeW.lineWin / (15 * activeLevel)) * currentBetSC)} SC`
+                              ? `$${formatCoinValue(activeW.lineWinSC ?? (activeW.lineWin / Math.max(1, totalBetGC)) * currentBetSC)} SC`
                               : `${activeW.lineWin.toLocaleString()} GC`
                           } (${
                             (activeWinLineIdx % winningLines.length) + 1
@@ -4641,12 +5672,29 @@ export default function App() {
             bastetCharge >= 4 ? 'guardian-charge-overcharged' : ''
           } ${guardianStrikeEvent ? 'guardian-charge-strike' : ''} ${
             bastetPowerUp ? 'guardian-pedestal-powerup-surge bastet-powerup-active' : ''
-          } ${bastetMartialMove ? `guardian-martial-active guardian-martial-${bastetMartialMove}` : ''}`}
+          } ${bastetMartialMove ? `guardian-martial-active guardian-martial-${bastetMartialMove}` : ''} ${bastetAcroFx ? 'guardian-acro-playing' : ''} guardian-aura-${relicAlbum.view.equippedAura}`}
           onClick={() => {
-            setStatusMessage(`🌸 QUEEN BASTET STAGE ${bastetCharge}/4 — POWER UP THROUGH SERVER-VERIFIED SPINS!`);
+            const performed = triggerGuardianAcrobatics('right', null, {
+              showBadge: true,
+              playAudio: true,
+              interactiveTap: true,
+              intensity: 1.05,
+            });
+            relicAlbumRef.current?.onGuardianTap();
+            advanceFtueRef.current?.('guardian');
+            if (performed === 'stoneTremor') {
+              setStatusMessage(
+                '🗿 QUEEN BASTET IS SEALED IN STONE (STAGE 0/4) — LAND WINS & RELICS TO AWAKEN HER MARTIAL ARTS!'
+              );
+            } else {
+              const moveLabel = ACROBATICS_MOVES[performed]?.label || 'MARTIAL FLIP';
+              setStatusMessage(
+                `🌸 QUEEN BASTET PERFORMS ${moveLabel}! (STAGE ${bastetCharge}/4 — TAP AGAIN FOR MORE MOVES)`
+              );
+            }
           }}
-          title={`Queen Bastet — Stage ${bastetCharge}/4`}
-          style={{ cursor: 'default' }}
+          title={`Queen Bastet — Stage ${bastetCharge}/4 (Click for Kick Flip / Roundhouse Kick!)`}
+          style={{ cursor: 'pointer' }}
         >
           {/* Pedestal Power-Up Vertical Solar Fire Surge Effect */}
           {bastetPowerUp && (
@@ -4663,97 +5711,102 @@ export default function App() {
           {bastetMartialMove && <div className="guardian-martial-shockwave" />}
 
           <div className="anubis-guardian-figure bastet-figure">
-            {/* Living Aura: Continuous hypnotic ambient pulsation (Stage 1+) */}
-            {bastetCharge >= 1 && (
-              <div className="guardian-living-aura bastet-living-aura" />
-            )}
-            {/* Stage 2+ Spinning Sacred Solar Halo Ring */}
-            {bastetCharge >= 2 && (
-              <div className="guardian-stage-2-halo-ring bastet-halo-ring" />
-            )}
-            {/* Divine Eyes: Only lit at Stage 2+ */}
-            {bastetCharge >= 2 && (
-              <div className="guardian-divine-eyes bastet-divine-eyes" />
-            )}
-            {/* Celestial Power Orb: Only manifests at Stage 3+ */}
-            {bastetCharge >= 3 && (
-              <div className="guardian-power-orb bastet-power-orb" />
-            )}
-            {/* Blinding Solar Fire & Crackling Aura + Crown Halo: Only manifests at Stage 4+ */}
-            {bastetCharge >= 4 && (
-              <>
-                <div className="guardian-charged-crackling-aura bastet-charged-crackling-aura" />
-                <div className="guardian-stage-4-crown-halo bastet-crown-halo" />
-              </>
-            )}
-            {bastetCharge >= 2 && GUARDIANS.right.auraImage && (
-              <img
-                src={GUARDIANS.right.auraImage}
-                alt=""
-                className="guardian-blue-aura"
-                draggable={false}
-              />
-            )}
-            {bastetCharge >= 4 && GUARDIANS.right.apexBodyImage ? (
-              <NeonKeyedImage
-                src={GUARDIANS.right.apexBodyImage}
-                alt={GUARDIANS.right.name}
-                className="guardian-body-img bastet-guardian-img guardian-apex-overcharged"
-                threshold={26}
-                feather={44}
-              />
-            ) : bastetCharge === 3 && GUARDIANS.right.chargedBodyImage ? (
-              <NeonKeyedImage
-                src={GUARDIANS.right.chargedBodyImage}
-                alt={GUARDIANS.right.name}
-                className="guardian-body-img bastet-guardian-img guardian-perched-charged"
-                threshold={26}
-                feather={44}
-              />
-            ) : bastetCharge === 2 && GUARDIANS.right.chargedBodyImage ? (
-              <NeonKeyedImage
-                src={GUARDIANS.right.chargedBodyImage}
-                alt={GUARDIANS.right.name}
-                className="guardian-body-img bastet-guardian-img guardian-stage-2-armored"
-                threshold={26}
-                feather={44}
-              />
-            ) : GUARDIANS.right.keyedBackground ? (
-              <NeonKeyedImage
-                src={GUARDIANS.right.bodyImage}
-                alt={GUARDIANS.right.name}
-                className="guardian-body-img bastet-guardian-img"
-                threshold={26}
-                feather={44}
-              />
-            ) : (
-              <img
-                ref={setLowFetchPriorityRef}
-                src={GUARDIANS.right.bodyImage}
-                alt={GUARDIANS.right.name}
-                className="guardian-body-img bastet-guardian-img"
-                draggable={false}
-                decoding="async"
-              />
-            )}
-            {bastetCharge >= 1 && GUARDIANS.right.eyesClosedImage && (
-              <img
-                src={GUARDIANS.right.eyesClosedImage}
-                alt=""
-                className="guardian-blink-overlay neon-char-filter"
-                draggable={false}
-              />
-            )}
-            {bastetCharge >= 3 && GUARDIANS.right.handFxImage && (
-              <img
-                src={GUARDIANS.right.handFxImage}
-                alt=""
-                className="guardian-hand-flame"
-                draggable={false}
-              />
-            )}
-            {/* Low-memory GPU-composited moving solar fire & embers around Bastet */}
-            <GuardianElementalFx variant="fire" stage={bastetCharge} />
+            <div ref={bastetAcrobaticsRef} className="guardian-acrobatics-rig right-rig">
+              {/* Living Aura: Continuous hypnotic ambient pulsation (Stage 1+) */}
+              {bastetCharge >= 1 && (
+                <div className="guardian-living-aura bastet-living-aura" />
+              )}
+              {/* Stage 2+ Spinning Sacred Solar Halo Ring */}
+              {bastetCharge >= 2 && (
+                <div className="guardian-stage-2-halo-ring bastet-halo-ring" />
+              )}
+              {/* Divine Eyes: Only lit at Stage 2+ */}
+              {bastetCharge >= 2 && (
+                <div className="guardian-divine-eyes bastet-divine-eyes" />
+              )}
+              {/* Celestial Power Orb: Only manifests at Stage 3+ */}
+              {bastetCharge >= 3 && (
+                <div className="guardian-power-orb bastet-power-orb" />
+              )}
+              {/* Blinding Solar Fire & Crackling Aura + Crown Halo: Only manifests at Stage 4+ */}
+              {bastetCharge >= 4 && (
+                <>
+                  <div className="guardian-charged-crackling-aura bastet-charged-crackling-aura" />
+                  <div className="guardian-stage-4-crown-halo bastet-crown-halo" />
+                </>
+              )}
+              {bastetCharge >= 2 && GUARDIANS.right.auraImage && (
+                <img
+                  src={GUARDIANS.right.auraImage}
+                  alt=""
+                  className="guardian-blue-aura"
+                  draggable={false}
+                />
+              )}
+              {bastetCharge >= 1 ? (
+                <GuardianMotionVideo
+                  webmSrc="/assets/videos/bastet_dance_flow.webm"
+                  mp4Src="/assets/videos/bastet_dance_flow.mp4"
+                  stage={bastetCharge}
+                  alt={GUARDIANS.right.name}
+                  className={`guardian-body-img bastet-guardian-img ${
+                    bastetCharge >= 4
+                      ? 'guardian-apex-overcharged'
+                      : bastetCharge === 3
+                      ? 'guardian-perched-charged'
+                      : bastetCharge === 2
+                      ? 'guardian-stage-2-armored'
+                      : ''
+                  }`}
+                  fallback={
+                    <NeonKeyedImage
+                      src={GUARDIANS.right.bodyImage}
+                      alt={GUARDIANS.right.name}
+                      className="guardian-body-img bastet-guardian-img"
+                      threshold={26}
+                      feather={44}
+                    />
+                  }
+                />
+              ) : GUARDIANS.right.keyedBackground ? (
+                <NeonKeyedImage
+                  src={GUARDIANS.right.bodyImage}
+                  alt={GUARDIANS.right.name}
+                  className="guardian-body-img bastet-guardian-img"
+                  threshold={26}
+                  feather={44}
+                />
+              ) : (
+                <img
+                  ref={setLowFetchPriorityRef}
+                  src={GUARDIANS.right.bodyImage}
+                  alt={GUARDIANS.right.name}
+                  className="guardian-body-img bastet-guardian-img"
+                  draggable={false}
+                  decoding="async"
+                />
+              )}
+              {bastetCharge === 1 && !bastetAcroFx && GUARDIANS.right.eyesClosedImage && (
+                <img
+                  src={GUARDIANS.right.eyesClosedImage}
+                  alt=""
+                  className="guardian-blink-overlay neon-char-filter"
+                  draggable={false}
+                />
+              )}
+              {bastetCharge >= 3 && GUARDIANS.right.handFxImage && (
+                <img
+                  src={GUARDIANS.right.handFxImage}
+                  alt=""
+                  className="guardian-hand-flame"
+                  draggable={false}
+                />
+              )}
+              {/* Low-memory GPU-composited moving solar fire & embers around Bastet */}
+              <GuardianElementalFx variant="fire" stage={bastetCharge} />
+            </div>
+            {/* GSAP-Synchronized Kinetic Kick-Slash & Flip Trail FX */}
+            <GuardianAcrobaticsFx side="right" activeMove={bastetAcroFx} />
           </div>
           <div className="guardian-pedestal-plaque">
             <img
@@ -4857,6 +5910,7 @@ export default function App() {
               bonusLaunchPendingRef.current = false;
               const totalWinCoins = typeof payload === 'object' && payload !== null ? Number(payload.totalWin || 0) : 0;
               const srvBalance = typeof payload === 'object' && payload !== null ? payload.balance : null;
+              if (payload?.missions) missionsRecordSpinRef.current?.(payload.missions);
               if (srvBalance) applyServerBalance(srvBalance);
               else syncFromServer();
 
@@ -4895,6 +5949,7 @@ export default function App() {
             coinValue={coinValue}
             currencyMode={currencyMode}
             betAmount={Math.max(currentBet, currentLineBet * 15)}
+            playerName={currentUser?.displayName || currentUser?.name || 'Pharaoh VIP'}
             onClose={() => setBigWinAmount(0)}
             onClaimVipOffer={(wonAmt) => {
               setBigWinAmount(0);
@@ -4986,6 +6041,117 @@ export default function App() {
             <MissionsPanel api={missions} onClose={() => setMissionsModalOpen(false)} />
           </div>
         )}
+
+        {/* Persistent Sacred Relic Album & Guardian Mastery Modal */}
+        {relicAlbumOpen && (
+          <Suspense fallback={null}>
+            <RelicAlbumModal
+              album={relicAlbum}
+              onClose={() => setRelicAlbumOpen(false)}
+              onDemoMove={(moveId) => {
+                triggerGuardianAcrobatics('left', moveId, {
+                  showBadge: true,
+                  playAudio: true,
+                  intensity: 1.12,
+                });
+                setTimeout(() => {
+                  triggerGuardianAcrobatics('right', moveId, {
+                    showBadge: true,
+                    playAudio: true,
+                    intensity: 1.12,
+                  });
+                }, 110);
+                const label = ACROBATICS_MOVES[moveId]?.label || 'MASTERY MOVE';
+                setStatusMessage(`👑 MASTERY SHOWCASE: ANUBIS & BASTET UNLEASH ${label}!`);
+              }}
+            />
+          </Suspense>
+        )}
+
+        {/* Non-Blocking Hot-Roll Win Streak Bonus Pill (2, 3, 4, 5+ Wins in a Row!) */}
+        {streakBonusToast && !showSplash && (
+          <div
+            role="status"
+            className="hot-roll-streak-toast"
+            onClick={() => setStreakBonusToast(null)}
+          >
+            <div className="hot-roll-streak-badge">🔥 {streakBonusToast.streak} IN A ROW</div>
+            <div className="hot-roll-streak-body">
+              <strong>{streakBonusToast.label} • BONUS POINTS AWARDED!</strong>
+              <span>
+                {streakBonusToast.gcBonus > 0 ? `+${streakBonusToast.gcBonus.toLocaleString()} GC • ` : ''}
+                +{streakBonusToast.cupBonusPoints} Cup Pts • +{streakBonusToast.bonusVipXp} VIP XP • +{streakBonusToast.bonusShards} Shards
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Non-Blocking Sacred Relic Discovery Toast */}
+        {relicAlbum.recentDiscovery && !relicAlbumOpen && (
+          <div
+            role="status"
+            className="relic-discovery-toast"
+            style={{ '--toast-accent': relicAlbum.recentDiscovery.accent || '#ffd24a' }}
+            onClick={() => {
+              relicAlbum.dismissDiscovery();
+              setRelicAlbumOpen(true);
+            }}
+          >
+            {relicAlbum.recentDiscovery.art && (
+              <img
+                src={relicAlbum.recentDiscovery.art}
+                alt=""
+                className="relic-discovery-toast-art"
+                draggable={false}
+              />
+            )}
+            <div className="relic-discovery-toast-body">
+              <div className="relic-discovery-toast-title">
+                🏺 {relicAlbum.recentDiscovery.title}
+              </div>
+              <div className="relic-discovery-toast-sub">
+                {relicAlbum.recentDiscovery.subtitle}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Weekly Pharaoh's Solar Cup Leaderboard Modal */}
+        {solarCupOpen && (
+          <Suspense fallback={null}>
+            <SolarCupModal cup={solarCup} onClose={() => setSolarCupOpen(false)} />
+          </Suspense>
+        )}
+
+        {/* 7-Day Escalating Solar Streak Calendar + Ankh Shield Modal */}
+        {streakCalendarOpen && (
+          <Suspense fallback={null}>
+            <StreakCalendarModal
+              streak={streakCalendar}
+              onClose={() => setStreakCalendarOpen(false)}
+            />
+          </Suspense>
+        )}
+
+        {/* Zero-Friction 60-Second Contextual FTUE Coach (non-blocking, auto-advances on play) */}
+        {ftueStep >= 0 && !showSplash && !isAnyModalOrBonusActive && bigWinAmount === 0 && (
+          <FirstTimeCoach
+            stepIndex={ftueStep}
+            onAdvance={() => advanceFtue()}
+            onSkip={dismissFtue}
+          />
+        )}
+
+        {/* Interactive 1-Step-Per-Page Coin Buying Guide Modal */}
+        <CoinBuyingGuideModal
+          isOpen={coinGuideOpen}
+          onClose={() => setCoinGuideOpen(false)}
+          onStartBuying={() => {
+            setCoinGuideOpen(false);
+            setPaymentModalTab('store');
+            setPaymentModalOpen(true);
+          }}
+        />
 
         {/* Non-Disruptive Smart Low Balance Offer / Rescue Modal */}
         {lowBalanceOfferOpen && (
@@ -5085,27 +6251,21 @@ export default function App() {
           />
         )}
 
-        {/* Server-Backed Player Authentication Modal */}
+        {/* Server-Backed Player Authentication Modal (Native <dialog> + Google One Tap + WebAuthn Passkeys) */}
         {authModalOpen && (
           <AuthModal
             isOpen={authModalOpen}
-            onClose={() => setAuthModalOpen(false)}
+            onClose={() => {
+              setAuthModalOpen(false);
+              setPendingGoogleAuth(null);
+            }}
             reason={authModalReason}
             entertainmentOnly={entertainmentOnly}
+            detectedState={geoStatus?.state || null}
+            initialGoogleResult={pendingGoogleAuth}
             onLoginSuccess={async (me) => {
-              setDailyCoinDismissed(false);
-              const syncedMe = await syncFromServer();
-              const resolvedMe = syncedMe || me;
-              const uName = resolvedMe?.user?.name || resolvedMe?.user?.email || 'Player';
-              const dailyReady = typeof resolvedMe?.canClaimDaily === 'boolean' ? resolvedMe.canClaimDaily : false;
-              const showScCoin = !entertainmentOnly && resolvedMe?.scAllowed !== false;
-              setStatusMessage(
-                dailyReady
-                  ? showScCoin
-                    ? `WELCOME, ${String(uName).toUpperCase()} — TAP YOUR FREE DAILY BONUS COIN (+1.00 SC) TO CLAIM!`
-                    : `WELCOME, ${String(uName).toUpperCase()} — TAP YOUR FREE DAILY BONUS COIN (+2,000 GC) TO CLAIM!`
-                  : `WELCOME BACK, ${String(uName).toUpperCase()} — SERVER WALLET SYNCHRONIZED!`
-              );
+              setPendingGoogleAuth(null);
+              await completeInstantLogin(me);
             }}
           />
         )}
@@ -5169,6 +6329,42 @@ export default function App() {
             >
               <X size={14} />
             </button>
+          </aside>
+        )}
+
+      {/* Last-50 Gold Coins Automatic/Instant Bonus Boost Bar */}
+      {currencyMode === 'GC' &&
+        goldCoins <= 50 &&
+        currentUser &&
+        !showSplash &&
+        !paymentModalOpen &&
+        !lowBalanceOfferOpen && (
+          <aside className="out-of-sc-floating-bar" role="status">
+            <div className="out-of-sc-content">
+              <div className="out-of-sc-icon-group">
+                <Zap size={16} className="sparkle-gold" />
+                <span className="out-of-sc-title">LAST 50 COINS — BONUS BOOST READY!</span>
+              </div>
+              <span className="out-of-sc-sub">
+                Claim +500 FREE Gold Coins instantly to keep the reels &amp; Guardians spinning!
+              </span>
+            </div>
+            <div className="out-of-sc-actions">
+              <button
+                type="button"
+                className="out-of-sc-buy-btn"
+                disabled={claimingLast50Boost}
+                onClick={async () => {
+                  const ok = await handleClaimLast50Boost();
+                  if (ok) {
+                    triggerDualGuardianAcrobatics('bigWin', { showBadge: true, playAudio: false });
+                  }
+                }}
+              >
+                <Sparkles size={14} />
+                <span>{claimingLast50Boost ? 'BOOSTING...' : 'CLAIM +500 GC BOOST'}</span>
+              </button>
+            </div>
           </aside>
         )}
 
@@ -5435,9 +6631,9 @@ export default function App() {
         <div
           style={{
             position: 'fixed',
-            left: '12px',
-            bottom: '12px',
-            zIndex: 100050,
+            right: '12px',
+            bottom: '44px',
+            zIndex: 45,
             fontFamily: 'system-ui, -apple-system, sans-serif',
           }}
         >

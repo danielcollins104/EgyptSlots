@@ -257,7 +257,7 @@ export default function PrivacyTermsModal({ isOpen, onClose, onAccept, initialSe
               <Readable className="legal-text-block">
                 <h4>1. Eligibility, Age Restriction &amp; 18 Excluded States</h4>
                 <p>
-                  Pharaoh&rsquo;s Chakra Dynasty is open exclusively to legal U.S. residents of eligible jurisdictions who are at least <strong>18 years of age</strong> (or the age of majority in their jurisdiction of residence, whichever is greater: <strong>19+ in Alabama and Nebraska; 21+ in Mississippi</strong>). Residents of, and individuals physically located within, <strong>California (CA), Connecticut (CT), Delaware (DE), Idaho (ID), Indiana (IN), Louisiana (LA), Maryland (MD), Maine (ME), Michigan (MI), Minnesota (MN), Montana (MT), New Jersey (NJ), Nevada (NV), New York (NY), Oklahoma (OK), Tennessee (TN), Washington (WA), and West Virginia (WV)</strong>, U.S. territories, and locations outside the United States are strictly excluded from promotional Sweeps Coins play and prize redemptions.
+                  Pharaoh&rsquo;s Chakra Dynasty is open exclusively to legal U.S. residents of eligible jurisdictions who are at least <strong>18 years of age</strong> (or the age of majority in their jurisdiction of residence, whichever is greater: <strong>19+ in Alabama and Nebraska; 21+ in Mississippi</strong>). Residents of, and individuals physically located within, <strong>California (CA), Connecticut (CT), Delaware (DE), Idaho (ID), Indiana (IN), Louisiana (LA), Maryland (MD), Maine (ME), Michigan (MI), Montana (MT), New Jersey (NJ), Nevada (NV), New York (NY), Oklahoma (OK), Tennessee (TN), Washington (WA), and West Virginia (WV)</strong>, U.S. territories, and locations outside the United States are strictly excluded from promotional Sweeps Coins play and prize redemptions.
                 </p>
               </Readable>
 
@@ -284,7 +284,7 @@ export default function PrivacyTermsModal({ isOpen, onClose, onAccept, initialSe
           {activeSection === 'sweeps' && (
             <div className="legal-section-content">
               <h3>Official Promotional Sweepstakes Rules</h3>
-              <p className="effective-date">Document ID: AISH-RULES-2026-02 &bull; Effective Date: December 12, 2026 &bull; No Purchase Necessary to Enter or Win &bull; Void in CA, CT, DE, ID, IN, LA, MD, ME, MI, MN, MT, NJ, NV, NY, OK, TN, WA, WV</p>
+              <p className="effective-date">Document ID: AISH-RULES-2026-02 &bull; Effective Date: December 12, 2026 &bull; No Purchase Necessary to Enter or Win &bull; Void in CA, CT, DE, ID, IN, LA, MD, ME, MI, MT, NJ, NV, NY, OK, TN, WA, WV</p>
 
               <Readable className="legal-text-block">
                 <h4>1. Free Alternative Method of Entry (AMOE)</h4>

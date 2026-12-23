@@ -28,12 +28,14 @@
     "test:crypto": "node scripts/test-crypto-ecosystem.js",
     "test:missions": "node scripts/test-missions.js",
     "nowpayments:check": "node scripts/nowpayments-check.js",
+    "moonpay:check": "node scripts/moonpay-check.js",
     "test:api": "node scripts/test-api-router.js",
     "admin:create": "node scripts/create-staff.js"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.0",
     "@capacitor/core": "^8.6.0",
+    "@capacitor/haptics": "^8.0.2",
     "@capacitor/ios": "^8.6.0",
     "@capgo/capacitor-social-login": "^8.7.13",
     "capacitor-secure-storage-plugin": "^0.14.2",
@@ -41,7 +43,8 @@
     "lucide-react": "^0.460.0",
     "pixi.js": "^8.22.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "webauthn-polyfills": "^0.1.7"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.0",
@@ -51,5 +54,36 @@
   },
   "allowScripts": {
     "esbuild@0.25.12": true
+  },
+  "build": {
+    "appId": "com.dcenterprises.egyptslots",
+    "productName": "Egypt Slots - Pharaoh's Chakra Dynasty",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.games",
+      "icon": "public/icons/icon-512.png",
+      "target": [
+        "dmg"
+      ]
+    },
+    "win": {
+      "icon": "public/icons/icon-512.png",
+      "target": [
+        "nsis"
+      ]
+    },
+    "linux": {
+      "category": "Game",
+      "icon": "public/icons/icon-512.png",
+      "target": [
+        "AppImage"
+      ]
+    }
   }
 }

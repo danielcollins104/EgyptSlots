@@ -9,13 +9,48 @@ import {
 } from '../../src/config/slotConfig.js';
 import { ServerRNG } from '../engine/ServerRNG.js';
 import { AppError, bad, conflict, forbidden, newId, nowIso, notFound } from './ledger.js';
-import { resolveFreeSpins, resolveBonusChamber, resolveCelestialOverload } from './bonusEngine.js';
+import {
+  resolveFreeSpins,
+  resolveBonusChamber,
+  resolveCelestialOverload,
+  initTacticalVault,
+  publicVaultView,
+  stepTacticalVault,
+  initTacticalAscension,
+  publicAscensionView,
+  stepTacticalAscension,
+  initTacticalOverload,
+  publicOverloadView,
+  stepTacticalOverload,
+} from './bonusEngine.js';
 
 const CLIENT_SEED_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const COLS = 5;
 const ROWS = 3;
 const BONUS_METER_GOAL = 36;
 const VIP_XP_PER_LEVEL = 250;
+
+export const LAST_50_BOOST_CONFIG = {
+  thresholdGc: 50,
+  bonusGc: 500,
+  cooldownMs: 60_000,
+};
+
+export const WIN_STREAK_BONUS_TIERS = [
+  { minStreak: 5, label: 'PHARAOH GODLIKE 5×+', gcPct: 0.35, bonusVipXp: 150, cupBonusPoints: 400, bonusShards: 45 },
+  { minStreak: 4, label: 'UNSTOPPABLE 4×',      gcPct: 0.28, bonusVipXp: 100, cupBonusPoints: 250, bonusShards: 30 },
+  { minStreak: 3, label: 'ON FIRE 3×',          gcPct: 0.18, bonusVipXp: 60,  cupBonusPoints: 150, bonusShards: 20 },
+  { minStreak: 2, label: 'HOT ROLL 2×',         gcPct: 0.10, bonusVipXp: 35,  cupBonusPoints: 75,  bonusShards: 12 },
+];
+
+export function getWinStreakTier(streak = 0) {
+  const n = Math.max(0, Number(streak) | 0);
+  if (n < 2) return null;
+  for (const tier of WIN_STREAK_BONUS_TIERS) {
+    if (n >= tier.minStreak) return tier;
+  }
+  return null;
+}
 const VIP_TIERS = [
   'BRONZE INITIATE',
   'SILVER SCARAB',
@@ -264,7 +299,7 @@ export class SpinService {
       this.db.run(
         `INSERT OR IGNORE INTO player_game_state
           (user_id, bonus_meter, anubis_charge, bastet_charge, next_guardian, vip_xp, vip_level, total_spins, total_wins, daily_streak, last_daily_date, updated_at)
-         VALUES (?,0,1,1,'anubis',0,1,0,0,0,NULL,?)`,
+         VALUES (?,0,0,0,'anubis',0,1,0,0,0,NULL,?)`,
         userId, now
       );
       gs = this.db.get('SELECT * FROM player_game_state WHERE user_id = ?', userId);
@@ -402,26 +437,45 @@ export class SpinService {
 
       // Server-authoritative progression: Collector Meter, Guardian Charges & VIP XP
       const gs = this._ensureGameState(user.id);
-      let nextMeter = Math.min(BONUS_METER_GOAL, (gs.bonus_meter || 0) + (out.meterChargesEarned || 0));
-      let nextAnubis = gs.anubis_charge ?? 1;
-      let nextBastet = gs.bastet_charge ?? 1;
+      const flatGrid = out.grid.flat();
+      let wildCount = 0;
+      let scepterCount = 0;
+      let lotusCount = 0;
+      for (const symId of flatGrid) {
+        if (symId === 'wild') wildCount++;
+        else if (symId === 'anubis_scepter') scepterCount++;
+        else if (symId === 'bastet_lotus') lotusCount++;
+      }
+
+      // Collector meter charges earned: +1 on 2+ scatters or 2+ wilds on a winning spin (~420 spins to fill 36/36)
+      const tunedMeterCharges =
+        out.scatterCount >= 2 || (wildCount >= 2 && out.winUnits > 0) ? 1 : 0;
+      let nextMeter = Math.min(BONUS_METER_GOAL, (gs.bonus_meter || 0) + tunedMeterCharges);
+      let nextAnubis = gs.anubis_charge ?? 0;
+      let nextBastet = gs.bastet_charge ?? 0;
       let nextGuardian = gs.next_guardian || 'anubis';
       let guardianSide = null;
       let guardianClimax = false;
       let bonusTrigger = null;
+      const nextTotalWins = (gs.total_wins || 0) + (out.winUnits > 0 ? 1 : 0);
 
-      // 1. Guardian charge progression on cascade
-      if (out.cascade) {
-        if (nextAnubis >= 4 && nextBastet >= 4) {
-          guardianClimax = true;
-          guardianSide = 'both';
-          nextAnubis = 0;
-          nextBastet = 0;
-          nextGuardian = 'anubis';
-        } else {
+      // 1. Guardian charge progression: starts as Dormant Stone (0/4) and earns charges
+      //    deliberately via high-impact cascades (>= 4x bet) OR every 20th winning spin.
+      const isStrongGuardianCascade = Boolean(out.cascade && out.winUnits >= bet * 4);
+      const earnedMilestoneUnlock =
+        !out.cascade && out.winUnits > 0 && nextTotalWins % 20 === 0 && (nextAnubis < 4 || nextBastet < 4);
+
+      if (out.cascade && out.winUnits > 0 && nextAnubis >= 4 && nextBastet >= 4) {
+        guardianClimax = true;
+        guardianSide = 'both';
+        nextAnubis = 0;
+        nextBastet = 0;
+        nextGuardian = 'anubis';
+      } else if (isStrongGuardianCascade || earnedMilestoneUnlock) {
+        if (nextAnubis < 4 || nextBastet < 4) {
           let chosen = nextGuardian;
-          if (out.cascade.hasAnubisRelic && !out.cascade.hasBastetRelic && nextAnubis < 4) chosen = 'anubis';
-          else if (out.cascade.hasBastetRelic && !out.cascade.hasAnubisRelic && nextBastet < 4) chosen = 'bastet';
+          if (out.cascade?.hasAnubisRelic && !out.cascade?.hasBastetRelic && nextAnubis < 4) chosen = 'anubis';
+          else if (out.cascade?.hasBastetRelic && !out.cascade?.hasAnubisRelic && nextBastet < 4) chosen = 'bastet';
           else if (chosen === 'anubis' && nextAnubis >= 4) chosen = 'bastet';
           else if (chosen === 'bastet' && nextBastet >= 4) chosen = 'anubis';
 
@@ -448,26 +502,8 @@ export class SpinService {
         return this._presentBonusSession(this.db.get('SELECT * FROM bonus_sessions WHERE id = ?', bId));
       };
 
-      const flatGrid = out.grid.flat();
-      let wildCount = 0;
-      let scepterCount = 0;
-      let lotusCount = 0;
-      let scarabCount = 0;
-      let necklaceCount = 0;
-      let eyeCount = 0;
-      let ankhCount = 0;
-      for (const symId of flatGrid) {
-        if (symId === 'wild') wildCount++;
-        else if (symId === 'anubis_scepter') scepterCount++;
-        else if (symId === 'bastet_lotus') lotusCount++;
-        else if (symId === 'scarab') scarabCount++;
-        else if (symId === 'necklace') necklaceCount++;
-        else if (symId === 'eye') eyeCount++;
-        else if (symId === 'ankh') ankhCount++;
-      }
       const scarabOrNecklace4Line = out.wins.some((w) => ['scarab', 'necklace'].includes(w.symbolId) && w.matchCount >= 4);
       const eyeOrAnkh4Line = out.wins.some((w) => ['eye', 'ankh'].includes(w.symbolId) && w.matchCount >= 4);
-      const neonRoyalWin4 = out.wins.some((w) => ['neon_a', 'neon_k', 'neon_q', 'neon_j', 'neon_10'].includes(w.symbolId) && w.matchCount >= 4);
       const neonRoyalWin5 = out.wins.some((w) => ['neon_a', 'neon_k', 'neon_q', 'neon_j', 'neon_10'].includes(w.symbolId) && w.matchCount >= 5);
 
       let meterTriggered = false;
@@ -500,13 +536,13 @@ export class SpinService {
           startingMultiplier: 1,
           defaultGame: 'doors',
         });
-      } else if (lotusCount >= 3 || (lotusCount >= 2 && out.winUnits > 0)) {
+      } else if (lotusCount >= 3 && out.winUnits > 0) {
         // Stored under guardian_climax with directMode so existing SQLite CHECK constraints stay 100% compatible
         bonusTrigger = createBonus('guardian_climax', {
           directMode: 'celestial_overload',
           triggerReason: `${lotusCount}× Bastet Lotus Relics — Wrath of the Gods`,
         });
-      } else if (scepterCount >= 3 || (scepterCount >= 2 && out.winUnits > 0)) {
+      } else if (scepterCount >= 3 && out.winUnits > 0) {
         bonusTrigger = createBonus('bonus_chamber', {
           triggerReason: `${scepterCount}× Anubis Scepter Relics — 3D Royal Vault`,
           initialPicks: 3,
@@ -515,7 +551,7 @@ export class SpinService {
           startingMultiplier: 1,
           defaultGame: 'vault',
         });
-      } else if (wildCount >= 3) {
+      } else if (wildCount >= 3 && out.winUnits > 0) {
         bonusTrigger = createBonus('bonus_chamber', {
           triggerReason: `${wildCount}× Royal Wilds — 3D Fortune Wheel`,
           initialPicks: 3,
@@ -524,29 +560,25 @@ export class SpinService {
           startingMultiplier: 1,
           defaultGame: 'wheel',
         });
-      } else if (scarabOrNecklace4Line || scarabCount >= 5 || necklaceCount >= 5) {
+      } else if (scarabOrNecklace4Line) {
         bonusTrigger = createBonus('bonus_chamber', {
-          triggerReason: scarabOrNecklace4Line
-            ? '4+ Scarab / Collar Payline — Hold & Win Respins'
-            : `${Math.max(scarabCount, necklaceCount)}× Sacred Scarab / Collar — Hold & Win Respins`,
+          triggerReason: '4+ Scarab / Collar Payline — Hold & Win Respins',
           initialPicks: 3,
           wheelSpins: 1,
           flightsCount: 1,
           startingMultiplier: 1,
           defaultGame: 'holdspin',
         });
-      } else if (eyeOrAnkh4Line || eyeCount >= 4 || ankhCount >= 4) {
+      } else if (eyeOrAnkh4Line) {
         bonusTrigger = createBonus('bonus_chamber', {
-          triggerReason: eyeOrAnkh4Line
-            ? '4+ Eye of Horus / Ankh Payline — Ascension of Ra'
-            : `${Math.max(eyeCount, ankhCount)}× Sacred Eye / Ankh — Ascension of Ra`,
+          triggerReason: '4+ Eye of Horus / Ankh Payline — Ascension of Ra',
           initialPicks: 3,
           wheelSpins: 1,
           flightsCount: 1,
           startingMultiplier: 1,
           defaultGame: 'ascension',
         });
-      } else if (neonRoyalWin5 || (out.scatterCount === 2 && Boolean(out.cascade))) {
+      } else if (neonRoyalWin5 || (out.scatterCount === 2 && out.winUnits > 0 && Boolean(out.cascade))) {
         // Blacklight Turbo Free Spins (5 or 10 hyper-turbo spins stored safely under `free_spins` row)
         const blacklightSpins = neonRoyalWin5 ? 10 : 5;
         bonusTrigger = createBonus('free_spins', {
@@ -563,8 +595,50 @@ export class SpinService {
         });
       }
 
-      // 3. Server-authoritative VIP XP & milestone rewards
-      const xpGain = out.winUnits > 0 ? 25 : 10;
+      // 3. Server-authoritative Hot-Roll Win Streak (2, 3, 4, 5+ wins in a row) & VIP XP
+      let winStreak = 0;
+      let streakBonus = null;
+      if (out.winUnits > 0) {
+        const recentSpins = this.db.all(
+          'SELECT win FROM spins WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 6',
+          user.id
+        );
+        let priorConsecutiveWins = 0;
+        for (const r of recentSpins) {
+          if ((r.win || 0) > 0) priorConsecutiveWins += 1;
+          else break;
+        }
+        winStreak = priorConsecutiveWins + 1;
+        const streakTier = getWinStreakTier(winStreak);
+        if (streakTier) {
+          const streakBonusGc =
+            currency === 'GC'
+              ? Math.max(25, Math.round(out.winUnits * streakTier.gcPct))
+              : 0;
+          if (streakBonusGc > 0) {
+            this.ledger.post({
+              userId: user.id,
+              type: 'STREAK_BONUS_GC',
+              currency: 'GC',
+              amount: streakBonusGc,
+              idempotencyKey: `streak:${spinId}:gc`,
+              refType: 'win_streak',
+              refId: spinId,
+              metadata: { winStreak, label: streakTier.label, gcPct: streakTier.gcPct },
+            });
+          }
+          streakBonus = {
+            streak: winStreak,
+            label: streakTier.label,
+            gcBonus: streakBonusGc,
+            bonusVipXp: streakTier.bonusVipXp,
+            cupBonusPoints: streakTier.cupBonusPoints,
+            bonusShards: streakTier.bonusShards,
+          };
+        }
+      }
+
+      const xpGain = (out.winUnits > 0 ? 25 : 10) + (streakBonus?.bonusVipXp || 0);
       const newXp = (gs.vip_xp || 0) + xpGain;
       const newLevel = Math.floor(newXp / VIP_XP_PER_LEVEL) + 1;
       const leveledUp = newLevel > (gs.vip_level || 1);
@@ -604,7 +678,15 @@ export class SpinService {
         nextMeter, nextAnubis, nextBastet, nextGuardian, newXp, newLevel, out.winUnits > 0 ? 1 : 0, now, user.id
       );
 
-      // 4. Server-authoritative Daily Missions update inside the same transaction
+      // 3b. Automatic Last-50 Bonus Boost: when GC balance drops to <= 50, credit +500 GC atomically
+      let last50BonusBoost = null;
+      if (currency === 'GC') {
+        last50BonusBoost = this._applyLast50BonusBoostInTx(user.id, spinId, nowMs);
+      }
+
+      // 4. Server-authoritative Daily / Weekly / Story / Royal Pass update inside the same transaction
+      const expandedWildCount = (out.expandedCols || []).filter(Boolean).length;
+      const guardianStageAdvanced = Boolean(nextAnubis > (gs.anubis_charge ?? 0) || nextBastet > (gs.bastet_charge ?? 0));
       const missionsView = this.missions
         ? this.missions.recordSpinInTx(user.id, {
             currency,
@@ -612,6 +694,12 @@ export class SpinService {
             betUnits: bet,
             bonusTriggered: Boolean(bonusTrigger),
             scAllowed,
+            winStreak,
+            expandedWildCount,
+            guardianStageAdvanced,
+            anubisCharge: nextAnubis,
+            bastetCharge: nextBastet,
+            dualApex: guardianClimax || (nextAnubis >= 4 && nextBastet >= 4),
           })
         : null;
 
@@ -652,6 +740,9 @@ export class SpinService {
         },
         vip: vipView(newXp, newLevel, leveledUp, vipRewardGc, vipRewardScCents / 100),
         missions: missionsView,
+        winStreak,
+        streakBonus,
+        last50BonusBoost,
       };
 
       const row = {
@@ -664,6 +755,83 @@ export class SpinService {
         ...Object.values(row)
       );
       return { ...this._present(row), replayed: false };
+    });
+  }
+
+  /**
+   * Internal helper executed inside a DB transaction: if the player's GC wallet is at or below
+   * `LAST_50_BOOST_CONFIG.thresholdGc` (50 GC) and outside cooldown, atomically posts a free
+   * `+500 GC` Last-50 Bonus Boost to the double-entry ledger.
+   */
+  _applyLast50BonusBoostInTx(userId, triggerRefId, nowMs = Date.now()) {
+    const thresholdGc = this.config?.game?.last50BoostThresholdGc ?? LAST_50_BOOST_CONFIG.thresholdGc;
+    const bonusGc = this.config?.game?.last50BoostBonusGc ?? LAST_50_BOOST_CONFIG.bonusGc;
+    const cooldownMs = this.config?.game?.last50BoostCooldownMs ?? LAST_50_BOOST_CONFIG.cooldownMs;
+
+    const currentGc = this.accounts.balance(userId).gc;
+    if (currentGc > thresholdGc) return null;
+
+    const lastRow = this.db.get(
+      "SELECT created_at FROM ledger WHERE user_id = ? AND type = 'BONUS_BOOST_GC' ORDER BY seq DESC LIMIT 1",
+      userId
+    );
+    if (lastRow?.created_at && cooldownMs > 0) {
+      const elapsed = nowMs - Date.parse(lastRow.created_at);
+      if (Number.isFinite(elapsed) && elapsed < cooldownMs) {
+        return {
+          triggered: false,
+          cooldownRemainingMs: Math.max(0, cooldownMs - elapsed),
+          thresholdGc,
+        };
+      }
+    }
+
+    this.ledger.post({
+      userId,
+      type: 'BONUS_BOOST_GC',
+      currency: 'GC',
+      amount: bonusGc,
+      idempotencyKey: `last50boost:${triggerRefId}`,
+      refType: 'last50_boost',
+      refId: triggerRefId,
+      metadata: { thresholdGc, balanceBefore: currentGc },
+    });
+
+    return {
+      triggered: true,
+      amountGc: bonusGc,
+      thresholdGc,
+      balanceBefore: currentGc,
+      balanceAfter: currentGc + bonusGc,
+      label: `LAST-50 BONUS BOOST (+${bonusGc.toLocaleString()} GC)`,
+    };
+  }
+
+  /**
+   * Manual / pre-spin Last-50 Bonus Boost claim endpoint for players already sitting at <= 50 GC.
+   */
+  claimLast50Boost(user, { geo = null } = {}) {
+    this.accounts.assertCanPlay(user, { currency: 'GC', geo });
+    return this.db.tx(() => {
+      const currentGc = this.accounts.balance(user.id).gc;
+      const thresholdGc = this.config?.game?.last50BoostThresholdGc ?? LAST_50_BOOST_CONFIG.thresholdGc;
+      if (currentGc > thresholdGc) {
+        throw bad(
+          'NOT_ELIGIBLE',
+          `Last-50 Bonus Boost activates when you are down to ${thresholdGc} Gold Coins or fewer.`
+        );
+      }
+      const refId = newId('bst');
+      const res = this._applyLast50BonusBoostInTx(user.id, refId, Date.now());
+      if (!res?.triggered) {
+        const waitSec = Math.max(1, Math.ceil((res?.cooldownRemainingMs || 1000) / 1000));
+        throw new AppError(429, 'BOOST_COOLDOWN', `Last-50 Bonus Boost recharges in ${waitSec}s.`);
+      }
+      return {
+        boosted: true,
+        boost: res,
+        balance: this.accounts.balance(user.id),
+      };
     });
   }
 
@@ -790,6 +958,16 @@ export class SpinService {
         details: { mode: effectiveMode, currency: b.currency, payoutUnits },
       });
 
+      const scAllowed = this.accounts.getJurisdictionStatus(user, geo).scAllowed;
+      const missionsView = this.missions
+        ? this.missions.recordBonusCompletionInTx(user.id, {
+            hardClear: Boolean(rawResult.hardClear),
+            overloadBossCleared: effectiveMode === 'celestial_overload',
+            winRatio: b.bet_units > 0 ? payoutUnits / b.bet_units : 0,
+            scAllowed,
+          })
+        : null;
+
       return {
         sessionId: b.id,
         mode: effectiveMode,
@@ -797,6 +975,183 @@ export class SpinService {
         totalWin: fmt(payoutUnits),
         result: { ...rawResult, totalWin: fmt(payoutUnits) },
         balance: this.accounts.balance(user.id),
+        missions: missionsView,
+        replayed: false,
+      };
+    });
+  }
+
+  /**
+   * Server-authoritative interactive tactical bonus step handler.
+   * Supports multi-step player agency for:
+   *   - `vault`: 3-Floor Push-Your-Luck Relic Vault (pick / bank / descend / use_shield / accept_curse)
+   *   - `ascension`: Forked Ascension of Ra (climb nile|duat + Solar/Ankh Shield / cashout)
+   *   - `celestial_overload`: Elemental Boss Waves 1-3 + Wave 4 Apex Overdrive (strike anubis|bastet)
+   *
+   * Never leaks hidden tile/trap/RNG state to the client; settles atomically on completion
+   * via double-entry `BONUS_WIN` ledgering.
+   */
+  stepBonus(user, sessionId, payload = {}, { geo = null } = {}) {
+    this.accounts.assertCanPlay(user, { currency: 'GC', geo });
+    if (!sessionId || typeof sessionId !== 'string') throw bad('INVALID_SESSION', 'Bonus session id is required.');
+
+    return this.db.tx(() => {
+      const b = this.db.get('SELECT * FROM bonus_sessions WHERE id = ? AND user_id = ?', sessionId, user.id);
+      if (!b) throw notFound('NOT_FOUND', 'Bonus session not found.');
+      if (b.currency === 'SC') {
+        if (!this.config.game.scPlayEnabled) throw new AppError(503, 'SC_PLAY_DISABLED', 'Sweeps Coin play is not enabled yet.');
+        this.accounts.assertCanPlaySc(user, geo);
+      }
+      const isSC = b.currency === 'SC';
+      const fmt = (u) => (isSC ? Number((u / 100).toFixed(2)) : u);
+      const scAllowed = this.accounts.getJurisdictionStatus(user, geo).scAllowed;
+      const cfg = JSON.parse(b.config_json || '{}');
+
+      const requestedGame = payload.game || cfg.tacticalState?.mode || cfg.directMode || cfg.defaultGame || (b.type === 'guardian_climax' ? 'celestial_overload' : 'vault');
+      if (!['vault', 'ascension', 'celestial_overload'].includes(requestedGame)) {
+        throw bad('UNSUPPORTED_TACTICAL_MODE', 'Interactive tactical mode is supported for vault, ascension, and celestial_overload.');
+      }
+
+      if (b.status === 'completed') {
+        const stored = JSON.parse(b.result_json || '{}');
+        const shields = this.missions ? this.missions.getAnkhShields(user.id) : 0;
+        const pub = stored.tacticalPublic || (
+          requestedGame === 'vault' && cfg.tacticalState ? publicVaultView(cfg.tacticalState, shields)
+            : requestedGame === 'ascension' && cfg.tacticalState ? publicAscensionView(cfg.tacticalState, shields)
+            : cfg.tacticalState ? publicOverloadView(cfg.tacticalState) : stored
+        );
+        return {
+          sessionId: b.id,
+          mode: b.chosen_mode || requestedGame,
+          currency: b.currency,
+          completed: true,
+          totalWin: fmt(b.payout_units),
+          state: pub,
+          balance: this.accounts.balance(user.id),
+          replayed: true,
+        };
+      }
+
+      // Initialize hidden CSPRNG tactical state on first call
+      if (!cfg.tacticalState) {
+        const seed = ServerRNG.generateSeed();
+        if (requestedGame === 'vault') {
+          cfg.tacticalState = initTacticalVault({ betUnits: b.bet_units, seed });
+        } else if (requestedGame === 'ascension') {
+          cfg.tacticalState = initTacticalAscension({ betUnits: b.bet_units, seed });
+        } else {
+          cfg.tacticalState = initTacticalOverload({ betUnits: b.bet_units, seed });
+        }
+      }
+
+      const tState = cfg.tacticalState;
+      const action = payload.action || 'init';
+      let shieldsBefore = this.missions ? this.missions.getAnkhShields(user.id) : 0;
+
+      if (action !== 'init') {
+        let stepRes;
+        if (tState.mode === 'vault') {
+          stepRes = stepTacticalVault(tState, payload, { hasAnkhShield: shieldsBefore > 0 });
+        } else if (tState.mode === 'ascension') {
+          stepRes = stepTacticalAscension(tState, payload, { hasAnkhShield: shieldsBefore > 0 });
+        } else {
+          stepRes = stepTacticalOverload(tState, payload);
+        }
+        if (stepRes?.error) {
+          throw bad(stepRes.error, `Tactical bonus action rejected: ${stepRes.error}`);
+        }
+        if (stepRes?.consumedShield && this.missions) {
+          this.missions.consumeAnkhShieldInTx(user.id);
+          shieldsBefore = Math.max(0, shieldsBefore - 1);
+        }
+      }
+
+      const publicView =
+        tState.mode === 'vault'
+          ? publicVaultView(tState, shieldsBefore)
+          : tState.mode === 'ascension'
+          ? publicAscensionView(tState, shieldsBefore)
+          : publicOverloadView(tState);
+
+      if (!tState.completed) {
+        this.db.run(
+          'UPDATE bonus_sessions SET config_json = ? WHERE id = ? AND user_id = ? AND status = \'open\'',
+          JSON.stringify(cfg), b.id, user.id
+        );
+        return {
+          sessionId: b.id,
+          mode: tState.mode,
+          currency: b.currency,
+          completed: false,
+          totalWin: fmt(publicView.totalWinUnits || 0),
+          state: publicView,
+          balance: this.accounts.balance(user.id),
+          replayed: false,
+        };
+      }
+
+      // Final settlement: atomically mark completed & credit BONUS_WIN via double-entry ledger
+      const payoutUnits = Math.max(0, Math.round(publicView.totalWinUnits || 0));
+      const now = nowIso();
+      const chosenMode = tState.mode === 'celestial_overload' ? 'celestial_overload' : 'bonus_chamber';
+      const finalResult = {
+        type: chosenMode,
+        game: tState.mode,
+        tactical: true,
+        tacticalPublic: publicView,
+        totalWinUnits: payoutUnits,
+        totalWin: fmt(payoutUnits),
+        hardClear: Boolean(tState.hardClear),
+      };
+      const upd = this.db.run(
+        `UPDATE bonus_sessions SET status = 'completed', chosen_mode = ?, payout_units = ?, config_json = ?, result_json = ?, completed_at = ?
+         WHERE id = ? AND user_id = ? AND status = 'open'`,
+        chosenMode, payoutUnits, JSON.stringify(cfg), JSON.stringify(finalResult), now, b.id, user.id
+      );
+      if (upd.changes !== 1) throw conflict('ALREADY_RESOLVED', 'Bonus session was already completed.');
+
+      if (payoutUnits > 0) {
+        this.ledger.post({
+          userId: user.id,
+          type: 'BONUS_WIN',
+          currency: b.currency,
+          amount: payoutUnits,
+          idempotencyKey: `bonus:${b.id}:win`,
+          refType: 'bonus_session',
+          refId: b.id,
+          metadata: { spinId: b.spin_id, mode: tState.mode, tactical: true },
+        });
+      }
+
+      const missionsView = this.missions
+        ? this.missions.recordBonusCompletionInTx(user.id, {
+            hardClear: Boolean(tState.hardClear),
+            overloadBossCleared: Boolean(tState.overloadBossCleared),
+            vaultFloor3Cleared: Boolean(tState.vaultFloor3Cleared),
+            ascensionGate6Cleared: Boolean(tState.ascensionGate6Cleared),
+            winRatio: b.bet_units > 0 ? payoutUnits / b.bet_units : 0,
+            scAllowed,
+          })
+        : null;
+
+      this.audit?.record({
+        actorId: user.id,
+        actorRole: user.role,
+        action: 'BONUS_RESOLVED',
+        targetType: 'bonus_session',
+        targetId: b.id,
+        details: { mode: tState.mode, tactical: true, currency: b.currency, payoutUnits, hardClear: Boolean(tState.hardClear) },
+      });
+
+      return {
+        sessionId: b.id,
+        mode: tState.mode,
+        currency: b.currency,
+        completed: true,
+        totalWin: fmt(payoutUnits),
+        state: publicView,
+        balance: this.accounts.balance(user.id),
+        missions: missionsView,
         replayed: false,
       };
     });
@@ -832,6 +1187,9 @@ export class SpinService {
       gameState: result.gameState || null,
       vip: result.vip || null,
       missions: result.missions || null,
+      winStreak: Number(result.winStreak || 0),
+      streakBonus: result.streakBonus || null,
+      last50BonusBoost: result.last50BonusBoost || null,
       stops: JSON.parse(r.stops),
       fairness: { epoch: r.epoch, nonce: r.nonce, clientSeed: r.client_seed, serverSeedHash: r.server_seed_hash },
       balance: {

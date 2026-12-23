@@ -1,19 +1,18 @@
 import React, { memo } from 'react';
-import NeonKeyedImage from './NeonKeyedImage';
 
 /**
  * 3D Ultra-High-Definition Vegas Casino Top Arch Logo
+ * Uses native alpha-transparent WebP directly (no runtime chroma-keying needed).
  */
 const DcLogoPlaque = memo(function DcLogoPlaque({ className = '', textOverride = null }) {
   return (
     <div className={`dc-cabinet-logo-container ${className}`}>
-      <NeonKeyedImage
+      <img
         src="/assets/neon/dc_enterprises_wide_logo.webp"
-        alt={textOverride || 'DC ENTERPRISES'}
+        alt={textOverride || "PHARAOH'S CHAKRA DYNASTY"}
         className="dc-cabinet-logo-emblem dc-cabinet-logo-wide-emblem"
-        threshold={26}
-        feather={42}
         draggable={false}
+        decoding="async"
       />
     </div>
   );

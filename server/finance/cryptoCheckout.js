@@ -22,6 +22,9 @@ export class CryptoCheckoutService {
   async quotePackage(user, { packageId, customUsd, asset }, { geo = null, ip = null } = {}) {
     const gcOnly = Boolean(this.config.store?.entertainmentOnly);
     const pkg = resolvePackage(packageId, customUsd, this.config.purchases.maxUsdCents, { entertainmentOnly: gcOnly });
+    if (pkg.firstPurchaseOnly && !this.payments.isFirstPurchaseEligible(user.id)) {
+      throw conflict('WELCOME_OFFER_CLAIMED', 'Your one-time First-Purchase Welcome Offer has already been claimed.');
+    }
     const wallet = await this.embeddedWallet.ensureWallet(user, { ip });
     const chosenAssetId = String(asset || wallet.preferred_asset || this.embeddedWallet.defaultAsset).toLowerCase();
     const assetObj = getEmbeddedAsset(chosenAssetId);
@@ -105,6 +108,9 @@ export class CryptoCheckoutService {
 
     const gcOnly = Boolean(this.config.store?.entertainmentOnly);
     const pkg = resolvePackage(packageId, customUsd, this.config.purchases.maxUsdCents, { entertainmentOnly: gcOnly });
+    if (pkg.firstPurchaseOnly && !this.payments.isFirstPurchaseEligible(user.id)) {
+      throw conflict('WELCOME_OFFER_CLAIMED', 'Your one-time First-Purchase Welcome Offer has already been claimed.');
+    }
     const p = this.config.purchases;
     if (pkg.amountUsdCents < p.minUsdCents || pkg.amountUsdCents > p.maxUsdCents) {
       throw bad('INVALID_AMOUNT', 'Package amount outside allowed range.');

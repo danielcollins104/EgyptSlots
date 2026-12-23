@@ -283,10 +283,16 @@ test('6. MoonPay HMAC-SHA256 signed widget URL + Moonpay-Signature-V2 verificati
   const u = mkUser(f);
   const { order } = await f.onOffRamp.createOnRampOrder(
     user(f, u.id),
-    { asset: 'sol', fiatUsdCents: 3000, provider: 'moonpay', paymentMethod: 'debit_card', idempotencyKey: 'mp-onr-12345' }
+    { asset: 'sol', fiatUsdCents: 3000, provider: 'moonpay', paymentMethod: 'debit_card', idempotencyKey: 'mp-onr-12345' },
+    { ip: '203.0.113.42' }
   );
   assert.ok(order.sessionUrl.startsWith('https://buy-sandbox.moonpay.com?'));
   assert.ok(order.sessionUrl.includes('&signature='), 'MoonPay URL HMAC-SHA256 signed');
+  assert.ok(order.sessionUrl.includes('allowedIpAddress='), 'MoonPay URL includes HMAC-SHA256 allowedIpAddress for public IP');
+  assert.ok(order.sessionUrl.indexOf('allowedIpAddress=') < order.sessionUrl.indexOf('&signature='), 'allowedIpAddress precedes signature');
+  assert.ok(order.sessionUrl.includes('paymentMethod=credit_debit_card'), 'MoonPay URL passes mapped paymentMethod');
+  assert.ok(order.sessionUrl.includes('lockAmount=true'), 'MoonPay URL locks order amount');
+  assert.ok(order.sessionUrl.includes('email='), 'MoonPay URL pre-fills player email');
   assert.equal(order.embedType, 'moonpay_iframe');
   assert.ok(signMoonPayUrl('https://buy.moonpay.com?apiKey=test', 'sec').includes('&signature='));
 
@@ -295,6 +301,58 @@ test('6. MoonPay HMAC-SHA256 signed widget URL + Moonpay-Signature-V2 verificati
   const res = await f.onOffRamp.handleOnRampWebhook('moonpay', mismatchRaw, { 'moonpay-signature-v2': signMoonPayWebhook(mpWebhookSecret, mismatchRaw) });
   assert.equal(res.outcome, 'amount_mismatch');
   assert.equal((await f.embeddedWallet.getSummary(user(f, u.id))).totalUsd, 0);
+
+  // Real MoonPay webhook with decimal quoteCurrencyAmount (no cryptoAmountAtomic) settles exact atomic units
+  const { order: order2 } = await f.onOffRamp.createOnRampOrder(
+    user(f, u.id),
+    { asset: 'usdc_base', fiatUsdCents: 2500, provider: 'moonpay', paymentMethod: 'apple_pay', idempotencyKey: 'mp-onr-67890' }
+  );
+  assert.ok(order2.sessionUrl.includes('paymentMethod=apple_pay'), 'MoonPay URL passes apple_pay');
+  const okRaw = JSON.stringify({
+    id: 'evt_mp_ok',
+    data: { id: 'mp_tx_ok', externalTransactionId: order2.id, status: 'completed', baseCurrencyAmount: 25.0, quoteCurrencyAmount: 25.0, cryptoTransactionId: '0xmpbase1' },
+  });
+  const okRes = await f.onOffRamp.handleOnRampWebhook('moonpay', okRaw, { 'moonpay-signature-v2': signMoonPayWebhook(mpWebhookSecret, okRaw) });
+  assert.equal(okRes.outcome, 'credited');
+  const wal = await f.embeddedWallet.getSummary(user(f, u.id));
+  assert.equal(wal.totalUsd, 25);
+  assert.equal(wal.balances.find((b) => b.id === 'usdc_base').amountAtomic, '25000000');
+
+  // Direct API sync via GET /v1/transactions/ext/:id settles completed order once and is idempotent
+  let extOrderId = null;
+  const fSync = fresh(
+    {
+      onOffRamp: {
+        enabledProviders: ['moonpay'],
+        moonpay: { environment: 'sandbox', publishableKey: 'pk_test_mp', secretKey: 'sk_test_mp', webhookSecret: mpWebhookSecret },
+      },
+    },
+    {
+      fetchImpl: async (url) => {
+        if (url.includes('/v1/transactions/ext/')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => [{ id: 'mp_ext_tx_1', externalTransactionId: extOrderId, status: 'completed', baseCurrencyAmount: 20, quoteCurrencyAmount: 16.5, cryptoTransactionId: '0xext1' }],
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ status: 'completed' }) };
+      },
+    }
+  );
+  const uSync = mkUser(fSync);
+  const { order: orderSync } = await fSync.onOffRamp.createOnRampOrder(
+    user(fSync, uSync.id),
+    { asset: 'usdc_base', fiatUsdCents: 2000, provider: 'moonpay', paymentMethod: 'debit_card', idempotencyKey: 'mp-sync-12345' }
+  );
+  extOrderId = orderSync.id;
+  const s1 = await fSync.onOffRamp.syncOnRampOrder(user(fSync, uSync.id), orderSync.id);
+  assert.equal(s1.order.status, 'completed');
+  assert.equal(s1.alreadyCompleted, false);
+  const s2 = await fSync.onOffRamp.syncOnRampOrder(user(fSync, uSync.id), orderSync.id);
+  assert.equal(s2.alreadyCompleted, true);
+  const walSync = await fSync.embeddedWallet.getSummary(user(fSync, uSync.id));
+  assert.equal(walSync.balances.find((b) => b.id === 'usdc_base').amountAtomic, '16500000');
 });
 
 test('7. Frictionless 2-Tap Checkout: insufficient coin triggers auto-top-up quote, then funded 1-click purchase credits GC + SC atomically', async () => {

@@ -1,10 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X, ShieldCheck, Wallet, Clock, CheckCircle2, AlertTriangle, Copy, LogOut } from 'lucide-react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { X, ShieldCheck, Wallet, Clock, CheckCircle2, AlertTriangle, Copy, LogOut, RefreshCw, CreditCard, Smartphone, Landmark, Zap, ArrowLeft, ArrowRight, BookOpen, Check } from 'lucide-react';
 import { api, ApiError } from '../services/cashierApi';
 import Readable from './Readable';
 import GoogleSignInButton from './GoogleSignInButton';
 import BuyCryptoDrawer from './BuyCryptoDrawer';
+import ExpressWalletCheckout from './ExpressWalletCheckout';
 import MyWalletPanel from './MyWalletPanel';
+import QrCodeSvg from './QrCodeSvg';
+import CoinBuyingGuideModal from './CoinBuyingGuideModal';
 
 /**
  * Cashier / Gold Coins Store Modal.
@@ -14,21 +17,26 @@ import MyWalletPanel from './MyWalletPanel';
  */
 
 const US_STATES = 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
-const DEFAULT_BLOCKED_STATES = ['CA', 'CT', 'DE', 'ID', 'IN', 'LA', 'MD', 'ME', 'MI', 'MN', 'MT', 'NJ', 'NV', 'NY', 'OK', 'TN', 'WA', 'WV'];
+const DEFAULT_BLOCKED_STATES = ['CA', 'CT', 'DE', 'ID', 'IN', 'LA', 'MD', 'ME', 'MI', 'MT', 'NJ', 'NV', 'NY', 'OK', 'TN', 'WA', 'WV'];
 
 const CSS = `
-.cx-overlay{position:fixed;inset:0;z-index:9000;background:rgba(4,2,10,.86);display:flex;align-items:center;justify-content:center;padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom));backdrop-filter:blur(6px)}
-.cx-panel{width:min(980px,100%);max-height:100%;display:flex;flex-direction:column;background:linear-gradient(180deg,#1a1030,#0c0718);border:1px solid #d4a94a;border-radius:18px;box-shadow:0 0 60px rgba(212,169,74,.25);color:#f4ead2;font-family:'Cinzel',serif;overflow:hidden}
-.cx-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid rgba(212,169,74,.35)}
-.cx-title{font-size:1.15rem;font-weight:800;letter-spacing:.08em;color:#ffd978;display:flex;gap:8px;align-items:center}
-.cx-x{min-width:52px;min-height:52px;background:none;border:0;color:#f4ead2;cursor:pointer}
-.cx-wallet{display:flex;flex-wrap:wrap;gap:10px;padding:10px 18px;background:rgba(0,0,0,.28);font-size:.82rem}
-.cx-chip{padding:6px 12px;border-radius:999px;border:1px solid rgba(212,169,74,.45);background:rgba(212,169,74,.08)}
+dialog.cx-dialog{padding:0;margin:auto;border:0;background:transparent;max-width:min(820px,calc(100vw - 24px));width:100%;max-height:calc(100dvh - max(24px,env(safe-area-inset-top)) - max(24px,env(safe-area-inset-bottom)));color:#f4ead2;overflow:visible}
+dialog.cx-dialog[open]{display:flex;align-items:center;justify-content:center}
+dialog.cx-dialog:modal{overscroll-behavior:contain}
+dialog.cx-dialog::backdrop{background:rgba(4,2,10,.86);backdrop-filter:blur(6px);overflow:hidden;overscroll-behavior:contain}
+.cx-panel{width:100%;max-height:calc(100dvh - max(24px,env(safe-area-inset-top)) - max(24px,env(safe-area-inset-bottom)));display:flex;flex-direction:column;background:linear-gradient(180deg,#1a1030,#0c0718);border:1px solid rgba(212,169,74,.78);border-radius:18px;box-shadow:0 0 60px rgba(212,169,74,.25);color:#f4ead2;font-family:'Cinzel',serif;overflow:hidden}
+.cx-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid rgba(212,169,74,.32);background:linear-gradient(90deg,rgba(11,6,22,.97) 0%,rgba(16,9,32,.91) 58%,rgba(16,9,32,.36) 100%),url('/assets/store/checkout_vault_hero.jpg') right center/cover no-repeat}
+.cx-title{margin:0;font-size:1.1rem;font-weight:800;letter-spacing:.08em;color:#ffd978;display:flex;gap:8px;align-items:center;text-shadow:0 2px 10px rgba(0,0,0,.7);text-wrap:balance}
+.cx-x{min-width:44px;min-height:44px;background:rgba(11,6,22,.65);border:1px solid rgba(212,169,74,.35);border-radius:10px;color:#f4ead2;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.cx-x:hover{border-color:#ffd978;color:#ffd978}
+.cx-wallet{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 18px;background:rgba(0,0,0,.3);font-size:.82rem;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+.cx-chip{padding:4px 10px;border-radius:999px;border:1px solid rgba(212,169,74,.38);background:rgba(212,169,74,.08)}
 .cx-chip b{color:#ffd978}
-.cx-tabs{display:flex;gap:6px;padding:10px 18px 0;flex-wrap:wrap}
-.cx-tab{min-height:52px;padding:0 18px;border-radius:12px 12px 0 0;border:1px solid rgba(212,169,74,.35);border-bottom:0;background:rgba(255,255,255,.04);color:#cdbf9f;cursor:pointer;font-family:inherit;font-weight:700}
-.cx-tab.on{background:linear-gradient(180deg,#d4a94a,#9a7424);color:#1a1030}
-.cx-body{padding:16px 18px 20px;overflow:auto;flex:1;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+.cx-tabs{display:flex;gap:4px;padding:0 18px;background:rgba(0,0,0,.22);border-bottom:1px solid rgba(212,169,74,.22);overflow-x:auto}
+.cx-tab{min-height:44px;padding:0 14px;border:0;border-bottom:2.5px solid transparent;background:transparent;color:#b8ab8b;cursor:pointer;font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:.86rem;font-weight:700;white-space:nowrap;transition:color .14s ease,border-color .14s ease}
+.cx-tab:hover{color:#fff6dc}
+.cx-tab.on{color:#ffd978;border-bottom-color:#ffd978}
+.cx-body{padding:16px 18px 20px;overflow:auto;flex:1;font-family:system-ui,-apple-system,Segoe UI,sans-serif;scroll-padding-bottom:calc(4.5rem + env(safe-area-inset-bottom,0px))}
 .cx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
 .cx-pkg-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .cx-method-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:10px}
@@ -54,7 +62,6 @@ const CSS = `
 .cx-btn:disabled{opacity:.5;cursor:not-allowed}
 .cx-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
 .cx-in,.cx-sel{min-height:52px;padding:0 12px;border-radius:10px;border:1px solid rgba(212,169,74,.45);background:#120a22;color:#f4ead2;font:inherit;min-width:0;flex:1 1 180px}
-.cx-note{font-size:.88rem;color:#d3c8aa;line-height:1.65}
 .cx-err{padding:10px 12px;border-radius:10px;background:rgba(255,70,70,.12);border:1px solid rgba(255,90,90,.5);color:#ffb3b3;margin:10px 0}
 .cx-ok{padding:10px 12px;border-radius:10px;background:rgba(60,200,120,.12);border:1px solid rgba(80,220,140,.5);color:#b5f2cf;margin:10px 0}
 .cx-table{width:100%;border-collapse:collapse;font-size:.82rem}
@@ -71,7 +78,116 @@ const CSS = `
 .cx-quote-card{padding:12px 14px;border-radius:12px;background:rgba(12,7,24,.75);border:1px solid rgba(212,169,74,.35);display:flex;flex-direction:column;gap:6px;margin:10px 0}
 .cx-quote-row{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:.88rem}
 .cx-ramp-box{padding:4px 0}
-@media (max-width:640px){.cx-tab{padding:0 12px;flex:1}.cx-btn{width:100%}.cx-pkg-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.cx-pkg-art-wrap{width:88px;height:88px}.cx-method-grid{grid-template-columns:1fr}.cx-coin-pills{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.cx-pay-layout{display:grid;grid-template-columns:204px minmax(0,1fr);gap:16px;align-items:start;margin:12px 0;padding:14px;border-radius:14px;background:rgba(12,7,24,.72);border:1px solid rgba(212,169,74,.4)}
+.cx-qr-box{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
+.cx-pkg-card.popular{border-color:rgba(255,217,120,.8);background:linear-gradient(180deg,rgba(44,26,82,.95),rgba(18,10,36,.98));box-shadow:0 8px 26px rgba(255,217,120,.16)}
+.cx-pkg-pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.68rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;margin-bottom:6px;background:rgba(255,217,120,.16);color:#ffd978;border:1px solid rgba(255,217,120,.38)}
+.cx-pkg-card.popular .cx-pkg-pill,.cx-pkg-card.on .cx-pkg-pill{background:#ffd978;color:#140b24;border-color:#ffd978}
+.cx-more-toggle{margin:12px auto 4px;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 18px;border-radius:999px;border:1px solid rgba(212,169,74,.38);background:rgba(255,255,255,.04);color:#d3c8aa;font-size:.84rem;font-weight:600;cursor:pointer;transition:border-color .15s ease,color .15s ease}
+.cx-more-toggle:hover{border-color:#ffd978;color:#fff6dc}
+.cx-order-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:14px;background:linear-gradient(135deg,rgba(42,26,74,.92),rgba(20,12,38,.95));border:1px solid rgba(255,217,120,.55);margin-bottom:14px}
+.cx-pkg-cta{margin-top:10px;width:100%;min-height:44px;border-radius:10px;background:linear-gradient(180deg,#ffd978,#c8932c);color:#140b24;font-weight:800;font-size:.9rem;display:flex;align-items:center;justify-content:center;letter-spacing:.02em;box-shadow:0 4px 12px rgba(212,169,74,.25)}
+.cx-pkg-card:hover .cx-pkg-cta{filter:brightness(1.08)}
+.cx-pkg-meta{display:flex;flex-direction:column;align-items:center;gap:4px;width:100%}
+.cx-sc-pill{margin-top:4px;display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:4px 10px;border-radius:999px;background:rgba(16,185,129,.18);border:1px solid rgba(110,231,183,.55);color:#6ee7b7;font-size:.78rem;font-weight:800;letter-spacing:.02em;white-space:nowrap}
+.cx-gc-bonus{margin-top:2px;font-size:.72rem;font-weight:800;color:#ffd978;letter-spacing:.04em;text-transform:uppercase}
+.cx-trust-strip{margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(0,0,0,.28);border:1px solid rgba(212,169,74,.22);display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 14px;font-size:.76rem;color:#c9be9e}
+.cx-trust-badge{display:inline-flex;align-items:center;gap:5px;font-weight:700;color:#e7ddc1}
+.cx-quick-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:8px}
+.cx-quick-btn{min-height:60px;padding:12px 14px;border-radius:14px;border:1px solid rgba(212,169,74,.45);background:linear-gradient(180deg,rgba(34,21,64,.95),rgba(17,10,34,.98));color:#fff6dc;cursor:pointer;display:flex;align-items:center;gap:12px;text-align:left;font:inherit;transition:transform .12s ease,border-color .14s ease,box-shadow .14s ease}
+.cx-quick-btn:hover:not(:disabled){border-color:#ffd978;transform:translateY(-1px);box-shadow:0 6px 18px rgba(255,217,120,.16)}
+.cx-quick-btn:disabled{opacity:.55;cursor:wait}
+.cx-quick-btn.instant{width:100%;background:linear-gradient(135deg,#10b981,#059669);border-color:#6ee7b7;color:#052e1e;font-weight:800;justify-content:center;font-size:1rem;min-height:58px;box-shadow:0 6px 24px rgba(16,185,129,.32)}
+.cx-quick-icon{width:38px;height:38px;flex:0 0 38px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;background:rgba(255,217,120,.12);border:1px solid rgba(255,217,120,.32);color:#ffd978}
+.cx-section-lbl{margin:16px 0 6px;font-size:.78rem;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#c8bc9d}
+.cx-step-heading{margin:0 0 12px;font-size:1.05rem;font-weight:800;color:#fff6dc;text-wrap:balance}
+.cx-note{font-size:.86rem;color:#d3c8aa;line-height:1.55;text-wrap:pretty}
+.cx-guide-btn{min-height:40px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,217,120,.6);background:rgba(255,217,120,.14);color:#ffd978;font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:.78rem;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.cx-guide-btn:hover{background:rgba(255,217,120,.24);color:#fff6dc}
+.cx-stepper{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:0 0 12px}
+.cx-step-seg{display:flex;flex-direction:column;gap:4px}
+.cx-step-bar{height:6px;border-radius:999px;background:rgba(255,255,255,.12);transition:background .2s ease}
+.cx-step-seg.done .cx-step-bar{background:#10b981}
+.cx-step-seg.active .cx-step-bar{background:linear-gradient(90deg,#ffe08a,#f59e0b);box-shadow:0 0 10px rgba(255,217,120,.55)}
+.cx-step-lbl{font-size:.68rem;font-weight:700;color:#8e8268;text-align:center;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cx-step-seg.done .cx-step-lbl{color:#6ee7b7}
+.cx-step-seg.active .cx-step-lbl{color:#ffd978}
+.cx-guide-box{padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(255,217,120,.16),rgba(245,158,11,.08));border:1.5px solid rgba(255,217,120,.72);box-shadow:0 0 22px rgba(255,217,120,.14);margin:0 0 14px}
+.cx-guide-box.done{background:linear-gradient(135deg,rgba(16,185,129,.2),rgba(5,150,105,.1));border-color:rgba(110,231,183,.75);box-shadow:0 0 22px rgba(16,185,129,.18)}
+.cx-guide-badge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:rgba(255,217,120,.2);color:#ffe292;font-size:.7rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;margin-bottom:6px}
+.cx-guide-box.done .cx-guide-badge{background:rgba(16,185,129,.25);color:#6ee7b7}
+.cx-guide-text{margin:0;font-size:.9rem;line-height:1.5;color:#fff6dc;font-weight:500}
+.cx-focus-frame{padding:14px;border-radius:16px;background:rgba(12,7,24,.78);border:1.5px solid rgba(255,217,120,.62);box-shadow:0 0 26px rgba(255,217,120,.12);margin:0 0 14px}
+.cx-selected-tag{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:#10b981;color:#052e1e;font-size:.7rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.cx-btn-glow{background:linear-gradient(180deg,#ffe494,#d19528);color:#140b24;box-shadow:0 6px 26px rgba(255,217,120,.38);font-size:.98rem;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:54px}
+.cx-btn-glow:hover:not(:disabled){filter:brightness(1.06);transform:translateY(-1px)}
+.cx-sticky-cta{margin-top:16px;padding-top:12px;border-top:1px solid rgba(212,169,74,.25);display:flex;flex-direction:column;gap:8px}
+.cx-link-back{background:transparent;border:0;padding:6px 4px;color:#d3c8aa;font-size:.82rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.cx-link-back:hover{color:#ffd978}
+.cx-review-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:.9rem}
+.cx-review-row:last-child{border-bottom:0;padding-bottom:0}
+.cx-review-total{font-size:1.15rem;font-weight:800;color:#ffd978}
+.cx-table-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px;border:1px solid rgba(212,169,74,.2)}
+.cx-table-wrap .cx-table{min-width:520px}
+.cx-express-shell{margin-bottom:10px}
+.cx-express-box,.cx-saved-box{padding:12px 14px;border-radius:14px;background:linear-gradient(160deg,rgba(36,22,68,.92),rgba(14,8,28,.96));border:1px solid rgba(255,217,120,.45);margin-bottom:10px}
+.cx-express-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.cx-express-title{display:inline-flex;align-items:center;gap:6px;font-size:.8rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#ffd978}
+.cx-express-tag{display:inline-flex;align-items:center;gap:4px;font-size:.72rem;font-weight:700;color:#6ee7b7;background:rgba(16,185,129,.14);border:1px solid rgba(110,231,183,.4);padding:2px 8px;border-radius:999px}
+.cx-express-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.cx-express-grid.single{grid-template-columns:1fr}
+.cx-express-btn{min-height:52px;padding:0 16px;border-radius:12px;border:1px solid rgba(255,255,255,.22);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:.96rem;font-weight:800;letter-spacing:.01em;transition:transform .12s ease,filter .14s ease,box-shadow .14s ease}
+.cx-express-btn:hover:not(:disabled){transform:translateY(-1px);filter:brightness(1.08);box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.cx-express-btn:disabled{opacity:.55;cursor:wait}
+.cx-express-btn.apple{background:#050507;color:#ffffff;border-color:rgba(255,255,255,.32)}
+.cx-express-btn.google{background:#1b1d24;color:#ffffff;border-color:rgba(255,255,255,.26)}
+.cx-express-price{margin-left:auto;font-size:.82rem;font-weight:700;opacity:.85;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.12)}
+.cx-nmi-wallet-slot{min-height:52px;display:flex;align-items:center;justify-content:center}
+.cx-saved-list{display:flex;flex-direction:column;gap:8px}
+.cx-saved-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(212,169,74,.32);flex-wrap:wrap}
+.cx-saved-row.default{border-color:#ffd978;background:rgba(255,217,120,.08)}
+.cx-saved-left{display:flex;align-items:center;gap:10px;min-width:0}
+.cx-brand-pill{padding:4px 8px;border-radius:7px;font-size:.68rem;font-weight:900;letter-spacing:.06em;background:rgba(255,255,255,.12);color:#fff6dc;border:1px solid rgba(255,255,255,.22)}
+.cx-brand-pill.visa{background:#1434cb;border-color:#5b7cff;color:#fff}
+.cx-brand-pill.mastercard{background:#b91c1c;border-color:#f59e0b;color:#fff}
+.cx-brand-pill.amex{background:#0284c7;border-color:#7dd3fc;color:#fff}
+.cx-brand-pill.discover{background:#c2410c;border-color:#fdba74;color:#fff}
+.cx-brand-badges{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;vertical-align:middle}
+.cx-card-logo{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 6px;border-radius:4px;font-weight:900;line-height:1;flex-shrink:0}
+.cx-card-logo.visa{background:#ffffff;color:#1434cb;border:1px solid rgba(20,52,203,.35);font-style:italic;font-size:.66rem;letter-spacing:.04em;box-shadow:0 1px 3px rgba(0,0,0,.35)}
+.cx-card-logo.mc{background:#18181b;border:1px solid rgba(255,255,255,.22);padding:0 5px;box-shadow:0 1px 3px rgba(0,0,0,.35)}
+.cx-card-logo.crypto{background:linear-gradient(135deg,#f7931a 0%,#627eea 55%,#2775ca 100%);color:#ffffff;border:1px solid rgba(255,255,255,.3);font-size:.62rem;letter-spacing:.05em;gap:3px;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.cx-saved-meta{display:flex;flex-direction:column;gap:2px}
+.cx-saved-num{font-size:.9rem;font-weight:800;color:#fff6dc;display:flex;align-items:center;gap:6px}
+.cx-saved-exp{font-size:.74rem;color:#c9be9e}
+.cx-default-pill{font-size:.62rem;font-weight:800;padding:2px 6px;border-radius:999px;background:#ffd978;color:#140b24}
+.cx-saved-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
+.cx-saved-pay-btn{min-height:44px;padding:0 14px;font-size:.84rem;display:inline-flex;align-items:center;gap:5px}
+.cx-icon-mini{min-width:40px;min-height:40px;border-radius:10px;border:1px solid rgba(212,169,74,.34);background:rgba(255,255,255,.06);color:#e7ddc1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.cx-icon-mini:hover:not(:disabled){border-color:#ffd978;color:#ffd978}
+.cx-icon-mini.danger:hover:not(:disabled){border-color:#f87171;color:#fca5a5}
+.cx-nmi-form{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.cx-nmi-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.cx-nmi-lbl{font-size:.74rem;font-weight:700;color:#d3c8aa}
+.cx-nmi-iframe-slot{min-height:46px;border-radius:10px;overflow:hidden;background:rgba(11,6,22,.82)}
+.cx-nmi-iframe-slot iframe{width:100% !important;height:46px !important;border:0 !important}
+.cx-nmi-split{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.cx-nmi-field-err{font-size:.72rem;color:#fca5a5}
+.cx-save-check{display:flex;align-items:flex-start;gap:8px;font-size:.8rem;color:#e7ddc1;cursor:pointer;margin-top:4px;line-height:1.4}
+.cx-save-check input{width:18px;height:18px;margin-top:2px;accent-color:#ffd978;flex-shrink:0}
+.cx-nmi-trust{display:flex;align-items:center;justify-content:center;gap:6px;font-size:.72rem;color:#b8ab8b;margin-top:2px}
+.cx-express-divider{display:flex;align-items:center;gap:10px;margin:14px 0 8px;color:#9e9278;font-size:.74rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+.cx-express-divider::before,.cx-express-divider::after{content:'';flex:1;height:1px;background:rgba(212,169,74,.24)}
+.cx-welcome-hero{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 16px;border-radius:16px;border:1.5px solid #ffd978;background:linear-gradient(135deg,rgba(62,34,110,.96),rgba(24,13,48,.98) 65%,rgba(212,169,74,.22));box-shadow:0 10px 30px rgba(255,217,120,.22);margin-bottom:14px;cursor:pointer;width:100%;text-align:left;color:inherit;font:inherit;transition:transform .14s ease,box-shadow .14s ease}
+.cx-welcome-hero:hover{transform:translateY(-1px);box-shadow:0 14px 36px rgba(255,217,120,.3)}
+.cx-welcome-strike{text-decoration:line-through;opacity:.6;font-size:.82rem;font-weight:600;margin-right:6px}
+.cx-recovery-card{padding:12px 14px;border-radius:14px;background:linear-gradient(155deg,rgba(16,185,129,.16),rgba(11,26,24,.94));border:1.5px solid rgba(110,231,183,.65);box-shadow:0 0 24px rgba(16,185,129,.16);margin:10px 0 12px}
+.cx-recovery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-top:10px}
+.cx-recovery-btn{min-height:48px;padding:8px 12px;border-radius:11px;border:1px solid rgba(110,231,183,.55);background:rgba(16,185,129,.16);color:#ecfdf5;font-weight:800;font-size:.82rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:transform .12s ease,background .14s ease}
+.cx-recovery-btn:hover:not(:disabled){background:rgba(16,185,129,.28);transform:translateY(-1px)}
+.cx-order-pill-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:14px;background:linear-gradient(135deg,rgba(42,26,74,.92),rgba(18,10,36,.96));border:1px solid rgba(255,217,120,.55);margin-bottom:12px}
+@media (max-width:640px){.cx-head{padding:10px 12px;gap:6px}.cx-title{font-size:.88rem;letter-spacing:.04em;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cx-guide-btn{padding:0 9px;font-size:.74rem;min-height:40px}.cx-x{min-width:40px;min-height:40px}.cx-tab{padding:0 10px;font-size:.8rem}.cx-btn{width:100%}.cx-pkg-grid{grid-template-columns:1fr;gap:10px}.cx-pkg-card{flex-direction:row;align-items:center;text-align:left;gap:12px;padding:12px}.cx-pkg-art-wrap{width:64px;height:64px;margin:0;flex-shrink:0;border-radius:12px}.cx-pkg-meta{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:3px}.cx-price{font-size:1.2rem}.cx-gc-line{font-size:.84rem}.cx-pkg-title{font-size:.92rem;margin-bottom:0}.cx-sc-pill{font-size:.76rem;white-space:normal}.cx-quick-grid{grid-template-columns:1fr}.cx-method-grid{grid-template-columns:1fr}.cx-coin-pills{grid-template-columns:repeat(2,minmax(0,1fr))}.cx-pay-layout{grid-template-columns:1fr}.cx-qr-box{margin:0 auto}.cx-step-lbl{font-size:.62rem}.cx-express-grid{grid-template-columns:1fr}.cx-nmi-split{grid-template-columns:1fr 1fr}.cx-saved-pay-btn{width:auto}}
+@media (pointer:coarse){.cx-tab,.cx-pkg-cta,.cx-quick-btn,.cx-more-toggle,.cx-express-btn,.cx-saved-pay-btn{min-height:48px}}
 `;
 
 const CRYPTO_ICON_MAP = {
@@ -108,7 +224,7 @@ const singleWordPackageTitle = (pkg) => {
 const resolvePackageImage = (pkg) => {
   if (pkg?.image) return pkg.image;
   const price = Number(pkg?.priceUsd || 0);
-  if (price >= 99) return '/assets/store/pkg_coins_hoard.jpg';
+  if (price >= 49) return '/assets/store/pkg_coins_hoard.jpg';
   if (price >= 19) return '/assets/store/pkg_coins_pile.jpg';
   return '/assets/store/pkg_coins_stack.jpg';
 };
@@ -139,10 +255,66 @@ export default function CashierModal({
   const [dailyReward, setDailyReward] = useState({ gc: 2000, sc: 1 });
   const [booting, setBooting] = useState(true);
   const [msg, setMsg] = useState({ type: '', text: '' });
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [checkoutFocused, setCheckoutFocused] = useState(false);
   const flash = useCallback((type, text) => setMsg({ type, text }), []);
   const onBalanceSyncRef = useRef(onBalanceSync);
   onBalanceSyncRef.current = onBalanceSync;
   const refreshInFlightRef = useRef(null);
+  const dialogRef = useRef(null);
+  const bodyRef = useRef(null);
+  const titleId = useId();
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const scrollBodyTop = useCallback(() => {
+    bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  // Native <dialog> modal lifecycle + Safari fallback for closedby="any" light-dismiss
+  useEffect(() => {
+    const dlg = dialogRef.current;
+    if (!dlg) return;
+    if (isOpen) {
+      if (!dlg.open) {
+        try { dlg.showModal(); } catch { /* already open */ }
+      }
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    const dlg = dialogRef.current;
+    if (!dlg) return;
+    const handleClose = () => {
+      dlg.returnValue = '';
+      onCloseRef.current?.();
+    };
+    dlg.addEventListener('close', handleClose);
+
+    // Fallback light-dismiss when native <dialog closedby="any"> is unsupported (Safari)
+    let cleanupFallback = null;
+    if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e) => {
+        const r = dlg.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      const onDown = (e) => { pressedOutside = outside(e); };
+      const onUp = (e) => { if (pressedOutside && outside(e) && dlg.open) dlg.close(); pressedOutside = false; };
+      dlg.addEventListener('pointerdown', onDown);
+      dlg.addEventListener('pointerup', onUp);
+      cleanupFallback = () => {
+        dlg.removeEventListener('pointerdown', onDown);
+        dlg.removeEventListener('pointerup', onUp);
+      };
+    }
+    return () => {
+      dlg.removeEventListener('close', handleClose);
+      cleanupFallback?.();
+    };
+  }, [isOpen]);
 
   const refresh = useCallback(async () => {
     if (!api.hasSession()) {
@@ -223,50 +395,79 @@ export default function CashierModal({
   if (!isOpen) return null;
 
   const tabs = canRedeemTab
-    ? [['store', 'Buy Gold Coins'], ['wallet', 'My Wallet'], ['redeem', 'Redeem SC'], ['history', 'History'], ['account', 'Account']]
-    : [['store', 'Buy Gold Coins'], ['wallet', 'My Wallet'], ['history', 'History'], ['account', 'Account']];
+    ? [['store', 'Buy Coins'], ['wallet', 'Wallet'], ['redeem', 'Redeem'], ['history', 'History'], ['account', 'Account']]
+    : [['store', 'Buy Coins'], ['wallet', 'Wallet'], ['history', 'History'], ['account', 'Account']];
 
   return (
-    <div className="cx-overlay" role="dialog" aria-modal="true" aria-label={entertainmentOnly ? 'Gold Coins Store' : 'Cashier'} onClick={(e) => e.target === e.currentTarget && onClose?.()}>
+    <dialog
+      ref={dialogRef}
+      className="cx-dialog"
+      closedby="any"
+      aria-labelledby={titleId}
+    >
       <style>{CSS}</style>
       <div className="cx-panel">
         <div className="cx-head">
-          <div className="cx-title">
-            <Wallet size={20} /> {entertainmentOnly ? 'GOLD COINS STORE' : 'CASHIER & REDEMPTION CENTER'}
-          </div>
+          <h1 id={titleId} className="cx-title">
+            <Wallet size={20} aria-hidden="true" /> BUY GOLD COINS
+          </h1>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            {user && (
-              <button className="cx-btn sec" style={{ minHeight: 52 }} onClick={async () => { await api.logout(); setUser(null); setBalance(null); onBalanceSyncRef.current?.(null); }} title="Sign out"><LogOut size={16} /></button>
+            <button
+              type="button"
+              className="cx-guide-btn"
+              onClick={() => setGuideOpen(true)}
+              aria-label="Open How to Buy Coins Guide"
+            >
+              <BookOpen size={15} aria-hidden="true" />
+              <span>Guide</span>
+            </button>
+            {user && !checkoutFocused && (
+              <button
+                type="button"
+                className="cx-x"
+                onClick={async () => { await api.logout(); setUser(null); setBalance(null); onBalanceSyncRef.current?.(null); }}
+                aria-label="Sign out"
+                title="Sign out"
+              >
+                <LogOut size={18} aria-hidden="true" />
+              </button>
             )}
-            <button className="cx-x" onClick={onClose} aria-label="Close"><X size={22} /></button>
+            <button type="button" className="cx-x" onClick={() => dialogRef.current?.close() ?? onClose?.()} aria-label="Close">
+              <X size={20} aria-hidden="true" />
+            </button>
           </div>
         </div>
 
         {user && balance && (
           <div className="cx-wallet">
-            <span className="cx-chip">Account: <b>{user.email}</b></span>
             <span className="cx-chip">GC: <b>{balance.gc.toLocaleString()}</b></span>
-            {cryptoWallet?.enabled && (
-              <span className="cx-chip">Crypto Wallet: <b>${Number(cryptoWallet.totalUsd || 0).toFixed(2)}</b></span>
-            )}
             {!entertainmentOnly && (
-              <>
-                <span className="cx-chip">SC: <b>{fmtSc(balance.sc)}</b></span>
-                <span className="cx-chip">Redeemable SC: <b>{fmtSc(balance.scRedeemable)}</b></span>
-                {balance.scOnHold > 0 && <span className="cx-chip">On hold: <b>{fmtSc(balance.scOnHold)}</b></span>}
-                <span className="cx-chip">Identity: <b>{user.kycStatus}</b></span>
-              </>
+              <span className="cx-chip">SC: <b style={{ color: '#6ee7b7' }}>{fmtSc(balance.sc)}</b></span>
+            )}
+            {cryptoWallet?.enabled && Number(cryptoWallet.totalUsd || 0) > 0 && (
+              <span className="cx-chip">Wallet: <b style={{ color: '#6ee7b7' }}>${Number(cryptoWallet.totalUsd).toFixed(2)} ready</b></span>
             )}
           </div>
         )}
 
-        <div className="cx-tabs">
-          {tabs.map(([k, label]) => (
-            <button key={k} className={`cx-tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setMsg({ type: '', text: '' }); }}>{label}</button>
-          ))}
-        </div>
+        {!checkoutFocused && (
+          <div className="cx-tabs" role="tablist">
+            {tabs.map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={tab === k}
+                className={`cx-tab ${tab === k ? 'on' : ''}`}
+                onClick={() => { setTab(k); setMsg({ type: '', text: '' }); scrollBodyTop(); }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
 
-        <div className="cx-body">
+        <div className="cx-body" ref={bodyRef}>
           {msg.text && <div className={msg.type === 'ok' ? 'cx-ok' : 'cx-err'}>{msg.text}</div>}
           {booting ? <p>Loading…</p> : !user ? (
             <AuthPanel onAuthed={async () => { await refresh(); }} flash={flash} entertainmentOnly={entertainmentOnly} blockedStates={blockedStates} />
@@ -284,9 +485,12 @@ export default function CashierModal({
               initialIntentId={initialIntentId}
               onPurchaseSuccess={onPurchaseSuccess}
               onWalletUpdated={setCryptoWallet}
+              onCheckoutFocusChange={setCheckoutFocused}
+              scrollBodyTop={scrollBodyTop}
+              onCloseModal={() => dialogRef.current?.close() ?? onClose?.()}
             />
           ) : tab === 'wallet' ? (
-            <MyWalletPanel user={user} flash={flash} onWalletUpdated={setCryptoWallet} />
+            <MyWalletPanel user={user} flash={flash} onWalletUpdated={setCryptoWallet} onGoToStore={() => setTab('store')} />
           ) : tab === 'redeem' && canRedeemTab ? (
             <RedeemPanel user={user} balance={balance} flash={flash} refresh={refresh} onOpenWallet={() => setTab('wallet')} />
           ) : tab === 'history' ? (
@@ -310,7 +514,16 @@ export default function CashierModal({
           </Readable>
         </div>
       </div>
-    </div>
+      <CoinBuyingGuideModal
+        isOpen={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        onStartBuying={() => {
+          setGuideOpen(false);
+          setTab('store');
+          scrollBodyTop();
+        }}
+      />
+    </dialog>
   );
 }
 
@@ -460,6 +673,24 @@ function AuthPanel({ onAuthed, flash, entertainmentOnly, blockedStates = DEFAULT
   );
 }
 
+function CheckoutProgress({ currentStep, completed = false }) {
+  const labels = ['1. Pick Pack', '2. Express Checkout', '3. Delivered'];
+  return (
+    <div className="cx-stepper" aria-label={completed ? 'Checkout complete' : `Checkout step ${currentStep} of 3`}>
+      {labels.map((lbl, idx) => {
+        const stepNum = idx + 1;
+        const state = completed || stepNum < currentStep ? 'done' : stepNum === currentStep ? 'active' : '';
+        return (
+          <div key={lbl} className={`cx-step-seg ${state}`}>
+            <div className="cx-step-bar" />
+            <span className="cx-step-lbl">{lbl}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function StorePanel({
   user,
   flash,
@@ -473,35 +704,71 @@ function StorePanel({
   initialIntentId,
   onPurchaseSuccess,
   onWalletUpdated,
+  onCheckoutFocusChange,
+  scrollBodyTop,
+  onCloseModal,
 }) {
   const [packages, setPackages] = useState(() => (Array.isArray(initialPackages) ? initialPackages : []));
-  const [methods, setMethods] = useState({ providers: [], crypto: [] });
+  const [firstPurchaseOffer, setFirstPurchaseOffer] = useState(null);
+  const [declineRecovery, setDeclineRecovery] = useState(null); // { reason } when card/payment declines
+  const [methods, setMethods] = useState({ providers: [], crypto: [], expressCheckout: null });
+  const [savedCards, setSavedCards] = useState([]);
   const [wallet, setWallet] = useState(null);
   const [rampOpts, setRampOpts] = useState(null);
   const [selectedCoin, setSelectedCoin] = useState('usdc_base');
   const [coinQuote, setCoinQuote] = useState(null);
-  const [autoBuyScreen, setAutoBuyScreen] = useState(null); // { asset, shortfallUsd, recommendedUsd, pkg }
+  const [autoBuyScreen, setAutoBuyScreen] = useState(null); // { asset, shortfallUsd, recommendedUsd, pkg, order, paymentMethod }
   const [sel, setSel] = useState(null);
+  // Cohesive 2-stage embedded checkout flow:
+  // 1 = Coin Store Grid (+ First-Purchase Offer) | 2 = Unified 1-Screen Express Checkout | 3 = Active Payment / Delivered
+  const [step, setStep] = useState(() => (initialPackage?.id ? 2 : 1));
+  const [selectedChoice, setSelectedChoice] = useState(null); // { kind: 'wallet' | 'moonpay' | 'direct', id, label, sub, chargeUsd, option? }
+  const [completedPayment, setCompletedPayment] = useState(null);
+  const [showAllPackages, setShowAllPackages] = useState(false);
+  const [showMoreCrypto, setShowMoreCrypto] = useState(false);
   const [method, setMethod] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState('');
   const [needsStateChange, setNeedsStateChange] = useState(false);
   const [newState, setNewState] = useState('');
   const [stateSaving, setStateSaving] = useState(false);
   const [active, setActive] = useState(null); // { intent, clientAction }
   const [status, setStatus] = useState(null);
+  const [providerStatus, setProviderStatus] = useState(null);
+  const [syncing, setSyncing] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
   const [nowTs, setNowTs] = useState(() => Date.now());
   const poll = useRef(null);
+  const pollCountRef = useRef(0);
   const creditedRef = useRef(new Set());
+
+  // Notify CashierModal to hide competing tabs whenever the player is past Step 1
+  const inFocusedCheckout = Boolean(completedPayment || active || autoBuyScreen || step > 1);
+  useEffect(() => {
+    onCheckoutFocusChange?.(inFocusedCheckout);
+    return () => onCheckoutFocusChange?.(false);
+  }, [inFocusedCheckout, onCheckoutFocusChange]);
+
+  // Auto-scroll to top on every single checkout page transition
+  useEffect(() => {
+    scrollBodyTop?.();
+  }, [step, active, autoBuyScreen, completedPayment, scrollBodyTop]);
 
   const handleSucceeded = useCallback((payment) => {
     if (!payment || creditedRef.current.has(payment.id)) return;
     creditedRef.current.add(payment.id);
     const creditedSc = Number(payment.sc || 0);
-    flash(
-      'ok',
-      `Payment verified — ${Number(payment.gc || 0).toLocaleString()} Gold Coins have been credited${creditedSc > 0 ? `, along with ${fmtSc(creditedSc)} promotional SC to your cashier wallet` : ''}.`
-    );
+    setCompletedPayment({
+      id: payment.id,
+      gc: Number(payment.gc || 0),
+      sc: creditedSc,
+      amountUsd: Number(payment.amountUsd || 0),
+    });
+    setFirstPurchaseOffer((cur) => (cur ? { ...cur, eligible: false } : cur));
+    setDeclineRecovery(null);
+    setActive(null);
+    setAutoBuyScreen(null);
+    flash('', '');
     refresh();
     onPurchaseSuccess?.({
       goldCoins: payment.gc,
@@ -510,10 +777,40 @@ function StorePanel({
       packageId: payment.packageId,
       intentId: payment.id,
     });
-  }, [entertainmentOnly, flash, onPurchaseSuccess, refresh]);
+  }, [flash, onPurchaseSuccess, refresh]);
 
-  const pollNow = useCallback(async (id) => {
+  const syncPaymentStatus = useCallback(async (id, { manual = false } = {}) => {
+    if (!id) return;
+    if (manual) setSyncing(true);
     try {
+      const d = await api.syncPayment(id);
+      if (d?.providerStatus) setProviderStatus(d.providerStatus);
+      if (d?.intent) {
+        setStatus(d.intent);
+        if (['succeeded', 'failed', 'expired', 'refunded', 'disputed', 'review'].includes(d.intent.status)) {
+          clearInterval(poll.current);
+          if (d.intent.status === 'succeeded') handleSucceeded(d.intent);
+        } else if (manual) {
+          const niceStatus = d.providerStatus
+            ? `Current network status: ${String(d.providerStatus).replace(/_/g, ' ')}. Coins credit automatically as soon as confirmation completes.`
+            : 'Still waiting for verified payment confirmation. Coins credit automatically once confirmed.';
+          flash('ok', niceStatus);
+        }
+      }
+    } catch (e) {
+      if (manual) flash('err', errText(e));
+    } finally {
+      if (manual) setSyncing(false);
+    }
+  }, [flash, handleSucceeded]);
+
+  const pollNow = useCallback(async (id, provider = null) => {
+    try {
+      pollCountRef.current += 1;
+      if (provider === 'nowpayments' && pollCountRef.current % 3 === 0) {
+        await syncPaymentStatus(id, { manual: false });
+        return;
+      }
       const d = await api.payment(id);
       setStatus(d.payment);
       if (['succeeded', 'failed', 'expired', 'refunded', 'disputed', 'review'].includes(d.payment.status)) {
@@ -521,24 +818,27 @@ function StorePanel({
         if (d.payment.status === 'succeeded') handleSucceeded(d.payment);
       }
     } catch { /* transient */ }
-  }, [handleSucceeded]);
+  }, [handleSucceeded, syncPaymentStatus]);
 
-  const startPolling = useCallback((id, intervalMs = 6000) => {
+  const startPolling = useCallback((id, intervalMs = 6000, provider = null) => {
     clearInterval(poll.current);
-    poll.current = setInterval(() => { pollNow(id); }, intervalMs);
+    pollCountRef.current = 0;
+    poll.current = setInterval(() => { pollNow(id, provider); }, intervalMs);
   }, [pollNow]);
 
   useEffect(() => {
     if (Array.isArray(initialPackages) && initialPackages.length > 0) {
       setPackages(initialPackages);
-    } else {
-      api.packages()
-        .then((d) => {
-          setPackages(d.packages || []);
-          if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
-        })
-        .catch((e) => flash('err', errText(e)));
     }
+    api.packages()
+      .then((d) => {
+        if (Array.isArray(d.packages) && d.packages.length > 0) setPackages(d.packages);
+        if (d.firstPurchaseOffer) setFirstPurchaseOffer(d.firstPurchaseOffer);
+        if (typeof d.entertainmentOnly === 'boolean') setEntertainmentOnly(d.entertainmentOnly);
+      })
+      .catch((e) => {
+        if (!Array.isArray(initialPackages) || initialPackages.length === 0) flash('err', errText(e));
+      });
     api.methods()
       .then((d) => {
         setMethods(d);
@@ -548,11 +848,24 @@ function StorePanel({
     Promise.all([
       api.cryptoWallet().catch(() => ({ wallet: null })),
       api.onRampOptions().catch(() => ({ options: null })),
-    ]).then(([w, r]) => {
-      if (w?.wallet) {
-        setWallet(w.wallet);
-        onWalletUpdated?.(w.wallet);
-        if (w.wallet.preferredAsset) setSelectedCoin(w.wallet.preferredAsset);
+      api.onRampOrders().catch(() => ({ orders: [] })),
+      api.savedCards().catch(() => ({ cards: [] })),
+    ]).then(async ([w, r, onr, sc]) => {
+      if (Array.isArray(sc?.cards)) setSavedCards(sc.cards);
+      let walletData = w?.wallet || null;
+      const pendingMp = (onr?.orders || []).filter((o) => o.provider === 'moonpay' && o.status !== 'completed' && o.status !== 'failed').slice(0, 3);
+      if (pendingMp.length > 0) {
+        const results = await Promise.all(pendingMp.map((o) => api.syncOnRampOrder(o.id).catch(() => null)));
+        if (results.some((s) => s?.order?.status === 'completed')) {
+          const w2 = await api.cryptoWallet().catch(() => null);
+          if (w2?.wallet) walletData = w2.wallet;
+          flash('ok', 'MoonPay funds arrived in your Casino Wallet! Select Casino Wallet below to finish getting your coins.');
+        }
+      }
+      if (walletData) {
+        setWallet(walletData);
+        onWalletUpdated?.(walletData);
+        if (walletData.preferredAsset) setSelectedCoin(walletData.preferredAsset);
       }
       if (r?.options) setRampOpts(r.options);
     });
@@ -566,11 +879,18 @@ function StorePanel({
   }, [initialPackages]);
 
   useEffect(() => {
-    if (!initialPackage?.id || packages.length === 0) return;
-    const match =
-      packages.find((p) => p.id === initialPackage.id) ||
-      packages.find((p) => Math.round(Number(p.priceUsd) * 100) === Math.round(Number(initialPackage.priceUsd) * 100));
-    if (match) setSel(match);
+    if (packages.length === 0) return;
+    if (initialPackage?.id) {
+      const match =
+        packages.find((p) => p.id === initialPackage.id) ||
+        packages.find((p) => Math.round(Number(p.priceUsd) * 100) === Math.round(Number(initialPackage.priceUsd) * 100));
+      if (match) {
+        setSel(match);
+        setStep(2);
+        return;
+      }
+    }
+    setSel((cur) => cur || packages.find((p) => p.id === 'pkg_silver') || packages[0]);
   }, [initialPackage, packages]);
 
   useEffect(() => {
@@ -584,7 +904,7 @@ function StorePanel({
         if (d.payment.status === 'succeeded') {
           handleSucceeded(d.payment);
         } else if (d.payment.status === 'pending') {
-          startPolling(d.payment.id, 6000);
+          startPolling(d.payment.id, 6000, d.payment.provider);
         }
       })
       .catch((e) => { if (alive) flash('err', errText(e)); });
@@ -608,7 +928,7 @@ function StorePanel({
     let hasDirectCashApp = false;
     let hasNowPaymentsBtc = false;
     for (const p of methods.providers || []) {
-      if (p.provider === 'crypto' || p.provider === 'square' || p.provider === 'stripe') continue;
+      if (p.provider === 'crypto' || p.provider === 'square' || p.provider === 'stripe' || p.provider === 'nmi') continue;
       for (const m of p.methods) {
         const meta = p.methodMeta?.[m];
         if (p.provider === 'nowpayments' && m === 'btc') hasNowPaymentsBtc = true;
@@ -618,8 +938,12 @@ function StorePanel({
             : p.label;
         const subtitle =
           p.provider === 'nowpayments'
-            ? (m === 'btc' ? 'Bitcoin (Works with Cash App BTC) · Instant' : `${meta?.networkLabel || 'Crypto'} · Instant`)
-            : 'Instant Checkout';
+            ? m === 'btc'
+              ? 'Bitcoin (Cash App / BTC Wallet)'
+              : ['usdcbase', 'sol', 'usdttrc20', 'usdtmatic'].includes(m)
+              ? `${meta?.networkLabel || 'Crypto'} · Exact price`
+              : `${meta?.networkLabel || 'Crypto'} · Instant`
+            : 'Exact price · Instant Checkout';
         const icon = resolveMethodIcon(p.provider, m, meta?.icon);
         out.push({ key: `${p.provider}:${m}`, provider: p.provider, method: m, label, subtitle, icon });
       }
@@ -631,7 +955,7 @@ function StorePanel({
         method: 'btc',
         cashAppGuide: true,
         label: 'Cash App (via Bitcoin)',
-        subtitle: 'Send from Cash App USD or BTC balance · Instant',
+        subtitle: 'Send exact price from Cash App · Instant',
         icon: '/assets/crypto/cashapp.svg',
       });
     }
@@ -654,28 +978,40 @@ function StorePanel({
   }, [methods]);
 
   useEffect(() => {
-    if (!method && options.length === 1) {
-      setMethod(options[0].key);
-    }
-  }, [method, options]);
+    if (options.length === 0) return;
+    if (method && options.some((o) => o.key === method)) return;
+    const isSmallPack = Number(sel?.priceUsd || 0) > 0 && Number(sel?.priceUsd || 0) < 10;
+    const preferred =
+      (isSmallPack && (options.find((o) => o.key === 'nowpayments:usdcbase') || options.find((o) => o.key === 'nowpayments:sol'))) ||
+      options.find((o) => o.key === 'cashapp_btc:btc') ||
+      options.find((o) => o.key === 'nowpayments:usdcbase') ||
+      options[0];
+    if (preferred) setMethod(preferred.key);
+  }, [method, options, sel?.priceUsd]);
 
-  const confirm = async () => {
-    const o = options.find((x) => x.key === method);
+  const confirm = async (overrideOption = null) => {
+    const o = overrideOption?.provider ? overrideOption : options.find((x) => x.key === method);
     if (!sel || !o) return;
+    if (overrideOption?.key) setMethod(overrideOption.key);
     setBusy(true);
+    setBusyAction(o.key);
     try {
       const d = await api.createPayment({ packageId: sel.id, provider: o.provider, method: o.method, network: o.network, token: o.token });
       setActive(d);
       setStatus(d.intent);
+      setProviderStatus(d.clientAction?.status || null);
       setNeedsStateChange(false);
-      startPolling(d.intent.id, 6000);
+      startPolling(d.intent.id, 6000, o.provider);
       flash('', '');
     } catch (e) {
       if (e instanceof ApiError && e.code === 'RESTRICTED_JURISDICTION') {
         setNeedsStateChange(true);
       }
       flash('err', errText(e));
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+      setBusyAction('');
+    }
   };
 
   const userStateBlocked = Boolean(user?.state && blockedStates.includes(String(user.state).toUpperCase()));
@@ -703,52 +1039,169 @@ function StorePanel({
     }
   };
 
-  // Refresh coin quote whenever the player picks a package or coin.
-  const refreshWalletQuote = useCallback(async (pkgObj, coinId, { autoOpenIfShort = false } = {}) => {
+  const refreshWalletQuote = useCallback(async (pkgObj, coinId) => {
     if (!pkgObj || !wallet?.enabled) return null;
     try {
       const d = await api.quoteWalletCheckout({ packageId: pkgObj.id, asset: coinId });
       setCoinQuote(d.quote);
-      if (autoOpenIfShort && d.quote?.needsTopUp && rampOpts?.onRampEnabled) {
-        setAutoBuyScreen({
-          asset: coinId,
-          shortfallUsd: d.quote.shortfallUsd,
-          recommendedUsd: d.quote.recommendedTopUpUsd,
-          pkg: pkgObj,
-        });
-      }
       return d.quote;
     } catch {
       setCoinQuote(null);
       return null;
     }
-  }, [wallet?.enabled, rampOpts?.onRampEnabled]);
+  }, [wallet?.enabled]);
 
   useEffect(() => {
     if (sel && wallet?.enabled) {
-      refreshWalletQuote(sel, selectedCoin, { autoOpenIfShort: false });
+      refreshWalletQuote(sel, selectedCoin);
     }
   }, [sel, selectedCoin, wallet?.enabled, refreshWalletQuote]);
 
-  const handleSelectPackage = (pkgObj) => {
-    setSel(pkgObj);
-    setAutoBuyScreen(null);
-    if (wallet?.enabled) {
-      refreshWalletQuote(pkgObj, selectedCoin, { autoOpenIfShort: false });
-    }
-  };
+  const featuredPackages = useMemo(() => {
+    const pickIds = ['pkg_starter', 'pkg_silver', 'pkg_gold'];
+    const picked = pickIds.map((id) => packages.find((p) => p.id === id)).filter(Boolean);
+    return picked.length === 3 ? picked : packages.slice(0, 3);
+  }, [packages]);
 
-  const handleSelectCoin = async (coinId) => {
-    setSelectedCoin(coinId);
-    api.setPreferredCoin(coinId).catch(() => {});
-    if (sel && wallet?.enabled) {
-      await refreshWalletQuote(sel, coinId, { autoOpenIfShort: true });
+  const extraPackages = useMemo(() => {
+    const featIds = new Set(featuredPackages.map((p) => p.id));
+    return packages.filter((p) => !featIds.has(p.id));
+  }, [packages, featuredPackages]);
+
+  const visiblePackages = showAllPackages ? packages : featuredPackages;
+
+  const canWalletPay = Boolean(wallet?.enabled && coinQuote?.hasSufficientBalance);
+  const canMoonPay = Boolean(wallet?.enabled && rampOpts?.onRampEnabled);
+  const canDirectPay = options.length > 0;
+
+  // Build unified selectable payment choices for Step 2 so the user picks ONE and clicks Review Order
+  const minMoonPay = Number(rampOpts?.minUsd || 20);
+  const moonPayTargetUsd = sel ? (coinQuote?.recommendedTopUpUsd || Math.max(minMoonPay, Math.ceil(sel.priceUsd))) : minMoonPay;
+  const isUnderCardMin = Boolean(sel && sel.priceUsd < minMoonPay - 0.05);
+  const leftoverUsd = sel ? Math.max(0, moonPayTargetUsd - sel.priceUsd) : 0;
+
+  const paymentChoices = useMemo(() => {
+    if (!sel) return { primary: [], extra: [] };
+    const list = [];
+    if (canWalletPay) {
+      const activeWalletBal = (wallet?.balances || []).find((b) => b.id === selectedCoin);
+      list.push({
+        key: 'wallet:instant',
+        kind: 'wallet',
+        label: 'Casino Wallet Balance (Instant 1-Tap)',
+        sub: `$${Number(activeWalletBal?.usdValue || wallet?.totalUsd || 0).toFixed(2)} ready · Pays exact $${sel.priceUsd.toFixed(2)}`,
+        chargeUsd: sel.priceUsd,
+        extraWalletCredit: 0,
+        badge: 'FASTEST',
+        iconType: 'zap',
+      });
+    }
+
+    const supportedMpMethods = rampOpts?.providers?.[0]?.paymentMethods || ['apple_pay', 'google_pay', 'debit_card', 'bank_ach'];
+    const hasTopExpressBar = Boolean(
+      methods?.expressCheckout?.enabled ||
+      (canMoonPay && (supportedMpMethods.includes('apple_pay') || supportedMpMethods.includes('google_pay')))
+    );
+    const mpCatalog = [
+      { id: 'apple_pay',  label: 'Apple Pay',           subBase: 'Fastest on iPhone',    iconType: 'phone' },
+      { id: 'google_pay', label: 'Google Pay',          subBase: '1-Tap on Android',     iconType: 'phone' },
+      { id: 'debit_card', label: 'Debit / Credit Card', subBase: 'Visa & Mastercard',    iconType: 'card' },
+      { id: 'bank_ach',   label: 'Bank Transfer',       subBase: 'US Bank · Lowest fee', iconType: 'bank' },
+    ].filter((m) => {
+      if (!supportedMpMethods.includes(m.id)) return false;
+      if (hasTopExpressBar && (m.id === 'apple_pay' || m.id === 'google_pay')) return false;
+      return true;
+    });
+
+    const mpChoices = canMoonPay
+      ? mpCatalog.map((m) => ({
+          key: `moonpay:${m.id}`,
+          kind: 'moonpay',
+          paymentMethod: m.id,
+          label: m.label,
+          sub: isUnderCardMin
+            ? `${m.subBase} · $${moonPayTargetUsd.toFixed(2)} min top-up ($${leftoverUsd.toFixed(2)} saved in Wallet)`
+            : `${m.subBase} · $${moonPayTargetUsd.toFixed(2)} via ${rampOpts?.providers?.[0]?.label || 'MoonPay'}`,
+          chargeUsd: moonPayTargetUsd,
+          extraWalletCredit: leftoverUsd,
+          badge: m.id === 'debit_card' ? 'POPULAR' : null,
+          iconType: m.iconType,
+        }))
+      : [];
+
+    const directChoices = canDirectPay
+      ? options.map((o) => ({
+          key: `direct:${o.key}`,
+          kind: 'direct',
+          option: o,
+          label: o.label,
+          sub: `${o.subtitle} · Exact $${sel.priceUsd.toFixed(2)}`,
+          chargeUsd: sel.priceUsd,
+          extraWalletCredit: 0,
+          badge: isUnderCardMin ? 'EXACT PRICE' : null,
+          iconUrl: o.icon,
+        }))
+      : [];
+
+    // Order intelligently: exact-price rails first if under card min, otherwise familiar card/Apple Pay first
+    const ordered = isUnderCardMin
+      ? [...list, ...directChoices.slice(0, 4), ...mpChoices]
+      : [...list, ...mpChoices, ...directChoices.slice(0, 4)];
+
+    const extra = directChoices.slice(4);
+    return { primary: ordered, extra };
+  }, [sel, canWalletPay, canMoonPay, canDirectPay, wallet, selectedCoin, rampOpts, options, isUnderCardMin, moonPayTargetUsd, leftoverUsd, methods?.expressCheckout?.enabled]);
+
+  // Keep a valid default payment choice highlighted when entering Step 2
+  useEffect(() => {
+    const all = [...paymentChoices.primary, ...paymentChoices.extra];
+    if (all.length === 0) {
+      setSelectedChoice(null);
+      return;
+    }
+    setSelectedChoice((cur) => {
+      if (cur && all.some((c) => c.key === cur.key)) {
+        return all.find((c) => c.key === cur.key);
+      }
+      return all[0];
+    });
+  }, [paymentChoices]);
+
+  const launchMoonPay = async (paymentMethod) => {
+    if (!sel || !canMoonPay) return;
+    const assetId = selectedCoin || 'usdc_base';
+    const providerId = rampOpts?.providers?.[0]?.id || 'moonpay';
+    setBusy(true);
+    setBusyAction(`moonpay:${paymentMethod}`);
+    flash('', '');
+    try {
+      const d = await api.createOnRampOrder({
+        asset: assetId,
+        fiatUsdCents: Math.round(moonPayTargetUsd * 100),
+        provider: providerId,
+        paymentMethod,
+        targetPackageId: sel.id,
+      });
+      setAutoBuyScreen({
+        asset: assetId,
+        shortfallUsd: coinQuote?.shortfallUsd || sel.priceUsd,
+        recommendedUsd: moonPayTargetUsd,
+        paymentMethod,
+        order: d.order,
+        pkg: sel,
+      });
+    } catch (e) {
+      flash('err', errText(e));
+    } finally {
+      setBusy(false);
+      setBusyAction('');
     }
   };
 
   const confirmWalletPurchase = async () => {
     if (!sel || !wallet?.enabled) return;
     setBusy(true);
+    setBusyAction('wallet');
     try {
       const res = await api.checkoutWithWallet({ packageId: sel.id, asset: selectedCoin });
       if (res.wallet) {
@@ -756,8 +1209,6 @@ function StorePanel({
         onWalletUpdated?.(res.wallet);
       }
       handleSucceeded(res.intent);
-      setSel(null);
-      setCoinQuote(null);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'INSUFFICIENT_CRYPTO_BALANCE' && e.details?.quote) {
         const q = e.details.quote;
@@ -774,124 +1225,342 @@ function StorePanel({
       }
     } finally {
       setBusy(false);
+      setBusyAction('');
     }
   };
 
-  if (autoBuyScreen && wallet?.enabled) {
+  // Execute checkout for a specific choice (used by both 1-tap checkout CTA and Smart Decline-Recovery backups)
+  const executeChoice = async (choice) => {
+    if (!sel || !choice || busy) return;
+    setSelectedChoice(choice);
+    if (choice.kind === 'wallet') {
+      await confirmWalletPurchase();
+    } else if (choice.kind === 'moonpay') {
+      await launchMoonPay(choice.paymentMethod);
+    } else if (choice.kind === 'direct' && choice.option) {
+      await confirm(choice.option);
+    }
+  };
+
+  const executeConfirmedCheckout = async () => executeChoice(selectedChoice);
+
+  // Instant 1-tap transition from Pack Grid -> Unified 1-Screen Express Checkout
+  const openPackCheckout = (pkgObj) => {
+    if (!pkgObj) return;
+    setSel(pkgObj);
+    setDeclineRecovery(null);
+    setShowMoreCrypto(false);
+    flash('', '');
+    if (wallet?.enabled) refreshWalletQuote(pkgObj, selectedCoin);
+    setStep(2);
+  };
+
+  // High-approval backup rails surfaced automatically if a card or payment declines
+  const recoveryRails = useMemo(() => {
+    const all = [...paymentChoices.primary, ...paymentChoices.extra];
+    const score = (c) => {
+      if (c.kind === 'wallet') return 100;
+      if (c.key === 'moonpay:bank_ach') return 90;
+      if (c.key === 'direct:cashapp_btc:btc') return 85;
+      if (c.key === 'direct:nowpayments:usdcbase' || c.key.includes('usdc')) return 80;
+      if (c.kind === 'direct') return 70;
+      return 0;
+    };
+    return all
+      .filter((c) => score(c) > 0)
+      .sort((a, b) => score(b) - score(a))
+      .slice(0, 3);
+  }, [paymentChoices]);
+
+  const renderChoiceIcon = (c) => {
+    if (c.iconUrl) return <img src={c.iconUrl} alt="" aria-hidden="true" className="cx-coin-icon-sm" />;
+    const IconComp =
+      c.iconType === 'zap' ? Zap :
+      c.iconType === 'phone' ? Smartphone :
+      c.iconType === 'bank' ? Landmark : CreditCard;
+    return <span className="cx-quick-icon" aria-hidden="true"><IconComp size={19} /></span>;
+  };
+
+  // =========================================================================
+  // PAGE 5 (FINAL): COINS DELIVERED CELEBRATION — ONE ACTION: RETURN TO GAME
+  // =========================================================================
+  if (completedPayment) {
     return (
-      <BuyCryptoDrawer
-        assets={wallet.balances || []}
-        options={rampOpts}
-        initialAsset={autoBuyScreen.asset}
-        initialAmountUsd={autoBuyScreen.recommendedUsd}
-        shortfallContext={{
-          packageId: autoBuyScreen.pkg.id,
-          packageTitle: singleWordPackageTitle(autoBuyScreen.pkg),
-          packagePriceUsd: autoBuyScreen.pkg.priceUsd,
-          shortfallUsd: autoBuyScreen.shortfallUsd,
-        }}
-        onBack={() => setAutoBuyScreen(null)}
-        onFunded={async () => {
-          const w = await api.cryptoWallet().catch(() => null);
-          if (w?.wallet) {
-            setWallet(w.wallet);
-            onWalletUpdated?.(w.wallet);
-          }
-          setAutoBuyScreen(null);
-          flash('ok', `Funds received! Tap Confirm Purchase below to finish ${singleWordPackageTitle(autoBuyScreen.pkg)}.`);
-          await refreshWalletQuote(autoBuyScreen.pkg, autoBuyScreen.asset, { autoOpenIfShort: false });
-        }}
-      />
+      <div>
+        <CheckoutProgress currentStep={3} completed />
+        <div className="cx-guide-box done">
+          <div className="cx-guide-badge">ALL DONE · COINS CREDITED</div>
+          <p className="cx-guide-text">
+            Your payment is verified and your new coins have been added to your game balance! Tap the button below to return straight to the slot reels.
+          </p>
+        </div>
+
+        <div className="cx-focus-frame" style={{ textAlign: 'center', borderColor: 'rgba(110,231,183,.75)' }}>
+          <CheckCircle2 size={44} color="#6ee7b7" style={{ marginBottom: 8 }} aria-hidden="true" />
+          <h2 style={{ margin: '0 0 6px', color: '#fff6dc', fontSize: '1.3rem' }}>
+            +{completedPayment.gc.toLocaleString()} Gold Coins Added!
+          </h2>
+          {!scBlocked && completedPayment.sc > 0 && (
+            <div className="cx-sc-pill" style={{ fontSize: '.92rem', padding: '6px 14px', marginBottom: 8 }}>
+              + {fmtSc(completedPayment.sc)} FREE Bonus Sweeps Coins
+            </div>
+          )}
+          <p className="cx-note" style={{ margin: '8px 0 0' }}>
+            Receipt <span className="cx-mono">{completedPayment.id}</span> · Paid ${completedPayment.amountUsd.toFixed(2)}
+          </p>
+        </div>
+
+        <div className="cx-sticky-cta">
+          <button
+            type="button"
+            className="cx-btn cx-btn-glow"
+            style={{ width: '100%' }}
+            onClick={() => {
+              setCompletedPayment(null);
+              setStep(1);
+              onCloseModal?.();
+            }}
+          >
+            <span>Return to Slot Machine &amp; Spin!</span>
+            <ArrowRight size={18} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
     );
   }
 
+  // =========================================================================
+  // PAGE 4A: ON-RAMP / CARD / APPLE PAY COMPLETION
+  // =========================================================================
+  if (autoBuyScreen && wallet?.enabled) {
+    return (
+      <div>
+        <CheckoutProgress currentStep={2} />
+        <BuyCryptoDrawer
+          assets={wallet.balances || []}
+          options={rampOpts}
+          initialAsset={autoBuyScreen.asset}
+          initialAmountUsd={autoBuyScreen.recommendedUsd}
+          initialPaymentMethod={autoBuyScreen.paymentMethod || 'apple_pay'}
+          initialOrder={autoBuyScreen.order || null}
+          shortfallContext={{
+            packageId: autoBuyScreen.pkg.id,
+            packageTitle: singleWordPackageTitle(autoBuyScreen.pkg),
+            packagePriceUsd: autoBuyScreen.pkg.priceUsd,
+            shortfallUsd: autoBuyScreen.shortfallUsd,
+          }}
+          onBack={() => { setAutoBuyScreen(null); setStep(2); }}
+          onFunded={async () => {
+            const w = await api.cryptoWallet().catch(() => null);
+            if (w?.wallet) {
+              setWallet(w.wallet);
+              onWalletUpdated?.(w.wallet);
+            }
+            setAutoBuyScreen(null);
+            await refreshWalletQuote(autoBuyScreen.pkg, autoBuyScreen.asset);
+            setStep(2);
+            flash('ok', `Funds arrived in your Casino Wallet! Tap Pay with Casino Wallet below for instant coin delivery.`);
+          }}
+        />
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // PAGE 4B: DIRECT CRYPTO / CASH APP / SANDBOX PAYMENT COMPLETION
+  // =========================================================================
   if (active) {
     const a = active.clientAction || {};
     const showScLine = !entertainmentOnly && Number(active.intent.sc || 0) > 0;
+    const isPending = ['pending', 'created'].includes(status?.status || 'pending');
+    const isExpiredOrFailed = ['failed', 'expired'].includes(status?.status || '');
     return (
       <div>
-        <h3 style={{ color: '#ffd978' }}>Payment <Status s={status?.status || 'pending'} /></h3>
-        <p className="cx-note">
-          Order {active.intent.id} · ${active.intent.amountUsd.toFixed(2)} · {active.intent.gc.toLocaleString()} GC
-          {showScLine ? ` + ${fmtSc(active.intent.sc)} free promotional SC` : ''}
-        </p>
-        {a.type === 'crypto' && (
-          <Readable label="the payment instructions">
-            <p className="cx-note"><AlertTriangle size={14} /> {a.warning}</p>
-            <div className="cx-row"><span>Network:</span> <b>{a.networkLabel}</b> <span>Token:</span> <b>{a.token}</b></div>
-            <div>Send exactly:</div>
-            <div className="cx-mono">{a.amount} {a.token} <button className="cx-btn sec" style={{ minHeight: 40, marginLeft: 8 }} onClick={() => navigator.clipboard?.writeText(a.amount)}><Copy size={14} /></button></div>
-            <div style={{ marginTop: 8 }}>To address:</div>
-            <div className="cx-mono">{a.payTo} <button className="cx-btn sec" style={{ minHeight: 40, marginLeft: 8 }} onClick={() => navigator.clipboard?.writeText(a.payTo)}><Copy size={14} /></button></div>
-            <p className="cx-note">Token contract: <span className="cx-mono">{a.tokenContract}</span><br />Expires {new Date(a.expiresAt).toLocaleTimeString()} · needs {a.confirmationsRequired} confirmations. Your coins are credited automatically once the payment is verified on-chain — pasting a transaction hash is not required and cannot speed this up.</p>
-          </Readable>
-        )}
-        {a.type === 'nowpayments' && (() => {
-          const expMs = a.expiresAt ? Date.parse(a.expiresAt) : NaN;
-          const secsLeft = Number.isFinite(expMs) ? Math.max(0, Math.floor((expMs - nowTs) / 1000)) : null;
-          const countdown = secsLeft !== null ? `${Math.floor(secsLeft / 60)}:${String(secsLeft % 60).padStart(2, '0')}` : null;
-          return (
-            <Readable label="the cryptocurrency payment instructions">
-              <p className="cx-note"><AlertTriangle size={14} /> {a.warning}</p>
-              <div className="cx-row">
-                <img
-                  src={resolveMethodIcon('nowpayments', a.payCurrency, a.icon)}
-                  alt={a.payCurrencyLabel || String(a.payCurrency || '').toUpperCase()}
-                  className="cx-coin-icon-sm"
-                />
-                <span>Asset:</span> <b>{a.payCurrencyLabel || String(a.payCurrency || '').toUpperCase()}</b>
-                <span>Network:</span> <b>{a.networkLabel}</b>
-                {countdown && status?.status === 'pending' && <span>Expires in: <b>{countdown}</b></span>}
-              </div>
-              <div>Send exactly:</div>
-              <div className="cx-mono">
-                {a.payAmount} {String(a.payCurrency || '').toUpperCase()}
-                <button type="button" className="cx-btn sec" style={{ minHeight: 40, marginLeft: 8 }} onClick={() => copyText(a.payAmount, 'amt')}>
-                  <Copy size={14} /> {copiedKey === 'amt' ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-              <div style={{ marginTop: 8 }}>To payment address:</div>
-              <div className="cx-mono">
-                {a.payAddress}
-                <button type="button" className="cx-btn sec" style={{ minHeight: 40, marginLeft: 8 }} onClick={() => copyText(a.payAddress, 'addr')}>
-                  <Copy size={14} /> {copiedKey === 'addr' ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-              {a.uriScheme && a.payAddress && (
-                <div className="cx-row">
-                  <a className="cx-btn sec" style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none', minHeight: 44 }} href={`${a.uriScheme}:${a.payAddress}?amount=${a.payAmount}`}>
-                    Open in {String(a.payCurrency || '').toUpperCase()} wallet ↗
-                  </a>
+        <CheckoutProgress currentStep={2} />
+        <div className="cx-row" style={{ justifyContent: 'space-between', marginTop: 0 }}>
+          <button
+            type="button"
+            className="cx-link-back"
+            onClick={() => { clearInterval(poll.current); setActive(null); setStatus(null); setProviderStatus(null); setStep(2); }}
+          >
+            <ArrowLeft size={15} /> Change payment method
+          </button>
+          <Status s={status?.status || 'pending'} />
+        </div>
+
+        <div className="cx-guide-box">
+          <div className="cx-guide-badge">STEP 4 OF 4 · COMPLETE YOUR PAYMENT</div>
+          <p className="cx-guide-text">
+            {a.type === 'nowpayments' || a.type === 'crypto'
+              ? 'Scan the highlighted QR code (or copy the exact amount and address) inside your wallet app. Once sent, tap the gold button below to check status — your coins credit automatically!'
+              : a.type === 'sandbox'
+              ? 'This is a development sandbox order waiting for a signed provider confirmation webhook. Tap the gold button below to check status, or cancel to go back.'
+              : 'Follow the highlighted payment instructions below, then tap Check Status to confirm.'}
+          </p>
+        </div>
+
+        <div className="cx-focus-frame">
+          <h3 style={{ color: '#ffd978', margin: '0 0 4px', fontSize: '1.02rem' }}>
+            Send ${active.intent.amountUsd.toFixed(2)} for {active.intent.gc.toLocaleString()} GC
+            {showScLine ? ` + ${fmtSc(active.intent.sc)} Free SC` : ''}
+          </h3>
+          <p className="cx-note" style={{ margin: '0 0 10px', fontSize: '.8rem' }}>
+            Order <span className="cx-mono">{active.intent.id}</span>
+          </p>
+
+          {a.type === 'crypto' && (
+            <Readable label="the payment instructions">
+              <div className="cx-pay-layout" style={{ margin: 0 }}>
+                <div className="cx-qr-box">
+                  <QrCodeSvg value={a.payTo} size={172} label={`QR code for ${a.token} address on ${a.networkLabel}`} />
+                  <div className="cx-note" style={{ fontSize: '.76rem' }}>Scan in your {a.networkLabel} wallet</div>
                 </div>
-              )}
-              {String(a.payCurrency || '').toLowerCase() === 'btc' && (
-                <div className="cx-ok">
-                  <b>Paying with Cash App?</b> Open Cash App &rarr; <b>Money &rarr; Bitcoin &rarr; Send Bitcoin</b>, paste the exact BTC amount and address above (no screenshots needed — coins credit automatically after verified confirmation).
+                <div style={{ minWidth: 0 }}>
+                  <div className="cx-row" style={{ marginTop: 0 }}><span>Network:</span> <b>{a.networkLabel}</b> <span>Token:</span> <b>{a.token}</b></div>
+                  <div style={{ fontSize: '.82rem', color: '#ffd978', fontWeight: 700 }}>1. Copy &amp; send exact amount:</div>
+                  <div className="cx-mono" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+                    <span>{a.amount} {a.token}</span>
+                    <button type="button" className="cx-btn sec" style={{ minHeight: 38, padding: '0 10px', flexShrink: 0, width: 'auto' }} onClick={() => copyText(a.amount, 'camt')}>
+                      <Copy size={14} /> {copiedKey === 'camt' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <div style={{ fontSize: '.82rem', color: '#ffd978', fontWeight: 700, marginTop: 10 }}>2. Paste destination address:</div>
+                  <div className="cx-mono" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+                    <span>{a.payTo}</span>
+                    <button type="button" className="cx-btn sec" style={{ minHeight: 38, padding: '0 10px', flexShrink: 0, width: 'auto' }} onClick={() => copyText(a.payTo, 'caddr')}>
+                      <Copy size={14} /> {copiedKey === 'caddr' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
                 </div>
-              )}
-              <p className="cx-note">
-                Invoice #{a.paymentId} · {status?.status === 'succeeded' ? 'Verified & credited!' : 'Watching for NOWPayments settlement confirmation…'}
-                {' '}Your coins are credited automatically once NOWPayments confirms network settlement — pasting a transaction hash is not required and cannot speed this up.
+              </div>
+              <p className="cx-note" style={{ marginTop: 10, marginBottom: 0 }}>
+                <AlertTriangle size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} /> {a.warning}
               </p>
-              {(status?.status === 'expired' || secsLeft === 0) && (
-                <div className="cx-row">
-                  <button type="button" className="cx-btn" disabled={busy} onClick={confirm}>
-                    {busy ? 'Generating fresh invoice…' : 'Generate fresh payment address'}
-                  </button>
-                </div>
-              )}
             </Readable>
-          );
-        })()}
-        {a.type === 'sandbox' && <p className="cx-note">Sandbox payment — waiting for a signed provider event. (Development only.)</p>}
-        {status?.status === 'failed' && <div className="cx-err">{status?.failureReason === 'player_canceled' ? 'This payment order was canceled. No coins were credited and you were not charged.' : 'This payment failed. No coins were credited and you were not charged by us. You can try again.'}</div>}
-        {status?.status === 'expired' && <div className="cx-err">This payment request expired. If you already paid, contact support with your order number.</div>}
-        {status?.status === 'review' && <div className="cx-err">Your payment needs a manual check by our team. Your order number: {active.intent.id}.</div>}
-        <div className="cx-row">
-          {['pending', 'created'].includes(status?.status || 'pending') && (
+          )}
+
+          {a.type === 'nowpayments' && (() => {
+            const expMs = a.expiresAt ? Date.parse(a.expiresAt) : NaN;
+            const secsLeft = Number.isFinite(expMs) ? Math.max(0, Math.floor((expMs - nowTs) / 1000)) : null;
+            const countdown = secsLeft !== null ? `${Math.floor(secsLeft / 60)}:${String(secsLeft % 60).padStart(2, '0')}` : null;
+            const currencyCode = String(a.payCurrency || '').toUpperCase();
+            const isBtc = currencyCode === 'BTC';
+            const qrValue = isBtc && a.payAddress && a.payAmount
+              ? `bitcoin:${a.payAddress}?amount=${a.payAmount}`
+              : (a.payAddress || '');
+            const liveStage = providerStatus ? String(providerStatus).replace(/_/g, ' ') : 'waiting for transfer';
+            return (
+              <Readable label="the cryptocurrency payment instructions">
+                <div className="cx-pay-layout" style={{ margin: 0 }}>
+                  <div className="cx-qr-box">
+                    <QrCodeSvg value={qrValue} size={172} label={`QR code to send ${a.payAmount} ${currencyCode}`} />
+                    <div className="cx-note" style={{ fontSize: '.76rem' }}>
+                      {isBtc ? 'Scan with Cash App or BTC wallet' : `Scan with your ${a.networkLabel || 'crypto'} wallet`}
+                    </div>
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="cx-row" style={{ marginTop: 0 }}>
+                      <img src={resolveMethodIcon('nowpayments', a.payCurrency, a.icon)} alt={a.payCurrencyLabel || currencyCode} className="cx-coin-icon-sm" />
+                      <b>{a.payCurrencyLabel || currencyCode}</b>
+                      {countdown && status?.status === 'pending' && (
+                        <span className="cx-chip" style={{ padding: '3px 9px', fontSize: '.74rem' }}>
+                          <Clock size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} /><b>{countdown}</b>
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: '.82rem', color: '#ffd978', fontWeight: 700, marginTop: 6 }}>1. Send exact amount:</div>
+                    <div className="cx-mono" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+                      <span style={{ fontWeight: 700, color: '#fff6dc' }}>{a.payAmount} {currencyCode}</span>
+                      <button type="button" className="cx-btn sec" style={{ minHeight: 38, padding: '0 10px', flexShrink: 0, width: 'auto' }} onClick={() => copyText(a.payAmount, 'amt')}>
+                        <Copy size={14} /> {copiedKey === 'amt' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <div style={{ fontSize: '.82rem', color: '#ffd978', fontWeight: 700, marginTop: 10 }}>2. To payment address:</div>
+                    <div className="cx-mono" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+                      <span style={{ fontSize: '.82rem' }}>{a.payAddress}</span>
+                      <button type="button" className="cx-btn sec" style={{ minHeight: 38, padding: '0 10px', flexShrink: 0, width: 'auto' }} onClick={() => copyText(a.payAddress, 'addr')}>
+                        <Copy size={14} /> {copiedKey === 'addr' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                {isBtc && (
+                  <div className="cx-ok" style={{ marginTop: 10, marginBottom: 0 }}>
+                    <b>Cash App tip:</b> Open Cash App &rarr; <b>Money &rarr; Bitcoin &rarr; Send Bitcoin</b>, then scan the QR code above.
+                  </div>
+                )}
+                <p className="cx-note" style={{ marginTop: 8, marginBottom: 0, fontSize: '.8rem' }}>
+                  Invoice #{a.paymentId} · Status: <b>{liveStage}</b>
+                </p>
+              </Readable>
+            );
+          })()}
+
+          {a.type === 'sandbox' && (
+            <div className="cx-note" style={{ padding: 12, borderRadius: 12, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(212,169,74,.28)' }}>
+              <b>Development Sandbox Mode:</b> Order created on the server. Waiting for a signed provider webhook event to credit your coins automatically.
+            </div>
+          )}
+
+          {status?.status === 'failed' && (
+            <div className="cx-err" style={{ marginBottom: 0 }}>
+              {status?.failureReason === 'player_canceled'
+                ? 'Order canceled. No coins were credited and you were not charged.'
+                : 'This payment failed. You were not charged. Tap below to try again.'}
+            </div>
+          )}
+          {status?.status === 'expired' && (
+            <div className="cx-err" style={{ marginBottom: 0 }}>
+              This payment request expired. Tap below to start a fresh payment.
+            </div>
+          )}
+          {status?.status === 'review' && (
+            <div className="cx-err" style={{ marginBottom: 0 }}>
+              Your payment needs a manual check by our team. Order number: {active.intent.id}.
+            </div>
+          )}
+        </div>
+
+        {/* ONE SINGLE LOGICAL NEXT STEP */}
+        <div className="cx-sticky-cta">
+          {isPending ? (
             <button
               type="button"
-              className="cx-btn sec"
+              className="cx-btn cx-btn-glow"
+              style={{ width: '100%' }}
+              disabled={syncing}
+              onClick={() => syncPaymentStatus(active.intent.id, { manual: true })}
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+              <span>{syncing ? 'Checking payment status…' : "I've Sent Payment — Check Status"}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="cx-btn cx-btn-glow"
+              style={{ width: '100%' }}
+              onClick={() => {
+                clearInterval(poll.current);
+                setActive(null);
+                setStatus(null);
+                setProviderStatus(null);
+                if (isExpiredOrFailed) {
+                  setDeclineRecovery({ reason: 'Previous payment did not complete. Pick a high-approval backup rail below:' });
+                  setStep(2);
+                } else {
+                  setStep(1);
+                }
+              }}
+            >
+              <span>{isExpiredOrFailed ? 'Try a High-Approval Backup Method →' : 'Back to Coin Store →'}</span>
+            </button>
+          )}
+
+          {isPending && (
+            <button
+              type="button"
+              className="cx-link-back"
+              style={{ alignSelf: 'center' }}
               disabled={busy}
               onClick={async () => {
                 setBusy(true);
@@ -906,10 +1575,9 @@ function StorePanel({
                 }
               }}
             >
-              Cancel order
+              Cancel this order
             </button>
           )}
-          <button type="button" className="cx-btn sec" onClick={() => { clearInterval(poll.current); setActive(null); setStatus(null); }}>Back to store</button>
         </div>
       </div>
     );
@@ -955,146 +1623,348 @@ function StorePanel({
           </div>
         </div>
       )}
-      <div className="cx-pkg-grid">
-        {packages.map((p) => {
-          const title = singleWordPackageTitle(p);
-          const artSrc = resolvePackageImage(p);
-          return (
-            <button key={p.id} type="button" className={`cx-card cx-pkg-card ${sel?.id === p.id ? 'on' : ''}`} onClick={() => handleSelectPackage(p)}>
-              <h4 className="cx-pkg-title">{title}</h4>
-              <div className="cx-pkg-art-wrap">
-                <img src={artSrc} alt={`${title} gold and silver coins`} className="cx-pkg-art" loading="lazy" />
-              </div>
-              <div className="cx-price">${p.priceUsd.toFixed(2)}</div>
-              <div className="cx-gc-line">{p.gc.toLocaleString()} GC</div>
-              {!scBlocked && Number(p.sc || 0) > 0 && (
-                <div style={{ marginTop: 4, fontSize: '.84rem', fontWeight: 700, color: '#6ee7b7' }}>
-                  + {Number.isInteger(Number(p.sc)) ? Number(p.sc).toLocaleString() : fmtSc(p.sc)} SC free bonus
+
+      {/* =================================================================== */}
+      {/* STAGE 1 OF 3: COIN STORE GRID + FIRST-PURCHASE WELCOME OFFER        */}
+      {/* =================================================================== */}
+      {step === 1 && (() => {
+        const starterPkg = packages.find((p) => p.id === 'pkg_starter') || packages[0];
+        const baseGcPerUsd = starterPkg && starterPkg.priceUsd > 0 ? starterPkg.gc / starterPkg.priceUsd : 0;
+        return (
+          <div>
+            <CheckoutProgress currentStep={1} />
+
+            {/* FIRST-PURCHASE WELCOME OFFER SPOTLIGHT (SERVER-GATED 1-TIME) */}
+            {firstPurchaseOffer?.eligible && (
+              <button
+                type="button"
+                className="cx-welcome-hero"
+                onClick={() => openPackCheckout(firstPurchaseOffer)}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                  <div className="cx-pkg-art-wrap" style={{ width: 68, height: 68, margin: 0, flexShrink: 0, borderColor: '#ffd978' }}>
+                    <img src={resolvePackageImage(firstPurchaseOffer)} alt="Welcome Offer Gold Coins" className="cx-pkg-art" />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="cx-pkg-pill" style={{ background: '#ffd978', color: '#140b24', borderColor: '#ffd978', marginBottom: 4 }}>
+                      {firstPurchaseOffer.badge || 'FIRST PURCHASE · 2X GOLD COINS'}
+                    </div>
+                    <div style={{ fontWeight: 800, color: '#fff6dc', fontSize: '1.02rem', lineHeight: 1.25 }}>
+                      <span className="cx-welcome-strike">{Number(firstPurchaseOffer.regularGc || 25000).toLocaleString()} GC</span>
+                      {Number(firstPurchaseOffer.gc || 50000).toLocaleString()} Gold Coins
+                    </div>
+                    {!scBlocked && Number(firstPurchaseOffer.sc || 0) > 0 && (
+                      <span className="cx-sc-pill" style={{ marginTop: 4 }}>
+                        + {Number(firstPurchaseOffer.sc).toLocaleString()} FREE BONUS SC
+                      </span>
+                    )}
+                  </div>
                 </div>
-              )}
-              {p.badge && <div className="cx-note">{p.badge}</div>}
-            </button>
-          );
-        })}
-      </div>
-      {sel && (
-        <div style={{ marginTop: 18 }}>
-          {wallet?.enabled && (
-            <div style={{ marginBottom: 18 }}>
-              <div className="cx-row" style={{ justifyContent: 'space-between', marginTop: 0 }}>
-                <h4 style={{ color: '#ffd978', margin: 0 }}>2. Choose which coin to pay with</h4>
-                <span className="cx-note">Default: <b>{(wallet.balances || []).find((b) => b.id === selectedCoin)?.symbol || 'USDC'}</b></span>
+                <div style={{ flexShrink: 0, textAlign: 'right' }}>
+                  <div className="cx-welcome-strike" style={{ marginRight: 0 }}>${Number(firstPurchaseOffer.originalPriceUsd || 19.99).toFixed(2)}</div>
+                  <div className="cx-price" style={{ fontSize: '1.35rem' }}>${Number(firstPurchaseOffer.priceUsd).toFixed(2)}</div>
+                  <div style={{ fontSize: '.74rem', fontWeight: 800, color: '#ffd978', marginTop: 2 }}>Claim Now →</div>
+                </div>
+              </button>
+            )}
+
+            <div className="cx-pkg-grid">
+              {visiblePackages.map((p) => {
+                const title = singleWordPackageTitle(p);
+                const artSrc = resolvePackageImage(p);
+                const isSelected = sel?.id === p.id;
+                const isPopular = p.id === 'pkg_silver';
+                const extraGcPct =
+                  baseGcPerUsd > 0 && p.priceUsd > 0
+                    ? Math.round((((p.gc / p.priceUsd) / baseGcPerUsd) - 1) * 100)
+                    : 0;
+                const pillLabel = isPopular
+                  ? 'MOST POPULAR'
+                  : p.id === 'pkg_gold'
+                  ? 'BEST VALUE'
+                  : p.id === 'pkg_starter'
+                  ? 'QUICK PLAY'
+                  : extraGcPct >= 80
+                  ? `+${extraGcPct}% EXTRA GC`
+                  : null;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    className={`cx-card cx-pkg-card ${isPopular ? 'popular' : ''} ${isSelected ? 'on' : ''}`}
+                    onClick={() => openPackCheckout(p)}
+                  >
+                    <div className="cx-pkg-art-wrap">
+                      <img src={artSrc} alt={`${title} Gold Coins`} className="cx-pkg-art" loading="lazy" />
+                    </div>
+                    <div className="cx-pkg-meta">
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'center', marginBottom: 4 }}>
+                        {pillLabel ? (
+                          <span className="cx-pkg-pill" style={{ marginBottom: 0 }}>{pillLabel}</span>
+                        ) : null}
+                      </div>
+                      <h4 className="cx-pkg-title">{title}</h4>
+                      <div className="cx-price">${p.priceUsd.toFixed(2)}</div>
+                      <div className="cx-gc-line">{p.gc.toLocaleString()} GC</div>
+                      {extraGcPct >= 20 && (
+                        <div className="cx-gc-bonus">+{extraGcPct}% extra GC/dollar</div>
+                      )}
+                      {!scBlocked && Number(p.sc || 0) > 0 && (
+                        <span className="cx-sc-pill">
+                          + {Number.isInteger(Number(p.sc)) ? Number(p.sc).toLocaleString() : fmtSc(p.sc)} FREE SC
+                        </span>
+                      )}
+                      <div className="cx-pkg-cta">Buy ${p.priceUsd.toFixed(2)} &rarr;</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {extraPackages.length > 0 && (
+              <button
+                type="button"
+                className="cx-more-toggle"
+                onClick={() => setShowAllPackages((v) => !v)}
+              >
+                {showAllPackages
+                  ? 'Show top 3 packs ▴'
+                  : `View all ${packages.length} packs (${extraPackages.map((x) => `$${x.priceUsd.toFixed(2)}`).join(' · ')}) ▾`}
+              </button>
+            )}
+
+            <div className="cx-trust-strip" style={{ marginTop: 12 }} aria-label="Accepted payment methods and instant delivery">
+              <span className="cx-trust-badge"><Smartphone size={14} aria-hidden="true" /> Apple &amp; Google Pay</span>
+              <span className="cx-trust-badge">
+                <CreditCard size={14} aria-hidden="true" />
+                <span>Debit / Credit</span>
+                <span className="cx-brand-badges" aria-label="Visa and Mastercard">
+                  <span className="cx-card-logo visa">VISA</span>
+                  <span className="cx-card-logo mc" title="Mastercard" aria-label="Mastercard">
+                    <svg width="20" height="12" viewBox="0 0 24 14" aria-hidden="true">
+                      <circle cx="9" cy="7" r="6" fill="#eb001b" />
+                      <circle cx="15" cy="7" r="6" fill="#f79e1b" fillOpacity="0.9" />
+                    </svg>
+                  </span>
+                </span>
+              </span>
+              <span className="cx-trust-badge">
+                <Zap size={14} aria-hidden="true" />
+                <span>Cash App &amp;</span>
+                <span className="cx-card-logo crypto" title="Bitcoin, Ethereum & USDC Crypto">₿ CRYPTO</span>
+              </span>
+              <span className="cx-trust-badge"><ShieldCheck size={14} aria-hidden="true" /> Instant · No ID to Buy GC</span>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* =================================================================== */}
+      {/* STAGE 2 OF 3: UNIFIED 1-SCREEN EMBEDDED CHECKOUT                    */}
+      {/* (Order Bar + Express Wallets + Saved Cards + Decline Recovery)      */}
+      {/* =================================================================== */}
+      {step >= 2 && sel && (() => {
+        const supportedMpMethods = rampOpts?.providers?.[0]?.paymentMethods || ['apple_pay', 'google_pay', 'debit_card', 'bank_ach'];
+        const filteredPrimary = paymentChoices.primary;
+        const visibleChoices = showMoreCrypto
+          ? [...filteredPrimary, ...paymentChoices.extra]
+          : filteredPrimary;
+        return (
+          <div>
+            <CheckoutProgress currentStep={2} />
+
+            {/* PINNED COMPACT ORDER SUMMARY BAR (REPLACES REDUNDANT REVIEW PAGE) */}
+            <div className="cx-order-pill-bar">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <img
+                  src={resolvePackageImage(sel)}
+                  alt={singleWordPackageTitle(sel)}
+                  style={{ width: 46, height: 46, borderRadius: 10, objectFit: 'cover', border: '1px solid rgba(255,217,120,.55)', flexShrink: 0 }}
+                />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 800, color: '#ffd978', fontSize: '.94rem', lineHeight: 1.2 }}>
+                    {sel.firstPurchaseOnly ? 'First-Purchase Welcome Pack' : `${singleWordPackageTitle(sel)} Gold Coin Pack`}
+                  </div>
+                  <div style={{ fontSize: '.82rem', color: '#fff6dc', fontWeight: 700 }}>
+                    {Number(sel.gc).toLocaleString()} GC
+                    {!scBlocked && Number(sel.sc || 0) > 0 && (
+                      <span style={{ color: '#6ee7b7' }}> + {Number.isInteger(Number(sel.sc)) ? Number(sel.sc).toLocaleString() : fmtSc(sel.sc)} FREE SC</span>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className="cx-coin-pills" style={{ marginTop: 8 }}>
-                {(wallet.balances || []).map((b) => {
-                  const enough = b.usdCents >= Math.round(sel.priceUsd * 100) + Math.round((b.networkFeeUsd || 0) * 100);
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                <span style={{ fontWeight: 900, color: '#fff6dc', fontSize: '1.08rem' }}>${Number(sel.priceUsd).toFixed(2)}</span>
+                <button type="button" className="cx-link-back" style={{ padding: '6px 8px', border: '1px solid rgba(212,169,74,.35)', borderRadius: 8 }} onClick={() => { setDeclineRecovery(null); setStep(1); }}>
+                  Change
+                </button>
+              </div>
+            </div>
+
+            {/* SMART DECLINE-RECOVERY BACKUP RAIL PANEL */}
+            {declineRecovery && recoveryRails.length > 0 && (
+              <div className="cx-recovery-card" role="region" aria-label="High-approval backup payment options">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ fontWeight: 800, color: '#6ee7b7', fontSize: '.82rem', letterSpacing: '.04em', textTransform: 'uppercase' }}>
+                    <Zap size={14} style={{ verticalAlign: 'middle', marginRight: 5 }} aria-hidden="true" />
+                    High-Approval Backup Rails (Skip Bank Card Blocks)
+                  </div>
+                  <button type="button" className="cx-link-back" style={{ padding: 2, fontSize: '.74rem' }} onClick={() => setDeclineRecovery(null)}>
+                    Dismiss
+                  </button>
+                </div>
+                <div style={{ fontSize: '.82rem', color: '#d1fae5', marginTop: 4 }}>
+                  {declineRecovery.reason || 'Some U.S. banks block gaming cards. Switch to one of these instant backup rails:'}
+                </div>
+                <div className="cx-recovery-grid">
+                  {recoveryRails.map((r) => (
+                    <button
+                      key={r.key}
+                      type="button"
+                      className="cx-recovery-btn"
+                      disabled={busy}
+                      onClick={() => executeChoice(r)}
+                    >
+                      <span>{r.label.split(' (')[0]}</span>
+                      <span style={{ opacity: .85 }}>${r.chargeUsd.toFixed(2)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* TOP EXPRESS WALLETS (APPLE PAY / GOOGLE PAY 1-TAP) + SAVED CARDS-ON-FILE */}
+            <ExpressWalletCheckout
+              pkg={sel}
+              expressConfig={methods?.expressCheckout || null}
+              savedCards={savedCards}
+              onSavedCardsChange={setSavedCards}
+              canMoonPay={canMoonPay}
+              moonPayTargetUsd={moonPayTargetUsd}
+              isUnderCardMin={isUnderCardMin}
+              leftoverUsd={leftoverUsd}
+              supportedMpMethods={supportedMpMethods}
+              onLaunchMoonPayExpress={(walletMethod) => launchMoonPay(walletMethod)}
+              onPaymentSucceeded={handleSucceeded}
+              onRestrictedState={() => setNeedsStateChange(true)}
+              onDeclineRecovery={(msg) => setDeclineRecovery({ reason: msg })}
+              onSelectFallback={() => {
+                setDeclineRecovery({ reason: 'Try one of these instant high-approval backup methods:' });
+                const backup = recoveryRails[0] || filteredPrimary[0] || paymentChoices.extra[0];
+                if (backup) setSelectedChoice(backup);
+              }}
+              flash={flash}
+            />
+
+            {visibleChoices.length > 0 ? (
+              <div className="cx-quick-grid" style={{ gridTemplateColumns: '1fr' }}>
+                {visibleChoices.map((c) => {
+                  const isSelected = selectedChoice?.key === c.key;
                   return (
                     <button
-                      key={b.id}
+                      key={c.key}
                       type="button"
-                      className={`cx-card cx-coin-pill ${selectedCoin === b.id ? 'on' : ''}`}
-                      onClick={() => handleSelectCoin(b.id)}
+                      aria-pressed={isSelected}
+                      className={`cx-card cx-quick-btn ${isSelected ? 'on' : ''}`}
+                      style={{ width: '100%', justifyContent: 'space-between' }}
+                      onClick={() => { setSelectedChoice(c); flash('', ''); }}
                     >
-                      <img src={b.icon} alt={b.symbol} className="cx-coin-icon-sm" />
-                      <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                        <span style={{ fontWeight: 700, color: '#ffd978', fontSize: '.9rem' }}>{b.symbol}</span>
-                        <span style={{ fontSize: '.74rem', color: enough ? '#6ee7b7' : '#d3c8aa' }}>
-                          {enough ? `$${b.usdValue.toFixed(2)} ✓` : `$${b.usdValue.toFixed(2)} · Top up`}
-                        </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                        {renderChoiceIcon(c)}
+                        <div className="cx-method-info">
+                          <div className="cx-method-name" style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                            <span>{c.label}</span>
+                            {(c.paymentMethod === 'debit_card' || c.iconType === 'card') && (
+                              <span className="cx-brand-badges" aria-label="Visa and Mastercard accepted">
+                                <span className="cx-card-logo visa">VISA</span>
+                                <span className="cx-card-logo mc" title="Mastercard" aria-label="Mastercard">
+                                  <svg width="20" height="12" viewBox="0 0 24 14" aria-hidden="true">
+                                    <circle cx="9" cy="7" r="6" fill="#eb001b" />
+                                    <circle cx="15" cy="7" r="6" fill="#f79e1b" fillOpacity="0.9" />
+                                  </svg>
+                                </span>
+                              </span>
+                            )}
+                            {c.kind === 'direct' && c.option?.provider !== 'cashapp' && c.option?.method !== 'cashapp' && (
+                              <span className="cx-card-logo crypto" title="Crypto">₿ CRYPTO</span>
+                            )}
+                          </div>
+                          <div className="cx-method-sub">{c.sub}</div>
+                        </div>
+                      </div>
+                      <div style={{ flexShrink: 0, marginLeft: 8 }}>
+                        {isSelected ? (
+                          <span className="cx-selected-tag"><Check size={12} /> SELECTED</span>
+                        ) : c.badge ? (
+                          <span className="cx-pkg-pill" style={{ marginBottom: 0 }}>{c.badge}</span>
+                        ) : null}
                       </div>
                     </button>
                   );
                 })}
               </div>
+            ) : (
+              <div className="cx-err">
+                No payment method is currently active on this server. Please check back shortly or contact support.
+              </div>
+            )}
 
-              {coinQuote && (
-                <div className="cx-quote-card">
-                  <div className="cx-quote-row">
-                    <span>Package</span>
-                    <b>{singleWordPackageTitle(sel)} · {sel.gc.toLocaleString()} GC{!scBlocked && Number(sel.sc || 0) > 0 ? ` + ${sel.sc} SC` : ''}</b>
-                  </div>
-                  <div className="cx-quote-row">
-                    <span>Required ({coinQuote.asset.symbol})</span>
-                    <b>{coinQuote.requiredDisplay} {coinQuote.asset.symbol} (${coinQuote.totalUsd.toFixed(2)})</b>
-                  </div>
-                  <div className="cx-quote-row">
-                    <span>Network fee</span>
-                    <b style={{ color: coinQuote.networkFeeUsd === 0 ? '#6ee7b7' : '#f4ead2' }}>
-                      {coinQuote.networkFeeUsd === 0 ? '$0.00 (Free)' : `$${coinQuote.networkFeeUsd.toFixed(2)}`}
-                    </b>
-                  </div>
-                  <div className="cx-quote-row">
-                    <span>Your {coinQuote.asset.symbol} balance</span>
-                    <b style={{ color: coinQuote.hasSufficientBalance ? '#6ee7b7' : '#fde047' }}>
-                      {coinQuote.availableDisplay} {coinQuote.asset.symbol} (${coinQuote.availableUsd.toFixed(2)})
-                    </b>
-                  </div>
-                </div>
-              )}
+            {paymentChoices.extra.length > 0 && (
+              <button
+                type="button"
+                className="cx-more-toggle"
+                onClick={() => setShowMoreCrypto((v) => !v)}
+              >
+                {showMoreCrypto
+                  ? 'Show fewer payment options ▴'
+                  : `More crypto options (+${paymentChoices.extra.length}) ▾`}
+              </button>
+            )}
 
-              <div className="cx-row" style={{ marginTop: 12 }}>
-                {coinQuote?.needsTopUp ? (
-                  <button
-                    type="button"
-                    className="cx-btn"
-                    style={{ width: '100%' }}
-                    disabled={busy || !rampOpts?.onRampEnabled}
-                    onClick={() => setAutoBuyScreen({
-                      asset: selectedCoin,
-                      shortfallUsd: coinQuote.shortfallUsd,
-                      recommendedUsd: coinQuote.recommendedTopUpUsd,
-                      pkg: sel,
-                    })}
-                  >
-                    {rampOpts?.onRampEnabled
-                      ? `Buy $${coinQuote.recommendedTopUpUsd.toFixed(2)} in ${coinQuote.asset.symbol} & Complete Purchase`
-                      : `Insufficient ${coinQuote.asset.symbol} — Top up in My Wallet`}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="cx-btn"
-                    style={{ width: '100%' }}
-                    disabled={busy || !coinQuote}
-                    onClick={confirmWalletPurchase}
-                  >
-                    {busy
-                      ? 'Confirming purchase…'
-                      : coinQuote
-                      ? `Confirm Purchase · $${coinQuote.totalUsd.toFixed(2)} (${coinQuote.requiredDisplay} ${coinQuote.asset.symbol})`
-                      : `Confirm Purchase · $${sel.priceUsd.toFixed(2)}`}
-                  </button>
+            {/* DIRECT 1-TAP PAY CTA (ZERO EXTRA REVIEW PAGE) */}
+            {selectedChoice && (
+              <div className="cx-sticky-cta">
+                {selectedChoice.extraWalletCredit > 0.005 && (
+                  <div className="cx-note" style={{ fontSize: '.78rem', textAlign: 'center', color: '#6ee7b7', margin: 0 }}>
+                    Includes +${selectedChoice.extraWalletCredit.toFixed(2)} USD extra saved directly in your Casino Wallet for future 1-tap spins.
+                  </div>
                 )}
-              </div>
-            </div>
-          )}
-
-          {options.length > 0 && (
-            <details open={!wallet?.enabled} style={{ marginTop: 10 }}>
-              <summary style={{ cursor: 'pointer', color: '#d3c8aa', fontWeight: 700, minHeight: 44, display: 'flex', alignItems: 'center' }}>
-                {wallet?.enabled ? 'Or pay from an external crypto wallet' : 'External crypto payment'}
-              </summary>
-              <div className="cx-method-grid" style={{ marginTop: 8 }}>
-                {options.map((o) => (
-                  <button key={o.key} type="button" className={`cx-card cx-method-card ${method === o.key ? 'on' : ''}`} onClick={() => setMethod(o.key)}>
-                    <img src={o.icon} alt={o.label} className="cx-coin-icon" />
-                    <div className="cx-method-info">
-                      <div className="cx-method-name">{o.label}</div>
-                      {o.subtitle && <div className="cx-method-sub">{o.subtitle}</div>}
-                    </div>
-                  </button>
-                ))}
-              </div>
-              <div className="cx-row" style={{ marginTop: 14 }}>
-                <button type="button" className="cx-btn sec" disabled={!method || busy} onClick={confirm}>
-                  {busy ? 'Creating order…' : `Continue to $${sel.priceUsd.toFixed(2)} external checkout`}
+                <button
+                  type="button"
+                  className="cx-btn cx-btn-glow"
+                  style={{ width: '100%' }}
+                  disabled={busy}
+                  onClick={executeConfirmedCheckout}
+                >
+                  <span>
+                    {busy
+                      ? 'Opening secure payment…'
+                      : `Pay $${selectedChoice.chargeUsd.toFixed(2)} with ${selectedChoice.label}`}
+                  </span>
+                  <ArrowRight size={18} aria-hidden="true" />
                 </button>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <span className="cx-note" style={{ margin: 0, fontSize: '.75rem' }}>
+                    <ShieldCheck size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} aria-hidden="true" />
+                    Server-verified pricing · Instant coin delivery
+                  </span>
+                  {!declineRecovery && recoveryRails.length > 0 && (
+                    <button
+                      type="button"
+                      className="cx-link-back"
+                      style={{ fontSize: '.75rem', padding: 0, color: '#6ee7b7' }}
+                      onClick={() => setDeclineRecovery({ reason: 'Card blocked by your bank? Pick any high-approval backup rail below:' })}
+                    >
+                      Card declined? Use instant backup &rarr;
+                    </button>
+                  )}
+                </div>
               </div>
-            </details>
-          )}
-          <p className="cx-note"><ShieldCheck size={14} /> Prices and coin amounts are set by our server. Gold Coins are credited only after verified settlement.</p>
-        </div>
-      )}
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -1377,27 +2247,31 @@ function HistoryPanel({ entertainmentOnly }) {
     <div>
       <h3 style={{ color: '#ffd978' }}>Purchase history</h3>
       {payments.length === 0 ? <p className="cx-note">No purchases yet.</p> : (
-        <table className="cx-table"><thead><tr><th>Order ID / Ref</th><th>Created / Completed</th><th>Method</th><th>Amount</th><th>Coins</th><th>Status</th></tr></thead><tbody>
-          {payments.map((p) => (
-            <tr key={p.id}>
-              <td className="cx-mono">{p.id}{p.providerRef ? <div className="cx-note">ref: {p.providerRef}</div> : null}</td>
-              <td><div>{new Date(p.createdAt).toLocaleString()}</div>{p.creditedAt && <div className="cx-note">Settled: {new Date(p.creditedAt).toLocaleString()}</div>}</td>
-              <td>{p.provider}/{p.method}</td>
-              <td>${p.amountUsd.toFixed(2)}</td>
-              <td>{p.gc.toLocaleString()} GC{!entertainmentOnly && Number(p.sc || 0) > 0 ? ` + ${fmtSc(p.sc)} SC` : ''}</td>
-              <td><Status s={p.status} />{p.failureReason && <div className="cx-note">{p.failureReason}</div>}</td>
-            </tr>
-          ))}
-        </tbody></table>
+        <div className="cx-table-wrap">
+          <table className="cx-table"><thead><tr><th>Order ID / Ref</th><th>Created / Completed</th><th>Method</th><th>Amount</th><th>Coins</th><th>Status</th></tr></thead><tbody>
+            {payments.map((p) => (
+              <tr key={p.id}>
+                <td className="cx-mono">{p.id}{p.providerRef ? <div className="cx-note">ref: {p.providerRef}</div> : null}</td>
+                <td><div>{new Date(p.createdAt).toLocaleString()}</div>{p.creditedAt && <div className="cx-note">Settled: {new Date(p.creditedAt).toLocaleString()}</div>}</td>
+                <td>{p.provider}/{p.method}</td>
+                <td>${p.amountUsd.toFixed(2)}</td>
+                <td>{p.gc.toLocaleString()} GC{!entertainmentOnly && Number(p.sc || 0) > 0 ? ` + ${fmtSc(p.sc)} SC` : ''}</td>
+                <td><Status s={p.status} />{p.failureReason && <div className="cx-note">{p.failureReason}</div>}</td>
+              </tr>
+            ))}
+          </tbody></table>
+        </div>
       )}
       <h3 style={{ color: '#ffd978', marginTop: 20 }}>Wallet ledger</h3>
-      <table className="cx-table"><thead><tr><th>Time</th><th>Type</th><th>Change</th><th>Balance</th></tr></thead><tbody>
-        {ledger.map((l) => {
-          const sc = l.currency === 'SC';
-          const f = (n) => (sc ? (n / 100).toFixed(2) : n.toLocaleString());
-          return <tr key={l.id}><td>{new Date(l.created_at).toLocaleString()}</td><td>{l.type.replace(/_/g, ' ')}{l.bucket === 'HOLD' ? ' (hold)' : ''}</td><td>{l.amount > 0 ? '+' : ''}{f(l.amount)} {l.currency}</td><td>{f(l.balance_after)}</td></tr>;
-        })}
-      </tbody></table>
+      <div className="cx-table-wrap">
+        <table className="cx-table"><thead><tr><th>Time</th><th>Type</th><th>Change</th><th>Balance</th></tr></thead><tbody>
+          {ledger.map((l) => {
+            const sc = l.currency === 'SC';
+            const f = (n) => (sc ? (n / 100).toFixed(2) : n.toLocaleString());
+            return <tr key={l.id}><td>{new Date(l.created_at).toLocaleString()}</td><td>{l.type.replace(/_/g, ' ')}{l.bucket === 'HOLD' ? ' (hold)' : ''}</td><td>{l.amount > 0 ? '+' : ''}{f(l.amount)} {l.currency}</td><td>{f(l.balance_after)}</td></tr>;
+          })}
+        </tbody></table>
+      </div>
     </div>
   );
 }

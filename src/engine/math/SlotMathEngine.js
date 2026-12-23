@@ -84,7 +84,8 @@ export class SlotMathEngine {
       }
     }
 
-    // 1. Evaluate Active Left-to-Right Paylines
+    // 1. Evaluate Active Paylines — ANY contiguous 3+ match along the payline
+    //    (Reels 1-2-3, 2-3-4, or 3-4-5) awards the highest-paying combination on that line!
     for (const line of activePaylines) {
       const lineCells = line.rows.map((row, col) => ({
         col,
@@ -92,96 +93,120 @@ export class SlotMathEngine {
         cell: rawGrid[col][row],
       }));
 
-      // Scatters do not form line wins
-      if (lineCells[0].cell.isBonus) continue;
+      let bestCandidate = null;
 
-      // Check consecutive pure Wilds starting from column 0
-      let pureWildCount = 0;
-      for (let c = 0; c < COLS; c++) {
-        if (lineCells[c].cell.isWild) {
-          pureWildCount++;
-        } else {
-          break;
-        }
-      }
+      for (let startCol = 0; startCol <= COLS - 3; startCol++) {
+        // Scatters do not form line wins
+        if (lineCells[startCol].cell.isBonus) continue;
 
-      // Check regular symbol match starting from column 0
-      let matchSymbolId = null;
-      let regularMatchCount = 0;
-      let hasWildInRegular = false;
-      let hasPyramidWildInRegular = false;
-
-      // Find first non-wild symbol along the line
-      for (let c = 0; c < COLS; c++) {
-        const cell = lineCells[c].cell;
-        if (!cell.isWild && !cell.isBonus) {
-          matchSymbolId = cell.id;
-          break;
-        }
-      }
-
-      if (matchSymbolId) {
-        for (let c = 0; c < COLS; c++) {
-          const cell = lineCells[c].cell;
-          if (cell.id === matchSymbolId) {
-            regularMatchCount++;
-          } else if (cell.isWild) {
-            regularMatchCount++;
-            hasWildInRegular = true;
-            if (!cell.isExpanding) {
-              hasPyramidWildInRegular = true;
-            }
+        // Check consecutive pure Wilds starting from startCol
+        let pureWildCount = 0;
+        for (let c = startCol; c < COLS; c++) {
+          if (lineCells[c].cell.isWild) {
+            pureWildCount++;
           } else {
             break;
           }
         }
+
+        // Check regular symbol match starting from startCol
+        let matchSymbolId = null;
+        let regularMatchCount = 0;
+        let hasWildInRegular = false;
+        let hasPyramidWildInRegular = false;
+
+        // Find first non-wild symbol along the line from startCol (stopping at scatters)
+        for (let c = startCol; c < COLS; c++) {
+          const cell = lineCells[c].cell;
+          if (cell.isBonus) break;
+          if (!cell.isWild) {
+            matchSymbolId = cell.id;
+            break;
+          }
+        }
+
+        if (matchSymbolId) {
+          for (let c = startCol; c < COLS; c++) {
+            const cell = lineCells[c].cell;
+            if (cell.id === matchSymbolId) {
+              regularMatchCount++;
+            } else if (cell.isWild) {
+              regularMatchCount++;
+              hasWildInRegular = true;
+              if (!cell.isExpanding) {
+                hasPyramidWildInRegular = true;
+              }
+            } else {
+              break;
+            }
+          }
+        }
+
+        const firstWildCell = lineCells[startCol]?.cell;
+        const wildPaytable =
+          firstWildCell?.payouts ||
+          this.paytable[firstWildCell?.id]?.payouts ||
+          this.paytable.wild?.payouts ||
+          {};
+        const pureWildPay = pureWildCount >= 3 ? (wildPaytable[pureWildCount] || 0) * betLevel : 0;
+
+        const matchCell = lineCells.slice(startCol).find((c) => c.cell.id === matchSymbolId)?.cell;
+        const targetSymbolPaytable = matchCell?.payouts || this.paytable[matchSymbolId]?.payouts;
+        const basePay = regularMatchCount >= 3 ? targetSymbolPaytable?.[regularMatchCount] || 0 : 0;
+        // Standard Pyramid Wilds double (2x) the payline win; 1x3 Expanding Column Wilds substitute at 1x across all 3 rows
+        const regularMultiplier = hasPyramidWildInRegular ? 2 : 1;
+        const regularPay = basePay * regularMultiplier * betLevel;
+
+        let candidate = null;
+        if (pureWildPay > 0 && pureWildPay >= regularPay) {
+          candidate = {
+            startCol,
+            symbolId: firstWildCell?.id || 'wild',
+            symbolName: firstWildCell?.name || '3D Jeweled Pyramid Wild',
+            matchCount: pureWildCount,
+            isWild: true,
+            multiplier: 1,
+            lineWin: pureWildPay,
+          };
+        } else if (regularPay > 0) {
+          candidate = {
+            startCol,
+            symbolId: matchSymbolId,
+            symbolName: matchCell?.name || this.paytable[matchSymbolId]?.name || matchSymbolId,
+            matchCount: regularMatchCount,
+            isWild: hasWildInRegular,
+            multiplier: regularMultiplier,
+            lineWin: regularPay,
+          };
+        }
+
+        if (
+          candidate &&
+          (!bestCandidate ||
+            candidate.lineWin > bestCandidate.lineWin ||
+            (candidate.lineWin === bestCandidate.lineWin &&
+              candidate.matchCount > bestCandidate.matchCount))
+        ) {
+          bestCandidate = candidate;
+        }
       }
 
-      const firstWildCell = lineCells[0]?.cell;
-      const wildPaytable = firstWildCell?.payouts || this.paytable[firstWildCell?.id]?.payouts || this.paytable.wild?.payouts || {};
-      const pureWildPay = (wildPaytable[pureWildCount] || 0) * betLevel;
-
-      const matchCell = lineCells.find((c) => c.cell.id === matchSymbolId)?.cell;
-      const targetSymbolPaytable = matchCell?.payouts || this.paytable[matchSymbolId]?.payouts;
-      const basePay = targetSymbolPaytable?.[regularMatchCount] || 0;
-      // Standard Pyramid Wilds double (2x) the payline win; 1x3 Expanding Column Wilds substitute at 1x across all 3 rows
-      const regularMultiplier = hasPyramidWildInRegular ? 2 : 1;
-      const regularPay = basePay * regularMultiplier * betLevel;
-
-      if (pureWildPay > 0 && pureWildPay >= regularPay) {
-        // Pure Wild win took priority
-        lineWinsTotal += pureWildPay;
+      if (bestCandidate) {
+        lineWinsTotal += bestCandidate.lineWin;
         const winCells = [];
-        for (let c = 0; c < pureWildCount; c++) {
+        for (let c = bestCandidate.startCol; c < bestCandidate.startCol + bestCandidate.matchCount; c++) {
           winningCells.add(`${c}-${line.rows[c]}`);
           winCells.push([c, line.rows[c]]);
         }
         winningLines.push({
           line,
-          symbolId: firstWildCell?.id || 'wild',
-          symbolName: firstWildCell?.name || '3D Jeweled Pyramid Wild',
-          matchCount: pureWildCount,
-          isWild: true,
-          multiplier: 1,
-          lineWin: pureWildPay,
-          cells: winCells,
-        });
-      } else if (regularPay > 0) {
-        // Regular line win
-        lineWinsTotal += regularPay;
-        const winCells = [];
-        for (let c = 0; c < regularMatchCount; c++) {
-          winningCells.add(`${c}-${line.rows[c]}`);
-          winCells.push([c, line.rows[c]]);
-        }
-        winningLines.push({
-          line,
-          symbolId: matchSymbolId,
-          symbolName: matchCell?.name || this.paytable[matchSymbolId]?.name || matchSymbolId,
-          matchCount: regularMatchCount,
-          isWild: hasWildInRegular,
-          multiplier: regularMultiplier,
-          lineWin: regularPay,
+          startCol: bestCandidate.startCol,
+          symbolId: bestCandidate.symbolId,
+          symbolName: bestCandidate.symbolName,
+          matchCount: bestCandidate.matchCount,
+          isWild: bestCandidate.isWild,
+          multiplier: bestCandidate.multiplier,
+          lineWin: bestCandidate.lineWin,
           cells: winCells,
         });
       }

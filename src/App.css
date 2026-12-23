@@ -60,7 +60,7 @@ body {
    ============================================================================ */
 
 .neon-temple-bg {
-  filter: saturate(1.3) contrast(1.08) brightness(0.86);
+  filter: hue-rotate(var(--celestial-bg-hue, 0deg)) saturate(var(--celestial-bg-saturate, 1.28)) contrast(1.08) brightness(var(--celestial-bg-brightness, 0.92));
 }
 
 .theme-chakra_emerald .neon-temple-bg {
@@ -461,6 +461,21 @@ body {
   animation: readyPulse 2s infinite ease-in-out;
 }
 
+/* Prevent continuous button transform jitter on touch/stylus & lite Android devices */
+[data-perf-tier="lite"] .ad-enter-casino-btn.ready-pulse,
+[data-perf-tier="lite"] .splash-preloader-shimmer {
+  animation: none !important;
+}
+[data-perf-tier="lite"] .ad-splash-bottom-deck .ad-side-callout {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+@media (pointer: coarse) {
+  .ad-enter-casino-btn.ready-pulse {
+    animation: none;
+  }
+}
+
 @keyframes readyPulse {
   0%, 100% {
     transform: scale(1);
@@ -489,6 +504,7 @@ body {
     box-shadow: 0 0 25px rgba(0, 229, 255, 0.4), 0 10px 30px rgba(0, 0, 0, 0.9);
   }
   .ad-splash-bottom-deck {
+    flex-direction: row;
     flex-wrap: wrap;
     justify-content: center;
     align-items: center;
@@ -512,6 +528,8 @@ body {
     max-width: 155px;
     padding: 6px 8px;
     border-radius: 12px;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .ad-splash-bottom-deck .callout-badge-header {
     font-size: 0.52rem;
@@ -1510,12 +1528,12 @@ body {
 }
 
 /* 2026 Mythic Guardian Dynamic 5-Tier Escalation & Combat Charge System */
-/* Stage 0: Dormant Ancient Stone Statue (Grayscale stone, stillness, no glow) */
+/* Stage 0: Dormant Ancient Stone Statue (Carved sandstone, completely still, zero glow) */
 .anubis-guardian-column.guardian-charge-stage-0 .guardian-body-img,
 .anubis-guardian-column.guardian-charge-stone-statue .guardian-body-img {
   animation: none !important;
-  filter: grayscale(0.88) sepia(0.22) contrast(0.88) brightness(0.68) drop-shadow(0 8px 16px rgba(0, 0, 0, 0.9)) !important;
-  transition: filter 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+  filter: grayscale(1) sepia(0.26) contrast(1.05) brightness(0.62) drop-shadow(0 8px 16px rgba(0, 0, 0, 0.92)) !important;
+  transition: filter 0.75s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .anubis-guardian-column.guardian-charge-stage-0 .anubis-guardian-figure,
@@ -1523,6 +1541,11 @@ body {
   animation: none !important;
   transform: scale(0.95) translateY(4px);
   transition: transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.anubis-guardian-column.guardian-charge-stage-0 .guardian-acrobatics-rig,
+.anubis-guardian-column.guardian-charge-stone-statue .guardian-acrobatics-rig {
+  animation: none !important;
 }
 
 .anubis-guardian-column.guardian-charge-stage-0 .guardian-pedestal-plaque,
@@ -2018,102 +2041,13 @@ body {
   z-index: 12 !important;
 }
 
-/* Stance 1: Iron Body Awaken & Horse Stance (Ma Bu) */
-.anubis-guardian-column.left-col.guardian-martial-iron-awaken .anubis-guardian-figure {
-  animation: martialIronAwakenLeft 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+/* Legacy CSS martial stances disabled so GSAP GuardianAcrobaticsPlugin is the single,
+   glitch-free transform owner on `.guardian-acrobatics-rig` (zero double-transform fighting!) */
+.anubis-guardian-column.guardian-acro-playing {
+  z-index: 16 !important;
 }
-.anubis-guardian-column.right-col.guardian-martial-iron-awaken .anubis-guardian-figure {
-  animation: martialIronAwakenRight 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-@keyframes martialIronAwakenLeft {
-  0% { transform: scale(1) translateY(0); opacity: 0.85; }
-  25% { transform: scale(0.96) translateY(-12px) rotate(-1.5deg); opacity: 1; }
-  55% { transform: scale(1.14) translateY(10px) rotate(1deg); opacity: 1; }
-  75% { transform: scale(1.08) translateY(2px) rotate(0deg); }
-  100% { transform: scale(1.05) translateY(-4px); }
-}
-
-@keyframes martialIronAwakenRight {
-  0% { transform: scale(1) translateY(0); opacity: 0.85; }
-  25% { transform: scale(0.96) translateY(-12px) rotate(1.5deg); opacity: 1; }
-  55% { transform: scale(1.14) translateY(10px) rotate(-1deg); opacity: 1; }
-  75% { transform: scale(1.08) translateY(2px) rotate(0deg); }
-  100% { transform: scale(1.05) translateY(-4px); }
-}
-
-/* Stance 2: Dragon Stance & Tiger Palm Qi Focus */
-.anubis-guardian-column.left-col.guardian-martial-dragon-palm .anubis-guardian-figure {
-  animation: martialDragonPalmLeft 1.2s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
-}
-.anubis-guardian-column.right-col.guardian-martial-dragon-palm .anubis-guardian-figure {
-  animation: martialDragonPalmRight 1.2s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
-}
-
-@keyframes martialDragonPalmLeft {
-  0% { transform: scale(1.05) translateY(-4px); }
-  30% { transform: scale(0.98) translateX(-18px) translateY(-6px) rotate(-3deg); }
-  55% { transform: scale(1.18) translateX(24px) translateY(-14px) rotate(2deg); }
-  80% { transform: scale(1.12) translateX(12px) translateY(-10px) rotate(0.5deg); }
-  100% { transform: scale(1.1) translateX(0) translateY(-8px); }
-}
-
-@keyframes martialDragonPalmRight {
-  0% { transform: scale(1.05) translateY(-4px); }
-  30% { transform: scale(0.98) translateX(18px) translateY(-6px) rotate(3deg); }
-  55% { transform: scale(1.18) translateX(-24px) translateY(-14px) rotate(-2deg); }
-  80% { transform: scale(1.12) translateX(-12px) translateY(-10px) rotate(-0.5deg); }
-  100% { transform: scale(1.1) translateX(0) translateY(-8px); }
-}
-
-/* Stance 3: Shaolin Staff Flourish & Spinning Crescent Sweep */
-.anubis-guardian-column.left-col.guardian-martial-shaolin-flourish .anubis-guardian-figure {
-  animation: martialShaolinFlourishLeft 1.3s cubic-bezier(0.2, 0.9, 0.3, 1.2) forwards;
-}
-.anubis-guardian-column.right-col.guardian-martial-shaolin-flourish .anubis-guardian-figure {
-  animation: martialShaolinFlourishRight 1.3s cubic-bezier(0.2, 0.9, 0.3, 1.2) forwards;
-}
-
-@keyframes martialShaolinFlourishLeft {
-  0% { transform: scale(1.1) translateY(-8px) rotate(0deg); }
-  25% { transform: scale(1.22) translateY(-26px) rotate(-14deg); }
-  50% { transform: scale(1.16) translateY(-18px) rotate(12deg); }
-  75% { transform: scale(1.2) translateY(8px) rotate(-2deg); }
-  100% { transform: scale(1.16) translateY(-16px) rotate(0deg); }
-}
-
-@keyframes martialShaolinFlourishRight {
-  0% { transform: scale(1.1) translateY(-8px) rotate(0deg); }
-  25% { transform: scale(1.22) translateY(-26px) rotate(14deg); }
-  50% { transform: scale(1.16) translateY(-18px) rotate(-12deg); }
-  75% { transform: scale(1.2) translateY(8px) rotate(2deg); }
-  100% { transform: scale(1.16) translateY(-16px) rotate(0deg); }
-}
-
-/* Stance 4: Grand Master Apex Kai Stance & Ground Shockwave */
-.anubis-guardian-column.left-col.guardian-martial-apex-kai .anubis-guardian-figure {
-  animation: martialApexKaiLeft 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.anubis-guardian-column.right-col.guardian-martial-apex-kai .anubis-guardian-figure {
-  animation: martialApexKaiRight 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes martialApexKaiLeft {
-  0% { transform: scale(1.16) translateY(-16px); }
-  20% { transform: scale(1.05) translateY(12px) rotate(2deg); }
-  45% { transform: scale(1.32) translateY(-32px) rotate(-2deg); }
-  65% { transform: scale(1.28) translateY(-24px) rotate(1deg); }
-  85% { transform: scale(1.25) translateY(-20px) rotate(-0.5deg); }
-  100% { transform: scale(1.24) translateY(-22px) rotate(0deg); }
-}
-
-@keyframes martialApexKaiRight {
-  0% { transform: scale(1.16) translateY(-16px); }
-  20% { transform: scale(1.05) translateY(12px) rotate(-2deg); }
-  45% { transform: scale(1.32) translateY(-32px) rotate(2deg); }
-  65% { transform: scale(1.28) translateY(-24px) rotate(-1deg); }
-  85% { transform: scale(1.25) translateY(-20px) rotate(0.5deg); }
-  100% { transform: scale(1.24) translateY(-22px) rotate(0deg); }
+.anubis-guardian-column.guardian-acro-playing .anubis-guardian-figure {
+  animation-play-state: paused !important;
 }
 
 /* Martial Arts Expanding Chi Shockwave Ring */
@@ -2200,13 +2134,241 @@ body {
   }
 }
 
-/* Continuous Hypnotic Pulse System (Both Deities Never Stand Stationary) */
+/* =========================================================================
+   GUARDIAN ACROBATICS GSAP PLUGIN RIG & KINETIC SLASH FX
+   In-place kick flips, roundhouse kicks, tornado spins, sweeps & backflips
+   ========================================================================= */
+.guardian-acrobatics-rig {
+  position: relative;
+  width: 100%;
+  display: block;
+  isolation: isolate;
+  will-change: transform;
+  transform-origin: 50% 60%;
+}
+
+.guardian-acro-fx {
+  position: absolute;
+  inset: -18% -24% -10% -24%;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.guardian-acro-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 0 12px rgba(0, 240, 255, 0.88));
+}
+
+.guardian-acro-fx.acro-side-right .guardian-acro-svg {
+  transform: scaleX(-1);
+  filter: drop-shadow(0 0 12px rgba(251, 191, 36, 0.9));
+}
+
+.acro-stone-cracks {
+  animation: acroStoneCracks 0.48s ease-out both;
+}
+
+@keyframes acroStoneCracks {
+  0% { opacity: 0; transform: scale(0.85); }
+  30% { opacity: 0.95; transform: scale(1.04); }
+  100% { opacity: 0; transform: scale(1.1); }
+}
+
+.acro-trail-group {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.acro-slash-sweep {
+  animation: acroSlashSweep 0.62s cubic-bezier(0.16, 1, 0.3, 1) 0.14s both;
+}
+
+.acro-flip-orbit {
+  animation: acroFlipOrbit 0.76s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
+}
+
+.acro-tornado-rings {
+  animation: acroTornadoRings 0.88s cubic-bezier(0.18, 0.89, 0.32, 1.2) 0.12s both;
+}
+
+.acro-low-ring {
+  animation: acroLowSweep 0.68s cubic-bezier(0.16, 1, 0.3, 1) 0.12s both;
+}
+
+.acro-sky-arc {
+  animation: acroSkyArc 0.68s cubic-bezier(0.16, 1, 0.3, 1) 0.12s both;
+}
+
+@keyframes acroSlashSweep {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) rotate(-32deg);
+  }
+  30% {
+    opacity: 1;
+    transform: scale(1.06) rotate(4deg);
+  }
+  72% {
+    opacity: 0.82;
+    transform: scale(1.14) rotate(16deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.24) rotate(26deg);
+  }
+}
+
+@keyframes acroFlipOrbit {
+  0% {
+    opacity: 0;
+    transform: scale(0.65) rotate(-45deg);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.02) rotate(135deg);
+  }
+  78% {
+    opacity: 0.75;
+    transform: scale(1.08) rotate(315deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.18) rotate(390deg);
+  }
+}
+
+@keyframes acroTornadoRings {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.55) rotate(-18deg);
+  }
+  32% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.05) rotate(8deg);
+  }
+  76% {
+    opacity: 0.78;
+    transform: translateY(-18px) scale(1.12) rotate(16deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-28px) scale(1.22) rotate(24deg);
+  }
+}
+
+@keyframes acroLowSweep {
+  0% {
+    opacity: 0;
+    transform: scale(0.5) rotate(-25deg);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1.08) rotate(12deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.28) rotate(42deg);
+  }
+}
+
+@keyframes acroSkyArc {
+  0% {
+    opacity: 0;
+    transform: translateY(28px) scale(0.65);
+  }
+  32% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-30px) scale(1.18);
+  }
+}
+
+.guardian-acro-stomp-ring {
+  position: absolute;
+  left: 50%;
+  bottom: 10%;
+  width: 148px;
+  height: 46px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(0, 240, 255, 0.9);
+  box-shadow: 0 0 22px rgba(0, 240, 255, 0.65), inset 0 0 12px rgba(0, 240, 255, 0.4);
+  transform: translate(-50%, 50%) scale(0.25);
+  opacity: 0;
+  animation: acroStompRing 0.52s cubic-bezier(0.12, 0.85, 0.25, 1) 0.44s both;
+}
+
+.guardian-acro-fx.acro-side-right .guardian-acro-stomp-ring {
+  border-color: rgba(251, 191, 36, 0.92);
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.68), inset 0 0 12px rgba(249, 115, 22, 0.45);
+}
+
+@keyframes acroStompRing {
+  0% {
+    opacity: 0.95;
+    transform: translate(-50%, 50%) scale(0.28);
+  }
+  65% {
+    opacity: 0.72;
+    transform: translate(-50%, 50%) scale(1.25);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 50%) scale(1.62);
+  }
+}
+
+.guardian-acro-badge {
+  position: absolute;
+  top: 4%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: linear-gradient(135deg, rgba(10, 18, 38, 0.92), rgba(2, 6, 23, 0.96));
+  border: 1px solid rgba(0, 240, 255, 0.85);
+  color: #67e8f9;
+  font-family: 'Cinzel', serif, sans-serif;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 999px;
+  box-shadow: 0 0 16px rgba(0, 240, 255, 0.45), inset 0 0 8px rgba(0, 240, 255, 0.18);
+  white-space: nowrap;
+  pointer-events: none;
+  animation: martialBadgeFloat 1.05s ease-out both;
+  z-index: 24;
+}
+
+.guardian-acro-fx.acro-side-right .guardian-acro-badge {
+  border-color: rgba(251, 191, 36, 0.88);
+  color: #fde68a;
+  box-shadow: 0 0 16px rgba(251, 191, 36, 0.48), inset 0 0 8px rgba(249, 115, 22, 0.25);
+}
+
+.guardian-acro-badge.stone-badge {
+  border-color: rgba(203, 213, 225, 0.75);
+  color: #e2e8f0;
+  box-shadow: 0 0 14px rgba(148, 163, 184, 0.45);
+}
+
+.mpg-avatar-wrap .mpg-avatar-img {
+  will-change: transform;
+}
+
+/* Continuous Hypnotic Pulse System (Pure 2D GPU Compositing — Zero 3D Tearing) */
 .anubis-guardian-figure {
   position: relative;
   width: 100%;
   will-change: transform;
   transform-origin: 50% 90%;
-  backface-visibility: hidden;
 }
 
 .left-col .anubis-guardian-figure {
@@ -2268,22 +2430,18 @@ body {
 
 @keyframes hypnoticLuminescenceAnubis {
   0%, 100% {
-    transform: translate3d(0, 0, 0) scale(1);
-    opacity: 0.97;
+    opacity: 0.96;
   }
   50% {
-    transform: translate3d(0, -3px, 0) scale(1.015);
     opacity: 1;
   }
 }
 
 @keyframes hypnoticLuminescenceBastet {
   0%, 100% {
-    transform: translate3d(0, 0, 0) scale(1);
-    opacity: 0.97;
+    opacity: 0.96;
   }
   50% {
-    transform: translate3d(0, -3px, 0) scale(1.015);
     opacity: 1;
   }
 }
@@ -2990,31 +3148,75 @@ body {
 
 .guardian-plaque-txt {
   position: absolute;
-  top: 35%;
-  left: 12%;
-  right: 12%;
-  bottom: 12%;
+  top: 40%;
+  left: 11%;
+  right: 11%;
+  bottom: 10%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 1px;
   text-align: center;
 }
 
 .guardian-plaque-txt span {
-  font-size: 0.55rem;
-  letter-spacing: 0.14em;
+  font-size: 0.48rem;
+  line-height: 1.05;
+  letter-spacing: 0.08em;
   color: #00ffff;
   font-weight: 800;
-  text-shadow: 0 0 6px #00ffff;
+  text-shadow: 0 0 6px #00ffff, 0 1px 2px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
 }
 
 .guardian-plaque-txt strong {
   font-family: var(--font-display);
-  font-size: 0.86rem;
-  letter-spacing: 0.1em;
+  font-size: 0.80rem;
+  line-height: 1.05;
+  letter-spacing: 0.08em;
   color: #ffea00;
   text-shadow: 0 0 10px #ff00ff, 0 2px 4px #000;
+}
+
+/* Fluid AI Martial Arts & Dance Guardian Motion Video */
+.guardian-motion-video-host {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+.guardian-motion-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: clamp(230px, 56vh, 430px);
+  object-fit: contain;
+  pointer-events: none;
+  background: transparent;
+  transition: opacity 0.45s ease;
+}
+
+.guardian-motion-video.is-loading {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+.guardian-motion-video.is-ready {
+  opacity: 1;
+}
+
+.guardian-motion-video.guardian-video-screen-fallback {
+  mix-blend-mode: screen;
+}
+
+/* Hide static closed-eye overlay when live fluid motion video is playing */
+.guardian-acrobatics-rig:has(.guardian-video-active) .guardian-blink-overlay {
+  display: none !important;
 }
 
 /* ============================================================================
@@ -10480,18 +10682,90 @@ body {
   }
 }
 
+/* Laptop / 1280px Desktop Topbar Fit Guard (981px - 1520px):
+   Ensure brand badge, balances, action pills, and right utility controls NEVER clip off-screen */
+@media (min-width: 981px) and (max-width: 1520px) {
+  .dc-casino-topbar {
+    padding: 4px 8px !important;
+    gap: 5px !important;
+    overflow: hidden !important;
+  }
+  .dc-topbar-brand .dc-brand-titles,
+  .dc-topbar-brand .dc-daniel-avatar {
+    display: none !important;
+  }
+  .dc-topbar-brand {
+    flex: 0 0 auto !important;
+    gap: 4px !important;
+  }
+  .dc-sweepstakes-control-center {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    justify-content: center !important;
+    gap: 4px !important;
+  }
+  .sweepstakes-mode-switch-box {
+    gap: 3px !important;
+    padding: 2px 4px !important;
+  }
+  .mode-switch-btn {
+    padding: 2px 7px !important;
+    min-width: unset !important;
+  }
+  .mode-switch-btn .mode-name {
+    font-size: 0.54rem !important;
+  }
+  .mode-switch-btn .mode-bal-val {
+    font-size: 0.72rem !important;
+  }
+  .sweepstakes-action-btns {
+    gap: 4px !important;
+    flex-wrap: nowrap !important;
+  }
+  .sweepstakes-action-btns .dc-pay-btn {
+    padding: 4px 7px !important;
+    gap: 4px !important;
+  }
+  .sweepstakes-action-btns .dc-pay-btn .pay-btn-primary {
+    font-size: 0.64rem !important;
+    letter-spacing: 0.03em !important;
+  }
+  .sweepstakes-action-btns .dc-pay-btn .pay-btn-icon {
+    width: 13px !important;
+    height: 13px !important;
+  }
+  .sweepstakes-action-btns .tx-history-btn {
+    padding: 5px 6px !important;
+  }
+  /* Avoid duplicate Daily Coin chip when desktop sweepstakes-action-btns already displays it */
+  .mobile-quick-actions .mobile-daily-coin-btn {
+    display: none !important;
+  }
+  .mobile-quick-actions {
+    gap: 4px !important;
+    flex-shrink: 0 !important;
+  }
+  .mobile-quick-actions .dc-action-btn {
+    padding: 5px 7px !important;
+    font-size: 0.68rem !important;
+  }
+}
+
 /* Mobile Slide-down Egyptian VIP Features Drawer */
 .mobile-features-drawer {
-  position: absolute;
-  top: 100%;
+  position: fixed;
+  top: calc(52px + env(safe-area-inset-top, 0px));
   left: 0;
   right: 0;
-  z-index: 60;
+  max-height: calc(100dvh - 56px - env(safe-area-inset-top, 0px));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  z-index: 9500;
   background: linear-gradient(180deg, rgba(14, 8, 28, 0.98) 0%, rgba(8, 3, 18, 0.99) 100%);
   border-bottom: 2px solid #ffd700;
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.9), 0 0 20px rgba(255, 215, 0, 0.25);
   backdrop-filter: blur(14px);
-  padding: 14px 16px 20px;
+  padding: 14px 16px calc(24px + env(safe-area-inset-bottom, 0px));
   animation: drawerSlideDown 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
@@ -10629,36 +10903,41 @@ body {
 }
 
 @media (max-width: 680px) and (orientation: portrait) {
-  /* Activate Mobile Bottom Command Center on Phones */
+  /* Activate Mobile Bottom Command Center on Phones & Narrow Portrait Panes (clean flex flow above footer) */
   .mobile-floating-control-dock {
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
+    position: relative !important;
+    bottom: auto !important;
+    left: auto !important;
+    right: auto !important;
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
     z-index: 80;
-    display: flex;
+    display: flex !important;
     flex-direction: column;
     justify-content: space-between;
-    height: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
-    max-height: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
-    padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px)) !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 5px 6px 6px !important;
     background: linear-gradient(180deg, rgba(16, 8, 30, 0.98) 0%, rgba(6, 2, 14, 0.99) 100%);
     border-top: 2px solid #ffd700;
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.95), 0 0 20px rgba(255, 215, 0, 0.35);
     backdrop-filter: blur(14px);
-    gap: 4px;
+    gap: 5px !important;
     box-sizing: border-box !important;
-    overflow: hidden !important;
+    overflow: visible !important;
   }
 
-  /* Offset container so dock doesn't obscure content */
+  /* Full-height flex shell with zero dead padding voids and zero horizontal overflow */
   .casino-app-root {
+    width: 100% !important;
+    max-width: 100% !important;
     height: 100vh !important;
     max-height: 100vh !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
     overflow: hidden !important;
-    padding-bottom: calc(98px + env(safe-area-inset-bottom, 0px)) !important;
+    padding-bottom: 0 !important;
     box-sizing: border-box !important;
   }
 
@@ -10667,24 +10946,26 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 5px;
     width: 100%;
-    height: 36px;
+    min-width: 0;
+    height: 34px;
     box-sizing: border-box;
   }
 
   .mobile-dock-bal-card {
-    flex: 1;
+    flex: 1 1 0;
     min-width: 0;
     height: 34px;
     background: linear-gradient(135deg, rgba(28, 14, 52, 0.95) 0%, rgba(12, 6, 24, 0.98) 100%);
     border: 1.5px solid rgba(255, 215, 0, 0.6);
     border-radius: 8px;
-    padding: 2px 8px;
+    padding: 2px 6px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 4px;
+    overflow: hidden;
     box-shadow: inset 0 1px 3px rgba(255, 215, 0, 0.25), 0 2px 8px rgba(0, 0, 0, 0.6);
     cursor: pointer;
     touch-action: manipulation;
@@ -10831,19 +11112,145 @@ body {
     letter-spacing: 0.02em;
   }
 
-  /* Tier 2: Spin, Bet & Win Controls */
+  /* Tier 2: Spin, Bet & Win Controls — Fluid fit from 320px to 680px with zero right-edge clipping */
   .mobile-dock-bottom-controls {
     display: flex;
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    height: 48px;
-    gap: 4px;
+    min-width: 0;
+    height: 50px;
+    gap: 3px;
     box-sizing: border-box;
+  }
+
+  .mobile-dock-vip-deal-btn {
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 2px 7px !important;
+    font-size: clamp(0.56rem, 2.2vw, 0.66rem) !important;
+    white-space: nowrap !important;
+    gap: 3px !important;
+  }
+
+  .mobile-dock-buy-btn {
+    padding: 2px 7px !important;
+    gap: 4px !important;
+  }
+
+  .mobile-dock-lines-group,
+  .mobile-dock-bet-group {
+    padding: 2px 3px !important;
+    gap: 2px !important;
+    flex-shrink: 1 !important;
+    min-width: 0 !important;
+  }
+
+  .mobile-dock-btn.lines-stepper-btn,
+  .mobile-dock-btn.bet-stepper-btn {
+    width: clamp(20px, 5.5vw, 26px) !important;
+    height: clamp(20px, 5.5vw, 26px) !important;
+    font-size: 0.85rem !important;
+    flex-shrink: 0 !important;
+  }
+
+  .mobile-dock-lines-info {
+    min-width: clamp(24px, 6.2vw, 32px) !important;
+  }
+
+  .mobile-dock-bet-info {
+    min-width: clamp(32px, 8.2vw, 42px) !important;
+  }
+
+  .mobile-dock-label {
+    font-size: clamp(0.46rem, 1.7vw, 0.54rem) !important;
+  }
+
+  .mobile-dock-val,
+  .mobile-dock-win-val {
+    font-size: clamp(0.64rem, 2.5vw, 0.78rem) !important;
+  }
+
+  .mobile-dock-subval {
+    font-size: clamp(0.44rem, 1.6vw, 0.54rem) !important;
+  }
+
+  .mobile-dock-spin-btn {
+    width: clamp(48px, 13vw, 56px) !important;
+    height: clamp(48px, 13vw, 56px) !important;
+    margin-top: -6px !important;
+  }
+
+  .mobile-dock-right-group {
+    gap: 3px !important;
+    flex-shrink: 1 !important;
+    min-width: 0 !important;
+  }
+
+  .mobile-dock-win-info {
+    min-width: clamp(32px, 8vw, 44px) !important;
+    padding: 2px 4px !important;
+  }
+
+  .mobile-dock-turbo-btn {
+    padding: 3px 5px !important;
+    font-size: clamp(0.50rem, 1.9vw, 0.60rem) !important;
+    min-height: 30px !important;
+    gap: 2px !important;
+  }
+
+  .mobile-dock-auto-btn {
+    padding: 3px 6px !important;
+    font-size: clamp(0.52rem, 2vw, 0.68rem) !important;
+    min-height: 30px !important;
+    min-width: clamp(34px, 9.5vw, 46px) !important;
+  }
+
+  /* Compact ultra-narrow mobile dock fit (<= 390px) preventing button collisions */
+  @media (max-width: 390px) {
+    .mobile-dock-row,
+    .mobile-bottom-dock {
+      gap: 3px !important;
+      padding-left: 4px !important;
+      padding-right: 4px !important;
+    }
+    .mobile-dock-lines-group,
+    .mobile-dock-bet-group {
+      padding: 2px !important;
+      gap: 1px !important;
+    }
+    .mobile-dock-btn.lines-stepper-btn,
+    .mobile-dock-btn.bet-stepper-btn {
+      width: 20px !important;
+      height: 20px !important;
+      font-size: 0.78rem !important;
+    }
+    .mobile-dock-lines-info {
+      min-width: 22px !important;
+    }
+    .mobile-dock-bet-info {
+      min-width: 28px !important;
+    }
+    .mobile-dock-spin-btn {
+      width: 44px !important;
+      height: 44px !important;
+      margin-top: 0 !important;
+      flex-shrink: 0 !important;
+    }
+    .mobile-dock-win-info {
+      display: none !important;
+    }
+    .mobile-dock-auto-btn {
+      min-width: 32px !important;
+      padding: 2px 4px !important;
+      font-size: 0.56rem !important;
+    }
   }
 
   /* Compact Phone Topbar: Prevent truncation/cutting off of elements */
   .dc-casino-topbar {
+    width: 100% !important;
+    max-width: 100% !important;
     height: 42px !important;
     min-height: 42px !important;
     max-height: 42px !important;
@@ -10859,7 +11266,7 @@ body {
 
   .dc-topbar-brand {
     gap: 3px !important;
-    flex-shrink: 1 !important;
+    flex: 1 1 0 !important;
     min-width: 0 !important;
     overflow: hidden !important;
   }
@@ -10998,13 +11405,15 @@ body {
     display: none !important;
   }
 
-  /* Expand Slot Stage to Fill Mobile Screen */
+  /* Expand Slot Stage to Fill All Remaining Space Between Topbar and Bottom Command Dock */
   .slot-stage-container {
     flex: 1 1 0 !important;
     min-height: 0 !important;
-    max-height: calc(100dvh - 44px - 64px - env(safe-area-inset-bottom, 0px)) !important;
+    min-width: 0 !important;
+    max-height: none !important;
     width: 100% !important;
-    padding: 2px 4px !important;
+    max-width: 100% !important;
+    padding: 4px 6px !important;
     margin: 0 auto !important;
     overflow: hidden !important;
     display: flex !important;
@@ -11017,22 +11426,32 @@ body {
   .slot-cabinet-wrapper {
     flex: 1 1 0 !important;
     min-height: 0 !important;
+    min-width: 0 !important;
     max-height: 100% !important;
     width: 100% !important;
-    max-width: 98vw !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
     display: flex !important;
     flex-direction: column !important;
     justify-content: center !important;
     align-items: center !important;
-    gap: 3px !important;
+    gap: 4px !important;
+    box-sizing: border-box !important;
   }
 
-  /* LARGER CABINET & REELS IN PORTRAIT: Maximize tile/symbol size */
+  /* LARGER CABINET & REELS IN PORTRAIT: Preserve exact 5:3 reel aspect ratio with zero clipping */
+  .reel-cabinet-stage-slot {
+    width: 100% !important;
+    min-width: 0 !important;
+    flex: 1 1 0 !important;
+    min-height: 0 !important;
+  }
+
   .reel-cabinet-stage-slot > .reel-cabinet-box {
     position: relative !important;
     aspect-ratio: 5 / 3.42 !important; /* Tight aspect ratio built around the 5x3 reels + top arch */
-    width: min(100%, calc((100vh - 340px) * (5 / 3.42))) !important;
-    width: min(100%, calc((100dvh - 340px) * (5 / 3.42))) !important;
+    width: min(100%, calc((100vh - 348px) * (5 / 3.42))) !important;
+    width: min(100%, calc((100dvh - 348px) * (5 / 3.42))) !important;
     max-width: 100% !important;
     max-height: 100% !important;
     height: auto !important;
@@ -11067,17 +11486,58 @@ body {
 
   .cabinet-arch-engraving {
     position: absolute !important;
-    top: 9.8% !important;
-    left: 0 !important;
-    right: 0 !important;
-    height: 3.2% !important;
-    font-size: 0.46rem !important;
+    top: 9.2% !important;
+    left: 50% !important;
+    right: auto !important;
+    transform: translateX(-50%) !important;
+    width: auto !important;
+    max-width: 92% !important;
+    height: auto !important;
+    padding: 1px 10px !important;
+    font-size: clamp(0.40rem, 1.7vw, 0.52rem) !important;
     letter-spacing: 0.08em !important;
     display: flex !important;
     justify-content: center !important;
     align-items: center !important;
     gap: 4px !important;
+    overflow: hidden !important;
     z-index: 12 !important;
+  }
+
+  /* Constrain Portrait Guardians Bar cleanly inside narrow viewports so it never widens the cabinet */
+  .mobile-portrait-guardians-bar {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    padding: 0 2px !important;
+    gap: 5px !important;
+    overflow: hidden !important;
+  }
+
+  .mpg-companion-pill {
+    min-width: 0 !important;
+    overflow: hidden !important;
+    padding: 3px 6px !important;
+    gap: 5px !important;
+  }
+
+  .mpg-avatar-img {
+    width: clamp(22px, 6vw, 30px) !important;
+    height: clamp(22px, 6vw, 30px) !important;
+  }
+
+  .mpg-name {
+    font-size: clamp(0.48rem, 2.1vw, 0.62rem) !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    max-width: 100% !important;
+  }
+
+  .mpg-stage {
+    font-size: clamp(0.44rem, 1.9vw, 0.56rem) !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    max-width: 100% !important;
   }
 
   /* 2026 Progressive Jackpot Marquee Strip: Sleek header-level bar above stage in vertical phone mode */
@@ -11086,12 +11546,14 @@ body {
     justify-content: center !important;
     align-items: center !important;
     width: 100% !important;
-    max-width: min(98vw, calc((100dvh - 165px) * (5 / 3.42))) !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
     height: 28px !important;
     min-height: 26px !important;
     max-height: 30px !important;
-    margin: 0 auto 3px auto !important;
-    padding: 0 4px !important;
+    margin: 0 auto 2px auto !important;
+    padding: 0 2px !important;
     z-index: 25 !important;
     flex-shrink: 0 !important;
   }
@@ -11165,8 +11627,10 @@ body {
 
   /* FULL-WIDTH STACKED BONUS & WIN BAR (No text cut-off, no overlapping) */
   .cabinet-bonus-and-win-bar {
-    width: 98% !important;
-    max-width: min(98vw, calc((100dvh - 165px) * (5 / 3.42))) !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
     height: auto !important;
     min-height: unset !important;
     margin: 2px auto !important;
@@ -11178,6 +11642,8 @@ body {
 
   .cabinet-bonus-and-win-bar .scarab-collector-meter {
     width: 100% !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
     height: auto !important;
     min-height: 34px !important;
     padding: 3px 8px !important;
@@ -11209,6 +11675,8 @@ body {
     align-items: center !important;
     font-size: 0.52rem !important;
     line-height: 1.1 !important;
+    gap: 4px !important;
+    min-width: 0 !important;
   }
 
   .meter-title {
@@ -11216,40 +11684,45 @@ body {
     white-space: nowrap !important;
     overflow: hidden !important;
     text-overflow: ellipsis !important;
+    min-width: 0 !important;
   }
 
   .meter-count {
     font-size: 0.50rem !important;
     white-space: nowrap !important;
+    flex-shrink: 0 !important;
   }
 
   .meter-gem-pips {
     display: flex !important;
     flex-wrap: nowrap !important;
     justify-content: space-between !important;
-    gap: 2px !important;
+    gap: 1.5px !important;
     margin-top: 1px !important;
     width: 100% !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
   }
 
   .meter-gem-pip {
-    width: 5px !important;
+    flex: 1 1 0 !important;
+    min-width: 2px !important;
+    max-width: 6px !important;
+    width: auto !important;
     height: 5px !important;
-    flex-shrink: 1 !important;
   }
 
   .cabinet-bonus-and-win-bar .verified-win-pill {
     width: 100% !important;
-    height: 20px !important;
+    height: auto !important;
     min-height: 20px !important;
-    padding: 1px 6px !important;
-    font-size: 0.56rem !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    white-space: nowrap !important;
+    padding: 2px 6px !important;
+    font-size: clamp(0.48rem, 2vw, 0.56rem) !important;
+    line-height: 1.2 !important;
+    display: block !important;
+    text-align: center !important;
+    white-space: normal !important;
     overflow: hidden !important;
-    text-overflow: ellipsis !important;
     box-sizing: border-box !important;
     border-radius: 6px !important;
   }
@@ -11291,6 +11764,39 @@ body {
     margin-top: 10px !important;
     padding: 10px 32px !important;
     font-size: 0.95rem !important;
+  }
+}
+
+/* Narrow Portrait Panes & Compact Phones (<= 460px wide): Prevent topbar/dock text overflow */
+@media (max-width: 460px) and (orientation: portrait) {
+  .mobile-bal-switch-hint {
+    display: none !important;
+  }
+  .mode-switch-btn {
+    padding: 2px 4px !important;
+  }
+  .mode-switch-btn .mode-bal-val,
+  .mode-switch-btn.active .mode-bal-val,
+  .mode-switch-btn.sc-mode.active .mode-bal-val {
+    font-size: 0.66rem !important;
+  }
+  .mobile-buy-main {
+    font-size: 0.58rem !important;
+  }
+  .mobile-buy-sub {
+    font-size: 0.46rem !important;
+  }
+}
+
+@media (max-width: 390px) and (orientation: portrait) {
+  .dc-casino-name {
+    display: none !important;
+  }
+  .mobile-bal-currency-name {
+    display: none !important;
+  }
+  .mobile-dock-turbo-btn svg {
+    display: none !important;
   }
 }
 
@@ -11989,13 +12495,18 @@ body {
     height: 48px !important;
     min-height: 48px !important;
     max-height: 48px !important;
-    padding: 4px 16px !important;
+    padding: 4px 10px !important;
+    overflow: hidden !important;
+  }
+
+  .dc-sweepstakes-control-center .sweepstakes-action-btns {
+    display: none !important;
   }
 
   .slot-stage-container {
     flex: 1 1 0 !important;
     min-height: 0 !important;
-    max-height: calc(100dvh - 48px) !important;
+    max-height: none !important;
     overflow: hidden !important;
     padding: 6px 12px !important;
     display: flex !important;
@@ -12029,15 +12540,26 @@ body {
 
   .cabinet-bonus-and-win-bar {
     margin: 4px auto !important;
-    height: 32px !important;
-    min-height: 32px !important;
+    height: auto !important;
+    min-height: unset !important;
   }
 
   .cabinet-status-pediment {
     margin-top: 4px !important;
     padding: 4px 12px !important;
-    height: 42px !important;
-    min-height: 42px !important;
+    height: auto !important;
+    min-height: 36px !important;
+  }
+}
+
+/* Narrow Desktop / Split-Screen Chromebook Topbar Guard (<= 980px): prevent store action buttons from pushing VIP off-screen */
+@media (max-width: 980px) {
+  .dc-casino-topbar {
+    overflow: hidden !important;
+    padding: 4px 10px !important;
+  }
+  .dc-sweepstakes-control-center .sweepstakes-action-btns {
+    display: none !important;
   }
 }
 
@@ -12166,8 +12688,8 @@ body {
    Comprehensive support for Phones, Foldables, Tablets, Laptops, Desktops, and Auto
    ============================================================================ */
 
-/* 1. Foldable Unfolded (Inner Screen: Galaxy Z Fold, Pixel Fold, OnePlus Open) */
-@media (min-width: 600px) and (max-width: 980px) and (min-aspect-ratio: 4/5) and (max-aspect-ratio: 5/4) {
+/* 1. Foldable Unfolded (Inner Screen: Galaxy Z Fold, Pixel Fold, OnePlus Open — strictly >= 681px so <= 680px portrait never collides) */
+@media (min-width: 681px) and (max-width: 980px) and (min-aspect-ratio: 4/5) and (max-aspect-ratio: 5/4) {
   .casino-app-root {
     height: 100vh !important;
     max-height: 100vh !important;
@@ -12176,12 +12698,16 @@ body {
     overflow: hidden !important;
   }
   .slot-stage-container {
+    flex-direction: row !important;
     padding: 6px 12px !important;
     gap: 8px !important;
   }
   .anubis-guardian-column {
     display: flex !important;
     width: clamp(80px, 10vw, 110px) !important;
+  }
+  .mobile-portrait-guardians-bar {
+    display: none !important;
   }
   .slot-cabinet-wrapper {
     flex: 1 1 0 !important;
@@ -12221,8 +12747,8 @@ body {
     font-size: 0.48rem !important;
   }
   .mobile-floating-control-dock {
-    height: 56px !important;
-    padding: 4px 8px !important;
+    height: auto !important;
+    padding: 4px 6px !important;
   }
 }
 
@@ -12381,9 +12907,8 @@ body {
   }
 }
 
-/* 5. Foldable Tabletop Posture (Half-Folded Dual-Pane Mode) */
-@media (horizontal-viewport-segments: 1) and (vertical-viewport-segments: 2),
-       (max-aspect-ratio: 1/1) and (min-height: 580px) and (max-height: 1080px) and (orientation: portrait) {
+/* 5. Foldable Tabletop Posture (True Dual-Pane Hardware Foldables ONLY — never hijacks regular portrait panes!) */
+@media (horizontal-viewport-segments: 1) and (vertical-viewport-segments: 2) {
   .casino-app-root {
     display: flex !important;
     flex-direction: column !important;
@@ -14797,6 +15322,27 @@ body {
   text-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
 }
 
+.ambient-music-widget[data-adaptive-tier="charged"],
+.ambient-music-widget[data-adaptive-tier="apex"] {
+  border-color: rgba(255, 215, 0, 0.68);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55), 0 0 14px rgba(255, 215, 0, 0.3);
+}
+
+.ambient-music-widget[data-adaptive-tier="suspense"] {
+  border-color: rgba(249, 115, 22, 0.8);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.6), 0 0 16px rgba(249, 115, 22, 0.4);
+}
+
+.ambient-music-pill.playing.tier-apex {
+  color: #fde047;
+  text-shadow: 0 0 10px rgba(253, 224, 71, 0.65);
+}
+
+.ambient-music-pill.playing.tier-suspense {
+  color: #fb923c;
+  text-shadow: 0 0 10px rgba(251, 146, 60, 0.75);
+}
+
 .ambient-music-pill.paused {
   color: #94a3b8;
   opacity: 0.75;
@@ -14890,6 +15436,29 @@ body {
   color: #38bdf8;
   text-align: right;
   font-weight: 600;
+}
+
+.vol-popover-adaptive {
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #94a3b8;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 4px;
+  text-align: center;
+}
+
+.vol-popover-adaptive.tier-flow {
+  color: #38bdf8;
+}
+
+.vol-popover-adaptive.tier-charged,
+.vol-popover-adaptive.tier-apex {
+  color: #ffd700;
+}
+
+.vol-popover-adaptive.tier-suspense {
+  color: #fb923c;
 }
 
 @media (max-width: 900px) {
@@ -20370,6 +20939,13 @@ body {
   }
 }
 
+/* Hide portrait companion bar when Foldable Unfolded shows full side guardians */
+@media (min-width: 681px) and (max-width: 980px) and (min-aspect-ratio: 4/5) and (max-aspect-ratio: 5/4) {
+  .mobile-portrait-guardians-bar {
+    display: none !important;
+  }
+}
+
 .mpg-companion-pill {
   flex: 1 1 0;
   display: flex;
@@ -20420,8 +20996,13 @@ body {
   flex-shrink: 0;
 }
 
+.mpg-companion-pill.stage-0 {
+  border-color: rgba(148, 163, 184, 0.38);
+  filter: saturate(0.42);
+}
+
 .mpg-companion-pill.stage-0 .mpg-avatar-img {
-  filter: grayscale(0.75) brightness(0.82);
+  filter: grayscale(1) sepia(0.28) contrast(1.08) brightness(0.65);
 }
 
 .mpg-meta {
@@ -23482,13 +24063,18 @@ html[data-perf-tier="lite"] .pillar-neon-inlay-pulse {
 /* Compact mobile footer strip inside app root (never overlaps controls) */
 @media (max-width: 768px) {
   .dc-legal-footer {
-    gap: 6px;
-    padding: 3px 8px;
-    font-size: 0.58rem;
+    gap: 3px 6px;
+    padding: 3px 8px max(4px, env(safe-area-inset-bottom, 0px));
+    font-size: 0.56rem;
   }
   .dc-legal-brand { display: none; }
-  .dc-legal-links button { padding: 2px 5px; }
-  .dc-legal-amoe { font-size: 0.56rem; }
+  .dc-legal-links button { padding: 1px 5px; }
+  .dc-legal-amoe {
+    font-size: 0.54rem;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+  }
 }
 
 /* ==========================================================================
@@ -23865,15 +24451,17 @@ html[data-perf-tier="lite"] .fs-blacklight-drip {
 /* Floating Interactive Clickable Free Daily Bonus Coin Card */
 .daily-bonus-coin-widget {
   position: fixed;
-  top: calc(var(--topbar-h, 58px) + env(safe-area-inset-top, 0px) + 10px);
-  left: 50%;
-  transform: translateX(-50%);
+  top: calc(var(--topbar-h, 52px) + env(safe-area-inset-top, 0px) + 34px);
+  right: 12px;
+  left: auto;
+  transform: none;
   z-index: 2600;
   display: flex;
   align-items: center;
-  gap: 10px;
-  max-width: min(460px, calc(100vw - 20px));
-  padding: 8px 10px 8px 12px;
+  gap: 6px;
+  max-width: min(358px, calc(100vw - 24px));
+  box-sizing: border-box;
+  padding: 5px 8px;
   border-radius: 999px;
   background: linear-gradient(135deg, rgba(6, 26, 20, 0.96) 0%, rgba(16, 12, 34, 0.96) 65%, rgba(42, 24, 6, 0.96) 100%);
   border: 2px solid #fde047;
@@ -23887,14 +24475,16 @@ html[data-perf-tier="lite"] .fs-blacklight-drip {
 .daily-bonus-coin-action {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 7px;
   background: transparent;
   border: 0;
-  padding: 2px 4px 2px 0;
+  padding: 0 2px 0 0;
   color: inherit;
   cursor: pointer;
   text-align: left;
-  min-height: 48px;
+  min-height: 40px;
 }
 
 .daily-bonus-coin-action:disabled {
@@ -23904,8 +24494,8 @@ html[data-perf-tier="lite"] .fs-blacklight-drip {
 
 .daily-bonus-coin-medallion {
   position: relative;
-  width: 48px;
-  height: 48px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   flex-shrink: 0;
   display: flex;
@@ -23913,11 +24503,11 @@ html[data-perf-tier="lite"] .fs-blacklight-drip {
   align-items: center;
   justify-content: center;
   background: radial-gradient(circle at 30% 28%, #fef9c3 0%, #fbbf24 38%, #d97706 72%, #78350f 100%);
-  border: 2.5px solid #fef08a;
+  border: 2px solid #fef08a;
   box-shadow:
-    0 0 18px rgba(251, 191, 36, 0.85),
-    inset 0 2px 6px rgba(255, 255, 255, 0.65),
-    inset 0 -3px 6px rgba(120, 53, 15, 0.6);
+    0 0 16px rgba(251, 191, 36, 0.85),
+    inset 0 2px 5px rgba(255, 255, 255, 0.65),
+    inset 0 -3px 5px rgba(120, 53, 15, 0.6);
   color: #1f1102;
   font-family: var(--font-royal);
   line-height: 1;
@@ -23930,13 +24520,13 @@ html[data-perf-tier="lite"] .fs-blacklight-drip {
 }
 
 .daily-bonus-coin-medallion strong {
-  font-size: 0.95rem;
+  font-size: 0.78rem;
   font-weight: 900;
   letter-spacing: -0.02em;
 }
 
 .daily-bonus-coin-medallion span {
-  font-size: 0.56rem;
+  font-size: 0.5rem;
   font-weight: 900;
   letter-spacing: 0.08em;
 }
@@ -23944,51 +24534,52 @@ html[data-perf-tier="lite"] .fs-blacklight-drip {
 .daily-bonus-coin-copy {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
 }
 
 .daily-bonus-coin-kicker {
-  font-size: 0.64rem;
+  font-size: 0.56rem;
   font-weight: 900;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   color: #6ee7b7;
   text-transform: uppercase;
 }
 
 .daily-bonus-coin-title {
   font-family: var(--font-royal);
-  font-size: 0.86rem;
+  font-size: 0.72rem;
   font-weight: 900;
   color: #fef08a;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   white-space: nowrap;
 }
 
 .daily-bonus-coin-sub {
-  font-size: 0.72rem;
+  font-size: 0.62rem;
   font-weight: 700;
   color: #e2e8f0;
+  line-height: 1.15;
 }
 
 .daily-bonus-coin-cta {
-  padding: 8px 14px;
+  padding: 6px 10px;
   border-radius: 999px;
   background: linear-gradient(135deg, #10b981 0%, #059669 100%);
   border: 1.5px solid #a7f3d0;
   color: #ffffff;
   font-family: var(--font-royal);
-  font-size: 0.74rem;
+  font-size: 0.64rem;
   font-weight: 900;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   white-space: nowrap;
-  box-shadow: 0 0 14px rgba(16, 185, 129, 0.55);
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.55);
   flex-shrink: 0;
 }
 
 .daily-bonus-coin-close {
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.22);
   background: rgba(255, 255, 255, 0.08);
@@ -24028,6 +24619,9 @@ html[data-perf-tier="lite"] .fs-blacklight-drip {
 @media (max-width: 680px), (max-height: 560px) and (orientation: landscape) {
   .daily-bonus-coin-widget {
     top: calc(44px + env(safe-area-inset-top, 0px));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
     padding: 5px 8px;
     gap: 6px;
   }
@@ -24288,4 +24882,1975 @@ html[data-perf-tier="lite"] .fs-blacklight-drip {
   .bonus-stats-ribbon.bonus-stats-ribbon-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* ============================================================================
+   SACRED RELIC ALBUM & GUARDIAN MASTERY META-PROGRESSION UI
+   ============================================================================ */
+.relic-album-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9120;
+  background: rgba(4, 2, 14, 0.86);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(12px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom));
+}
+
+.relic-album-shell {
+  width: min(920px, 100%);
+  max-height: min(88vh, 840px);
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(165deg, rgba(20, 12, 42, 0.98) 0%, rgba(9, 6, 22, 0.99) 100%);
+  border: 1.5px solid rgba(255, 210, 74, 0.5);
+  border-radius: 18px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85), 0 0 36px rgba(255, 210, 74, 0.22);
+  overflow: hidden;
+  color: #f8fafc;
+}
+
+.relic-album-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid rgba(255, 210, 74, 0.22);
+  background: linear-gradient(90deg, rgba(255, 210, 74, 0.12), rgba(0, 240, 255, 0.06), rgba(16, 185, 129, 0.08));
+}
+
+.relic-album-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.3px;
+  color: #67e8f9;
+  text-transform: uppercase;
+}
+
+.relic-album-title {
+  margin: 2px 0 0;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: clamp(1rem, 2.2vw, 1.35rem);
+  font-weight: 900;
+  letter-spacing: 1px;
+  background: linear-gradient(180deg, #fff5c2 0%, #ffd24a 55%, #d97706 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.relic-album-close-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 210, 74, 0.4);
+  background: rgba(255, 255, 255, 0.07);
+  color: #fde68a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.relic-album-close-btn:hover {
+  background: rgba(255, 210, 74, 0.18);
+}
+
+.relic-album-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.relic-summary-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 210, 74, 0.22);
+}
+
+.relic-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.relic-summary-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  color: #cbd5e1;
+}
+
+.relic-summary-val {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #ffd24a;
+}
+
+.relic-summary-val.cyan {
+  color: #38bdf8;
+}
+
+.relic-progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.relic-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.relic-progress-fill.gold {
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+}
+
+.relic-progress-fill.cyan {
+  background: linear-gradient(90deg, #0284c7, #00f0ff);
+}
+
+.relic-progress-fill.emerald {
+  background: linear-gradient(90deg, #10b981, #6ee7b7);
+}
+
+.relic-summary-sub {
+  margin-top: 5px;
+  font-size: 10.5px;
+  color: #a5b4fc;
+  line-height: 1.3;
+}
+
+.relic-aura-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 18px;
+  background: rgba(0, 0, 0, 0.28);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.relic-aura-bar-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+  color: #fde68a;
+}
+
+.relic-aura-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.relic-aura-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.relic-aura-pill.unlocked {
+  color: #f8fafc;
+  border-color: color-mix(in srgb, var(--aura-accent, #ffd24a) 60%, transparent);
+}
+
+.relic-aura-pill.equipped {
+  background: color-mix(in srgb, var(--aura-accent, #ffd24a) 24%, rgba(15, 23, 42, 0.9));
+  border-color: var(--aura-accent, #ffd24a);
+  color: #ffffff;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--aura-accent, #ffd24a) 45%, transparent);
+}
+
+.relic-aura-pill.locked {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.relic-album-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.relic-set-section {
+  border-radius: 14px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.relic-set-section.set-complete {
+  border-color: var(--set-accent, #ffd24a);
+  box-shadow: 0 0 22px color-mix(in srgb, var(--set-accent, #ffd24a) 22%, transparent);
+}
+
+.relic-set-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.relic-set-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 900;
+  letter-spacing: 0.9px;
+  color: var(--set-accent, #ffd24a);
+}
+
+.relic-set-sub {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.relic-set-sub span {
+  color: #fde68a;
+  font-weight: 700;
+}
+
+.relic-set-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.relic-set-count {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+}
+
+.relic-set-claim-btn,
+.relic-demo-move-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 5px 11px;
+  border-radius: 9px;
+  border: none;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+}
+
+.relic-set-claim-btn {
+  background: linear-gradient(180deg, #ffe08a, #d97706);
+  color: #1f1302;
+}
+
+.relic-demo-move-btn {
+  background: linear-gradient(135deg, #0284c7, #7c3aed);
+  color: #ffffff;
+  border: 1px solid rgba(103, 232, 249, 0.65);
+}
+
+.relic-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.relic-card {
+  display: flex;
+  flex-direction: column;
+  padding: 9px;
+  border-radius: 12px;
+  background: rgba(10, 8, 26, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.relic-card.unlocked {
+  border-color: var(--rarity-border, rgba(255, 210, 74, 0.45));
+  background: linear-gradient(175deg, rgba(28, 18, 56, 0.92), rgba(10, 8, 24, 0.96));
+}
+
+.relic-card.locked .relic-art-img {
+  filter: grayscale(1) brightness(0.38) contrast(1.1);
+  opacity: 0.72;
+}
+
+.relic-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.relic-rarity-tag {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.7px;
+  color: var(--rarity-color, #34d399);
+}
+
+.relic-owned-tag {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+.relic-lock-icon {
+  color: #64748b;
+}
+
+.relic-art-frame {
+  height: 76px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 7px;
+  border-radius: 9px;
+  background: radial-gradient(circle, rgba(255, 210, 74, 0.14), rgba(0, 0, 0, 0.35));
+  overflow: hidden;
+}
+
+.relic-art-img {
+  max-height: 68px;
+  max-width: 88%;
+  object-fit: contain;
+}
+
+.relic-card-name {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fef3c7;
+  margin-bottom: 3px;
+  line-height: 1.25;
+}
+
+.relic-card-desc {
+  font-size: 10px;
+  color: #94a3b8;
+  line-height: 1.35;
+  flex: 1 1 auto;
+}
+
+.relic-card.unlocked .relic-card-desc {
+  color: #cbd5e1;
+}
+
+.relic-forge-btn {
+  margin-top: 8px;
+  min-height: 32px;
+  border-radius: 8px;
+  border: none;
+  background: linear-gradient(180deg, #34d399, #059669);
+  color: #022c22;
+  font-size: 10.5px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+/* Non-Blocking Relic Discovery Toast */
+.relic-discovery-toast {
+  position: fixed;
+  top: max(68px, calc(env(safe-area-inset-top) + 56px));
+  right: 16px;
+  z-index: 9050;
+  max-width: min(350px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(18, 12, 42, 0.96), rgba(8, 16, 36, 0.96));
+  border: 1.5px solid var(--toast-accent, #ffd24a);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.78), 0 0 22px color-mix(in srgb, var(--toast-accent, #ffd24a) 45%, transparent);
+  cursor: pointer;
+  animation: relicToastSlideIn 0.36s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.relic-discovery-toast-art {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 3px;
+  flex-shrink: 0;
+}
+
+.relic-discovery-toast-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.relic-discovery-toast-title {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  color: #fde68a;
+}
+
+.relic-discovery-toast-sub {
+  font-size: 10.5px;
+  color: #e2e8f0;
+  margin-top: 2px;
+  line-height: 1.3;
+}
+
+@keyframes relicToastSlideIn {
+  0% { opacity: 0; transform: translate3d(28px, -8px, 0) scale(0.94); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+/* Equippable Guardian Pedestal Mastery Auras */
+.anubis-guardian-column.guardian-aura-emerald_dynasty .guardian-floor-runes {
+  box-shadow: 0 0 28px rgba(16, 185, 129, 0.85), inset 0 0 16px rgba(52, 211, 153, 0.7) !important;
+  border-color: #34d399 !important;
+}
+
+.anubis-guardian-column.guardian-aura-emerald_dynasty .guardian-living-aura {
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.42) 0%, rgba(251, 191, 36, 0.16) 52%, transparent 74%) !important;
+}
+
+.anubis-guardian-column.guardian-aura-solar_master .guardian-floor-runes {
+  box-shadow: 0 0 32px rgba(0, 240, 255, 0.92), inset 0 0 18px rgba(251, 191, 36, 0.75) !important;
+  border-color: #00f0ff !important;
+}
+
+.anubis-guardian-column.guardian-aura-solar_master .guardian-living-aura {
+  background: radial-gradient(circle, rgba(0, 240, 255, 0.45) 0%, rgba(251, 191, 36, 0.22) 50%, transparent 74%) !important;
+}
+
+.anubis-guardian-column.guardian-aura-celestial_sovereign .guardian-floor-runes {
+  box-shadow: 0 0 38px rgba(251, 191, 36, 0.98), 0 0 64px rgba(192, 132, 252, 0.65), inset 0 0 22px rgba(255, 255, 255, 0.7) !important;
+  border-color: #fde047 !important;
+}
+
+.anubis-guardian-column.guardian-aura-celestial_sovereign .guardian-living-aura {
+  background: radial-gradient(circle, rgba(253, 224, 71, 0.48) 0%, rgba(192, 132, 252, 0.28) 48%, transparent 74%) !important;
+}
+
+@media (max-width: 760px) {
+  .relic-album-summary-strip {
+    grid-template-columns: 1fr;
+  }
+  .relic-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ============================================================================
+   SHARED META MODALS (SOLAR CUP LEADERBOARD, 7-DAY STREAK CALENDAR, FTUE COACH)
+   ============================================================================ */
+.meta-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9130;
+  background: rgba(4, 2, 14, 0.86);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(12px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom));
+}
+
+.meta-modal-shell {
+  width: min(760px, 100%);
+  max-height: min(88vh, 820px);
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(165deg, rgba(20, 12, 42, 0.98) 0%, rgba(8, 6, 22, 0.99) 100%);
+  border: 1.5px solid rgba(255, 210, 74, 0.5);
+  border-radius: 18px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85), 0 0 34px rgba(255, 210, 74, 0.22);
+  overflow: hidden;
+  color: #f8fafc;
+}
+
+.meta-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid rgba(255, 210, 74, 0.22);
+  background: linear-gradient(90deg, rgba(255, 210, 74, 0.12), rgba(0, 240, 255, 0.08));
+}
+
+.meta-modal-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+}
+
+.meta-modal-title {
+  margin: 2px 0 0;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: clamp(1rem, 2.2vw, 1.35rem);
+  font-weight: 900;
+  background: linear-gradient(180deg, #fff5c2 0%, #ffd24a 55%, #d97706 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Solar Cup Weekly Leaderboard */
+.solar-cup-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.solar-cup-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: rgba(0, 240, 255, 0.12);
+  border: 1px solid rgba(0, 240, 255, 0.4);
+  color: #67e8f9;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.solar-cup-reward-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 18px;
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.22), rgba(251, 191, 36, 0.18));
+  border-bottom: 1px solid rgba(251, 191, 36, 0.45);
+}
+
+.solar-cup-reward-banner strong {
+  display: block;
+  font-size: 12px;
+  color: #fde68a;
+}
+
+.solar-cup-reward-banner span {
+  font-size: 11px;
+  color: #d1fae5;
+}
+
+.solar-cup-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.solar-cup-stat {
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 210, 74, 0.2);
+}
+
+.solar-cup-stat span {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: #94a3b8;
+}
+
+.solar-cup-stat strong {
+  display: block;
+  font-size: 1.2rem;
+  font-weight: 900;
+  color: #ffffff;
+  margin: 2px 0;
+}
+
+.solar-cup-stat strong.gold { color: #ffd24a; }
+.solar-cup-stat strong.cyan { color: #38bdf8; }
+.solar-cup-stat strong small { font-size: 0.72rem; color: #94a3b8; }
+
+.solar-cup-stat em {
+  display: block;
+  font-style: normal;
+  font-size: 10px;
+  color: #cbd5e1;
+}
+
+.solar-cup-stat em.promo-yes {
+  color: #34d399;
+  font-weight: 800;
+}
+
+.solar-cup-rules-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 7px 14px;
+  background: rgba(0, 0, 0, 0.28);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+.solar-cup-rules-bar span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.solar-cup-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 10px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.solar-cup-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.solar-cup-row.in-promo {
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.solar-cup-row.is-player {
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.22), rgba(0, 240, 255, 0.14));
+  border-color: #ffd24a;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.28);
+}
+
+.solar-cup-rank {
+  width: 34px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 900;
+  color: #e2e8f0;
+  flex-shrink: 0;
+}
+
+.solar-cup-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.solar-cup-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.solar-cup-you-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ffd24a;
+  color: #1f1302;
+  font-size: 9px;
+  font-weight: 900;
+}
+
+.solar-cup-promo-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.solar-cup-pts {
+  font-size: 13px;
+  font-weight: 900;
+  color: #fde68a;
+  white-space: nowrap;
+}
+
+.solar-cup-pts span {
+  font-size: 9.5px;
+  color: #94a3b8;
+}
+
+.solar-cup-footer-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 16px;
+  background: rgba(0, 0, 0, 0.34);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  color: #cbd5e1;
+  text-align: center;
+}
+
+/* 7-Day Escalating Streak Calendar */
+.streak-shield-bar {
+  padding: 10px 18px;
+  background: rgba(0, 240, 255, 0.08);
+  border-bottom: 1px solid rgba(0, 240, 255, 0.22);
+}
+
+.streak-shield-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.streak-shield-info strong {
+  display: block;
+  font-size: 11.5px;
+  color: #67e8f9;
+  letter-spacing: 0.6px;
+}
+
+.streak-shield-info span {
+  display: block;
+  font-size: 10.5px;
+  color: #cbd5e1;
+}
+
+.streak-shield-saved-banner {
+  margin: 10px 18px 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.24), rgba(0, 240, 255, 0.16));
+  border: 1px solid #34d399;
+  color: #d1fae5;
+  font-size: 11.5px;
+}
+
+.streak-days-grid {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 14px 18px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.streak-day-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 11px 9px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.streak-day-card.day-seven-grand {
+  grid-column: span 2;
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.16), rgba(124, 58, 237, 0.2));
+  border-color: rgba(251, 191, 36, 0.55);
+}
+
+.streak-day-card.claimed {
+  border-color: rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.09);
+}
+
+.streak-day-card.claimable {
+  border-color: #ffd24a;
+  background: linear-gradient(165deg, rgba(251, 191, 36, 0.22), rgba(20, 14, 42, 0.92));
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.34);
+}
+
+.streak-day-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.streak-day-num {
+  font-size: 10px;
+  font-weight: 900;
+  color: #fde68a;
+  letter-spacing: 0.7px;
+}
+
+.streak-claimed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 9px;
+  font-weight: 800;
+  color: #6ee7b7;
+}
+
+.streak-ready-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ffd24a;
+  color: #1f1302;
+  font-size: 9px;
+  font-weight: 900;
+}
+
+.streak-day-icon {
+  font-size: 28px;
+  margin: 4px 0;
+}
+
+.streak-day-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #f8fafc;
+  margin-bottom: 4px;
+}
+
+.streak-day-reward {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #67e8f9;
+}
+
+.streak-day-bonus {
+  margin-top: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fde68a;
+}
+
+.streak-claim-btn {
+  margin-top: 8px;
+  width: 100%;
+  min-height: 34px;
+  border-radius: 8px;
+  border: none;
+  background: linear-gradient(180deg, #ffe08a, #d97706);
+  color: #1f1302;
+  font-size: 10.5px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.streak-cal-footer {
+  padding: 12px 18px;
+  background: rgba(0, 0, 0, 0.34);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: center;
+}
+
+.streak-primary-cta {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(180deg, #34d399, #059669);
+  color: #022c22;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.streak-done-note {
+  font-size: 11.5px;
+  color: #a7f3d0;
+}
+
+/* Zero-Friction 60-Second Contextual FTUE Coach */
+.ftue-coach-pill {
+  position: fixed;
+  left: 50%;
+  bottom: max(84px, calc(env(safe-area-inset-bottom) + 74px));
+  transform: translateX(-50%);
+  z-index: 8900;
+  width: min(560px, calc(100vw - 24px));
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 13px;
+  border-radius: 15px;
+  background: linear-gradient(135deg, rgba(16, 10, 38, 0.96), rgba(9, 20, 42, 0.96));
+  border: 1.5px solid rgba(0, 240, 255, 0.72);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.8), 0 0 22px rgba(0, 240, 255, 0.32);
+  color: #f8fafc;
+  pointer-events: auto;
+  animation: relicToastSlideIn 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ftue-coach-icon {
+  font-size: 24px;
+  flex-shrink: 0;
+}
+
+.ftue-coach-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ftue-coach-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  color: #67e8f9;
+}
+
+.ftue-coach-title {
+  display: block;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fde68a;
+  margin-top: 1px;
+}
+
+.ftue-coach-body {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: #cbd5e1;
+  line-height: 1.3;
+}
+
+.ftue-coach-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ftue-coach-next-btn {
+  min-height: 36px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  border: none;
+  background: linear-gradient(180deg, #ffe08a, #d97706);
+  color: #1f1302;
+  font-size: 11px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ftue-coach-skip-btn {
+  min-width: 34px;
+  min-height: 36px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+/* One-Tap Share Trophy Card Button inside BigWinPopup */
+.bigwin-share-trophy-btn {
+  margin-top: 10px;
+  min-height: 44px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(103, 232, 249, 0.8);
+  background: linear-gradient(135deg, rgba(2, 132, 199, 0.85), rgba(124, 58, 237, 0.85));
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.7px;
+  cursor: pointer;
+  box-shadow: 0 0 20px rgba(0, 240, 255, 0.35);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.bigwin-share-trophy-btn:hover {
+  transform: translateY(-1px) scale(1.02);
+  box-shadow: 0 0 26px rgba(0, 240, 255, 0.55);
+}
+
+@media (max-width: 700px) {
+  .solar-cup-stats-grid {
+    grid-template-columns: 1fr;
+  }
+  .streak-days-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ftue-coach-pill {
+    flex-wrap: wrap;
+    bottom: max(76px, calc(env(safe-area-inset-bottom) + 64px));
+  }
+}
+
+/* Hot-Roll Win Streak Bonus Toast (2, 3, 4, 5+ Wins in a Row) */
+.hot-roll-streak-toast {
+  position: fixed;
+  top: max(68px, calc(env(safe-area-inset-top) + 56px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9060;
+  max-width: min(460px, calc(100vw - 28px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(46, 12, 16, 0.96), rgba(18, 10, 42, 0.97));
+  border: 1.5px solid #fbbf24;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.8), 0 0 24px rgba(249, 115, 22, 0.55);
+  cursor: pointer;
+  animation: relicToastSlideIn 0.34s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.hot-roll-streak-badge {
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fde047, #f97316);
+  color: #1f0a02;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.hot-roll-streak-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.hot-roll-streak-body strong {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #fef08a;
+  letter-spacing: 0.5px;
+}
+
+.hot-roll-streak-body span {
+  display: block;
+  font-size: 10.5px;
+  color: #e2e8f0;
+  margin-top: 2px;
+}
+
+
+/* ============================================================================
+ * TACTICAL BONUS GAMES & BOSS-WAVE CELESTIAL OVERLOAD (FULL HYBRID UPGRADE)
+ * 48dp+ touch targets across Desktop, Android, Foldables, Tablets & iOS.
+ * ============================================================================ */
+
+/* 3-Floor Vault & 3-Ring Wheel Stepper */
+.tactical-floor-ladder {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.tactical-floor-pip {
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-align: center;
+  letter-spacing: 0.04em;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 10, 32, 0.72);
+  color: #94a3b8;
+}
+
+.tactical-floor-pip.floor-current {
+  border-color: #fde047;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(124, 58, 237, 0.25));
+  color: #fef08a;
+  box-shadow: 0 0 16px rgba(253, 224, 71, 0.28);
+}
+
+.tactical-floor-pip.floor-cleared {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+/* Vault Bank vs Descend & Ankh Shield Save Decision Cards */
+.tactical-decision-card {
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin: 8px 0 12px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(15, 10, 32, 0.94));
+  border: 1.5px solid rgba(253, 224, 71, 0.65);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+}
+
+.tactical-decision-card.trap-alert-card {
+  border-color: #f43f5e;
+  background: linear-gradient(135deg, rgba(225, 29, 72, 0.24), rgba(18, 9, 30, 0.96));
+}
+
+.tdc-title {
+  font-weight: 900;
+  font-size: 0.92rem;
+  color: #fef08a;
+  margin-bottom: 4px;
+}
+
+.tdc-desc {
+  font-size: 0.78rem;
+  color: #e2e8f0;
+  margin: 0 0 10px;
+  line-height: 1.4;
+}
+
+.tdc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tdc-btn {
+  flex: 1 1 200px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  border: none;
+  font-weight: 900;
+  font-size: 0.8rem;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.tdc-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+
+.tdc-btn.btn-bank-safe {
+  background: linear-gradient(180deg, #34d399, #059669);
+  color: #022c22;
+}
+
+.tdc-btn.btn-descend-deeper {
+  background: linear-gradient(180deg, #fde047, #d97706);
+  color: #231a05;
+}
+
+.tdc-btn.btn-shield-save {
+  background: linear-gradient(180deg, #38bdf8, #0284c7);
+  color: #031525;
+}
+
+.tdc-btn.btn-accept-curse {
+  background: rgba(244, 63, 94, 0.2);
+  border: 1.5px solid #fb7185;
+  color: #ffe4e6;
+}
+
+.vault-3d-tile.tile-trap-revealed {
+  border-color: #f43f5e !important;
+  box-shadow: 0 0 22px rgba(244, 63, 94, 0.55) !important;
+}
+
+.vault-3d-tile.tile-key-revealed {
+  border-color: #34d399 !important;
+  box-shadow: 0 0 22px rgba(52, 211, 153, 0.65) !important;
+}
+
+.vault-floor-count-9 {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+}
+
+.vault-floor-count-6 {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+}
+
+/* Stone-Locked Hold & Win & 4 Modifier Orbs */
+.hw-stone-seal-callout {
+  text-align: center;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #cbd5e1;
+  background: rgba(51, 65, 85, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 9px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+}
+
+.hw-cell-tile.cell-stone-sealed {
+  background: linear-gradient(145deg, #334155 0%, #1e293b 55%, #0f172a 100%) !important;
+  border: 2px solid rgba(148, 163, 184, 0.55) !important;
+  box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.75) !important;
+}
+
+.hw-stone-lock-overlay,
+.hw-cursed-sand-overlay {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  text-align: center;
+}
+
+.hw-stone-lock-icon,
+.hw-cursed-icon {
+  font-size: 1.45rem;
+}
+
+.hw-stone-lock-label {
+  font-size: 0.62rem;
+  font-weight: 900;
+  color: #cbd5e1;
+  letter-spacing: 0.08em;
+}
+
+.hw-cell-tile.cell-cursed-sand {
+  background: linear-gradient(145deg, rgba(180, 83, 9, 0.55), rgba(69, 26, 3, 0.88)) !important;
+  border: 2px dashed #fbbf24 !important;
+}
+
+.hw-cursed-label {
+  font-size: 0.62rem;
+  font-weight: 900;
+  color: #fde68a;
+  letter-spacing: 0.06em;
+}
+
+.hw-cell-tile.orb-tier-collector {
+  box-shadow: 0 0 24px rgba(6, 182, 212, 0.65) !important;
+  border-color: #22d3ee !important;
+}
+
+.hw-cell-tile.orb-tier-multiplier {
+  box-shadow: 0 0 24px rgba(245, 158, 11, 0.7) !important;
+  border-color: #fbbf24 !important;
+}
+
+.hw-cell-tile.orb-tier-hammer {
+  box-shadow: 0 0 24px rgba(16, 185, 129, 0.7) !important;
+  border-color: #34d399 !important;
+}
+
+/* Forked Ascension of Ra Controls */
+.tactical-ascension-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.tactical-shield-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+.shield-toggle-pill {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(56, 189, 248, 0.5);
+  background: rgba(14, 165, 233, 0.14);
+  color: #e0f2fe;
+  font-weight: 800;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.shield-toggle-pill.shield-armed {
+  background: linear-gradient(180deg, #38bdf8, #0284c7);
+  color: #031525;
+  border-color: #e0f2fe;
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.65);
+}
+
+.shield-toggle-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ascension-fork-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ascension-lane-btn {
+  min-height: 60px;
+  padding: 11px 14px;
+  border-radius: 13px;
+  border: 1.5px solid transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ascension-lane-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.ascension-lane-btn strong {
+  font-size: 0.86rem;
+  font-weight: 900;
+}
+
+.ascension-lane-btn span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  opacity: 0.92;
+}
+
+.ascension-lane-btn.lane-nile {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.25), rgba(6, 78, 59, 0.85));
+  border-color: #34d399;
+  color: #d1fae5;
+}
+
+.ascension-lane-btn.lane-duat {
+  background: linear-gradient(135deg, rgba(192, 132, 252, 0.3), rgba(88, 28, 135, 0.9));
+  border-color: #e879f9;
+  color: #fae8ff;
+  box-shadow: 0 0 18px rgba(192, 132, 252, 0.32);
+}
+
+.gate-lane-mini {
+  font-size: 0.6rem;
+  color: #cbd5e1;
+  font-weight: 700;
+  margin-top: 3px;
+}
+
+/* Boss-Wave Celestial Overload Arena */
+.overload-wave-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.overload-wave-pill {
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(15, 10, 32, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: #94a3b8;
+}
+
+.overload-wave-pill small {
+  font-size: 0.64rem;
+  font-weight: 700;
+}
+
+.overload-wave-pill.wave-active {
+  border-color: #fde047;
+  color: #fef08a;
+  background: rgba(245, 158, 11, 0.22);
+}
+
+.overload-wave-pill.wave-defeated {
+  border-color: #10b981;
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+}
+
+.overload-wave-pill.wave-overdrive.wave-active {
+  border-color: #f43f5e;
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.32), rgba(245, 158, 11, 0.28));
+}
+
+.overload-boss-arena {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.overload-boss-card {
+  position: relative;
+  padding: 16px;
+  border-radius: 16px;
+  background: linear-gradient(145deg, rgba(24, 15, 48, 0.94), rgba(10, 7, 22, 0.98));
+  border: 2px solid rgba(253, 224, 71, 0.45);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+}
+
+.overload-boss-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.overload-boss-wave-tag {
+  font-size: 0.74rem;
+  font-weight: 900;
+  color: #fde047;
+  letter-spacing: 0.06em;
+}
+
+.overload-weakness-badge {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 900;
+}
+
+.overload-weakness-badge.weak-lightning {
+  background: rgba(6, 182, 212, 0.22);
+  border: 1.5px solid #22d3ee;
+  color: #a5f3fc;
+}
+
+.overload-weakness-badge.weak-solar {
+  background: rgba(245, 158, 11, 0.24);
+  border: 1.5px solid #fbbf24;
+  color: #fef08a;
+}
+
+.overload-boss-emblem {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.overload-boss-icon {
+  font-size: 3.6rem;
+  line-height: 1;
+  filter: drop-shadow(0 0 18px rgba(253, 224, 71, 0.45));
+}
+
+.overload-boss-info {
+  flex: 1;
+}
+
+.overload-boss-info h3 {
+  margin: 0 0 8px;
+  font-size: 1.2rem;
+  font-weight: 900;
+  color: #fffbeb;
+  letter-spacing: 0.04em;
+}
+
+.overload-hp-bar-outer {
+  position: relative;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.overload-hp-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ef4444, #f59e0b, #fde047);
+  transition: width 0.35s ease;
+}
+
+.overload-hp-label {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 900;
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.overload-command-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.overload-guardian-btn {
+  min-height: 64px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 2px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.overload-guardian-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.overload-guardian-btn.btn-anubis {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.28), rgba(14, 116, 144, 0.85));
+  border-color: #22d3ee;
+  color: #ecfeff;
+}
+
+.overload-guardian-btn.btn-bastet {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.32), rgba(180, 83, 9, 0.88));
+  border-color: #fbbf24;
+  color: #fffbeb;
+}
+
+.overload-guardian-btn.weakness-match-glow {
+  box-shadow: 0 0 26px rgba(253, 224, 71, 0.55);
+  border-color: #ffffff;
+}
+
+.ogb-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.ogb-text strong {
+  font-size: 0.92rem;
+  font-weight: 900;
+}
+
+.ogb-text span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  opacity: 0.92;
+}
+
+.overload-damage-float {
+  position: absolute;
+  right: 16px;
+  top: 12px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1.5px solid #fde047;
+  color: #fef08a;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+
+.overload-damage-float.crit-float {
+  border-color: #22d3ee;
+  color: #a5f3fc;
+  box-shadow: 0 0 18px rgba(34, 211, 238, 0.55);
+}
+
+@media (max-width: 640px) {
+  .tactical-floor-ladder,
+  .ascension-fork-grid,
+  .overload-command-grid {
+    grid-template-columns: 1fr;
+  }
+  .overload-wave-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+
+/* ============================================================================
+ * MODERN AUTH DIALOG, PASSKEYS, GOOGLE ONE-TAP & AUTOFILL UX
+ * Follows Modern Web Guidance: native <dialog:modal> scroll containment,
+ * :autofill non-color indicator without layout shift, 48px+ touch ergonomics.
+ * ============================================================================ */
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.sc-native-auth-dialog {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  max-width: min(460px, calc(100vw - 24px));
+  width: 100%;
+  max-height: calc(100dvh - 24px);
+  overflow: visible;
+  margin: auto;
+}
+
+.sc-native-auth-dialog::backdrop {
+  background: rgba(5, 2, 16, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+.sc-native-auth-dialog[open] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sc-native-auth-dialog .sc-auth-modal {
+  width: 100%;
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sc-passwordless-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-bottom: 6px;
+}
+
+.sc-google-pill-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: #131314;
+  color: #f1f5f9;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 0.94rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.sc-google-pill-btn:hover:not(:disabled) {
+  border-color: #fde047;
+  background: #1d1e22;
+  transform: translateY(-1px);
+}
+
+.sc-google-pill-skeleton {
+  position: absolute;
+  inset: 0;
+  min-height: 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.84rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.sc-passkey-signin-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(124, 58, 237, 0.22));
+  color: #fef3c7;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.sc-passkey-signin-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.28);
+}
+
+.sc-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #c9bfa8;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.sc-auth-divider span:first-child,
+.sc-auth-divider span:last-child {
+  flex: 1;
+  height: 1px;
+  background: rgba(240, 200, 105, 0.28);
+}
+
+.sc-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sc-field-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #e8ddc4;
+  letter-spacing: 0.02em;
+}
+
+.sc-password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.sc-password-input {
+  width: 100%;
+  padding-right: 48px !important;
+}
+
+.sc-password-toggle-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.sc-password-toggle-btn:hover {
+  color: #fde047;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.sc-profile-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sc-google-verified-chip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #d1fae5;
+  font-size: 0.82rem;
+}
+
+.sc-info-status-banner {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #d1fae5;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.sc-state-warn-banner {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.sc-checkbox-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 0.78rem;
+  color: #e8ddc4;
+  line-height: 1.4;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.sc-checkbox-row input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  margin-top: 1px;
+  accent-color: #fde047;
+}
+
+.sc-auth-security-foot {
+  margin-top: 10px;
+  font-size: 0.74rem;
+  color: #c9bfa8;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Modern Web Guidance: Autofill non-color indicator (thick inset ring, zero layout shift, preserves focus-visible) */
+.sc-input:is(:autofill, :-webkit-autofill) {
+  box-shadow: inset 0 0 0 2px #fde047;
+  border-color: #fde047;
+}
+
+.sc-input:is(:autofill, :-webkit-autofill):focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* Header 1-Tap Google Quick Sign-In Pill */
+.topbar-auth-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.topbar-google-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: #131314;
+  color: #f8fafc;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.topbar-google-quick-btn:hover:not(:disabled) {
+  border-color: #fde047;
+  transform: translateY(-1px);
+}
+
+.mobile-auth-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(253, 224, 71, 0.55);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(15, 10, 32, 0.92));
+  color: #fef08a;
+  font-size: 0.74rem;
+  font-weight: 800;
+  cursor: pointer;
 }

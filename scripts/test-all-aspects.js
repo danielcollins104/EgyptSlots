@@ -34,7 +34,13 @@ import {
   getRegularSymbols,
 } from '../src/config/slotConfig.js';
 import { SWEEPSTAKES_CONFIG, calculateCustomPackage } from '../src/config/sweepstakesConfig.js';
-import { AMBIENT_PLAYLIST } from '../src/audio/ambientMusicEngine.js';
+import {
+  AMBIENT_PLAYLIST,
+  ADAPTIVE_HARMONIC_FREQS,
+  ambientMusicEngine,
+  AmbientMusicEngine,
+  computeAdaptiveMix,
+} from '../src/audio/ambientMusicEngine.js';
 import { spinPhysicalReels, getReelHeights } from '../src/engine/math/ReelStripModel.js';
 import { paymentService } from '../src/services/paymentService.js';
 import { sweepstakesCheckoutController } from '../src/services/sweepstakesCheckoutController.js';
@@ -382,6 +388,220 @@ const requiredSoundMethods = [
 requiredSoundMethods.forEach((methodName) => {
   assert(typeof soundEngine[methodName] === 'function', `soundEngine.${methodName}() is defined`);
 });
+
+// 8B. ADAPTIVE MULTI-LAYER SOUNDTRACK (WEB AUDIO FILTERING & TENSION STEMS)
+console.log('\n--- 8B. Testing Adaptive Multi-Layer Soundtrack Engine ---');
+const requiredAmbientMethods = [
+  'play',
+  'pause',
+  'togglePlay',
+  'nextTrack',
+  'prevTrack',
+  'setVolume',
+  'setMuted',
+  'setFlowMomentum',
+  'setWinStreak',
+  'setGuardianCharge',
+  'setSuspense',
+  'clearSuspense',
+  'setAdaptiveState',
+  'getAdaptiveState',
+  'duck',
+  'unlock',
+  'destroy',
+];
+requiredAmbientMethods.forEach((methodName) => {
+  assert(
+    typeof ambientMusicEngine[methodName] === 'function',
+    `ambientMusicEngine.${methodName}() is defined`
+  );
+});
+
+// Pure Yerkes-Dodson calibration & monotonic escalation checks
+const calmMix = computeAdaptiveMix({ flowStreak: 0, winStreak: 0, guardianCharge: 0, suspense: 0, isIdle: true });
+const stage1Mix = computeAdaptiveMix({ guardianCharge: 1 });
+const stage2Mix = computeAdaptiveMix({ guardianCharge: 2 });
+const stage3Mix = computeAdaptiveMix({ guardianCharge: 3 });
+const stage4Mix = computeAdaptiveMix({ guardianCharge: 4, dualGuardianCharge: 8 });
+const flowMix = computeAdaptiveMix({ flowStreak: 6, winStreak: 3 });
+const suspenseMix = computeAdaptiveMix({ guardianCharge: 2, flowStreak: 3, suspense: 0.9 });
+const idleStage3Mix = computeAdaptiveMix({ guardianCharge: 3, isIdle: true });
+
+assert(calmMix.energy === 0 && calmMix.tier === 'calm', 'Calm baseline starts at 0 energy & CALM tier');
+assert(calmMix.padLevel === 0 && calmMix.pulseLevel === 0, 'Calm baseline keeps shimmer pad & percussion pulse silent');
+assert(
+  stage1Mix.filterHz > calmMix.filterHz &&
+    stage2Mix.filterHz > stage1Mix.filterHz &&
+    stage3Mix.filterHz > stage2Mix.filterHz &&
+    stage4Mix.filterHz > stage3Mix.filterHz,
+  'BiquadFilterNode cutoff opens monotonically across Guardian Charge stages 0 -> 4'
+);
+assert(stage2Mix.pulseLevel > 0 && stage2Mix.padLevel > 0, 'Stage 2+ engages C-Major shimmer pad & velvet percussion pulse');
+assert(stage4Mix.tier === 'apex' && stage4Mix.energy <= 1, 'Stage 4 Apex reaches APEX tier within calibrated [0, 1] ceiling');
+assert(flowMix.filterHz > calmMix.filterHz && flowMix.bpm > calmMix.bpm, 'Flow & win streaks elevate filter cutoff and subtle tempo');
+assert(
+  suspenseMix.tier === 'suspense' && suspenseMix.filterHz > stage2Mix.filterHz && suspenseMix.sparkleLevel > 0.7,
+  '2/3 scatter suspense spikes filter openness, G5 sparkle, and SUSPENSE tier'
+);
+assert(idleStage3Mix.energy < stage3Mix.energy, 'Idle relaxation gently softens adaptive energy between streaks');
+assert(
+  Math.abs(ADAPTIVE_HARMONIC_FREQS.C4 - 261.63) < 0.1 &&
+    Math.abs(ADAPTIVE_HARMONIC_FREQS.G4 - 392.0) < 0.1 &&
+    Math.abs(ADAPTIVE_HARMONIC_FREQS.E5 - 659.25) < 0.1,
+  'Shimmer pad voices are tuned to pure C-Major harmonic frequencies'
+);
+
+// Mock Web Audio graph verification (BiquadFilterNode, MediaElementSource, Shimmer, Pulse, Ducking)
+{
+  const prevWindow = globalThis.window;
+  const prevAudio = globalThis.Audio;
+  const createdFilters = [];
+  const createdOscs = [];
+  const createdGains = [];
+  let mediaSourceConnected = false;
+
+  const makeParam = (initVal = 0) => ({
+    value: initVal,
+    lastTarget: initVal,
+    setValueAtTime(v) { this.value = v; this.lastTarget = v; },
+    setTargetAtTime(v) { this.lastTarget = v; },
+    linearRampToValueAtTime(v) { this.lastTarget = v; },
+    exponentialRampToValueAtTime(v) { this.lastTarget = v; },
+  });
+
+  class MockAudioContext {
+    constructor() {
+      this.currentTime = 1.0;
+      this.sampleRate = 44100;
+      this.state = 'running';
+      this.destination = { _isDestination: true };
+    }
+    resume() { return Promise.resolve(); }
+    suspend() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
+    createMediaElementSource() {
+      mediaSourceConnected = true;
+      return { connect() {}, disconnect() {} };
+    }
+    createBiquadFilter() {
+      const node = {
+        type: 'lowpass',
+        frequency: makeParam(1000),
+        Q: makeParam(0.7),
+        gain: makeParam(0),
+        connect() {},
+        disconnect() {},
+      };
+      createdFilters.push(node);
+      return node;
+    }
+    createGain() {
+      const node = { gain: makeParam(1), connect() {}, disconnect() {} };
+      createdGains.push(node);
+      return node;
+    }
+    createDynamicsCompressor() {
+      return {
+        threshold: makeParam(-14),
+        knee: makeParam(18),
+        ratio: makeParam(4),
+        attack: makeParam(0.01),
+        release: makeParam(0.22),
+        connect() {},
+        disconnect() {},
+      };
+    }
+    createOscillator() {
+      const node = {
+        type: 'sine',
+        frequency: makeParam(440),
+        detune: makeParam(0),
+        connect() {},
+        disconnect() {},
+        start() {},
+        stop() {},
+      };
+      createdOscs.push(node);
+      return node;
+    }
+    createBuffer(channels, len) {
+      return { getChannelData: () => new Float32Array(len) };
+    }
+    createBufferSource() {
+      return { buffer: null, connect() {}, disconnect() {}, start() {}, stop() {} };
+    }
+  }
+
+  class MockAudio {
+    constructor() {
+      this.src = '';
+      this.volume = 0.15;
+      this.playbackRate = 1;
+      this.preservesPitch = true;
+      this.paused = true;
+      this._listeners = {};
+    }
+    addEventListener(ev, fn) { (this._listeners[ev] ||= []).push(fn); }
+    play() {
+      this.paused = false;
+      (this._listeners.play || []).forEach((fn) => fn());
+      return Promise.resolve();
+    }
+    pause() {
+      this.paused = true;
+      (this._listeners.pause || []).forEach((fn) => fn());
+    }
+  }
+
+  try {
+    globalThis.Audio = MockAudio;
+    globalThis.window = {
+      AudioContext: MockAudioContext,
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {},
+    };
+
+    const testEngine = new AmbientMusicEngine();
+    testEngine.play();
+    assert(testEngine.webAudioConnected && mediaSourceConnected, 'Audio element routes through MediaElementAudioSourceNode');
+    assert(testEngine.bedFilter && testEngine.bedFilter.type === 'lowpass', 'Primary BiquadFilterNode (lowpass) is wired on music bed');
+    assert(createdFilters.length >= 3, 'Audio graph creates bed LPF, warmth shelf, and pad filter');
+
+    const calmFilterHz = testEngine.bedFilter.frequency.lastTarget;
+    testEngine.setGuardianCharge(3, 5);
+    testEngine.setFlowMomentum(5);
+    testEngine.setWinStreak(2);
+    const energizedFilterHz = testEngine.bedFilter.frequency.lastTarget;
+    assert(energizedFilterHz > calmFilterHz * 2.5, 'Escalated charge + streaks dynamically open BiquadFilterNode frequency');
+    assert(testEngine._shimmerNodes !== null && createdOscs.length >= 4, 'C-Major shimmer pad oscillators + breathing LFO activate on escalation');
+    assert(testEngine._pulseTimer !== null, 'Percussion pulse lookahead scheduler activates at elevated energy');
+
+    testEngine.setSuspense(1.0, 2000);
+    const suspenseFilterHz = testEngine.bedFilter.frequency.lastTarget;
+    assert(suspenseFilterHz >= energizedFilterHz, '2/3 scatter suspense pushes filter openness to peak');
+    assert(testEngine.getAdaptiveState().tier === 'suspense', 'getAdaptiveState() reports SUSPENSE tier during final-reel anticipation');
+
+    testEngine.duck(true);
+    assert(testEngine.stemMasterGain.gain.lastTarget === 0, 'Ducking mutes adaptive tension stems during Big Wins & Bonuses');
+    assert(testEngine._pulseTimer === null, 'Ducking halts percussion pulse scheduler cleanly');
+
+    testEngine.duck(false);
+    testEngine.clearSuspense();
+    testEngine.setGuardianCharge(0, 0);
+    testEngine.setFlowMomentum(0);
+    testEngine.setWinStreak(0);
+    assert(testEngine.bedFilter.frequency.lastTarget <= calmFilterHz + 50, 'Clearing streaks/charge smoothly relaxes filter back to calm bed');
+
+    testEngine.destroy();
+    assert(testEngine._shimmerNodes === null && testEngine._pulseTimer === null, 'destroy() tears down all shimmer voices and timers cleanly');
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+    if (prevAudio === undefined) delete globalThis.Audio;
+    else globalThis.Audio = prevAudio;
+  }
+}
 
 // ----------------------------------------------------------------------------
 // 9. AUTH SERVICE API COMPATIBILITY
@@ -818,6 +1038,906 @@ assert(
 assert(
   appJsxSrc.includes('GuardianElementalFx') && appJsxSrc.includes('useMissions') && appJsxSrc.includes('MissionsPanel'),
   'App.jsx wires GuardianElementalFx, useMissions retention hook, and MissionsPanel UI'
+);
+
+// ----------------------------------------------------------------------------
+// 20. GUARDIAN ACROBATICS & MARTIAL ARTS GSAP PLUGIN VERIFICATION
+// ----------------------------------------------------------------------------
+console.log('\n--- 20. Testing Guardian Acrobatics & Martial Arts GSAP Plugin ---');
+const { default: gsapRuntime } = await import('gsap');
+const {
+  guardianAcrobatics,
+  ACROBATICS_MOVES,
+  ACROBATICS_MOVE_IDS,
+  STAGE_SIGNATURE_MOVES,
+  buildAcrobaticTimeline,
+} = await import('../src/plugins/guardianAcrobaticsPlugin.js');
+
+assert(
+  guardianAcrobatics.isRegistered() === true &&
+    typeof gsapRuntime.effects?.guardianKickFlip === 'function' &&
+    typeof gsapRuntime.effects?.guardianRoundhouse === 'function' &&
+    typeof gsapRuntime.effects?.guardianTornadoKick === 'function',
+  'GuardianAcrobatics GSAP plugin registers custom plugin & GSAP effects (kickFlip, roundhouse, tornadoKick)'
+);
+assert(
+  ACROBATICS_MOVE_IDS.includes('kickFlip') &&
+    ACROBATICS_MOVE_IDS.includes('roundhouseKick') &&
+    ACROBATICS_MOVE_IDS.includes('backflip') &&
+    ACROBATICS_MOVE_IDS.includes('tornadoKick') &&
+    ACROBATICS_MOVE_IDS.includes('dragonSweep') &&
+    ACROBATICS_MOVE_IDS.includes('aerialDoubleFlip'),
+  'GuardianAcrobatics catalog defines full in-place martial arts move repertoire'
+);
+assert(
+  STAGE_SIGNATURE_MOVES[1] === 'kickFlip' &&
+    STAGE_SIGNATURE_MOVES[2] === 'roundhouseKick' &&
+    STAGE_SIGNATURE_MOVES[3] === 'tornadoKick' &&
+    STAGE_SIGNATURE_MOVES[4] === 'aerialDoubleFlip',
+  'Stage signature moves escalate cleanly from Kick Flip -> Roundhouse -> Tornado -> Apex Double Flip'
+);
+
+// Verify every move produces a valid GSAP timeline on both left & right sides
+const mockGuardianRig = {
+  x: 0,
+  y: 0,
+  rotation: 0,
+  rotationX: 0,
+  rotationY: 0,
+  skewX: 0,
+  skewY: 0,
+  scaleX: 1,
+  scaleY: 1,
+};
+let allTimelinesValid = true;
+for (const moveId of ACROBATICS_MOVE_IDS) {
+  const tlLeft = buildAcrobaticTimeline(mockGuardianRig, moveId, { side: 'left' });
+  const tlRight = buildAcrobaticTimeline(mockGuardianRig, moveId, { side: 'right', compact: true });
+  if (!(tlLeft && tlLeft.duration() > 0.4 && tlRight && tlRight.duration() > 0.4)) {
+    allTimelinesValid = false;
+  }
+  tlLeft?.kill();
+  tlRight?.kill();
+}
+assert(
+  allTimelinesValid,
+  'Every GuardianAcrobatics move builds a valid GSAP timeline for desktop & mobile compact rigs'
+);
+
+const firstPick = guardianAcrobatics.pickNextMove('left', 1);
+const secondPick = guardianAcrobatics.pickNextMove('left', 1, firstPick);
+assert(
+  Boolean(ACROBATICS_MOVES[firstPick]) && firstPick !== secondPick,
+  'pickNextMove avoids immediate repeats and respects guardian stage'
+);
+
+const acroFxSrc = fs.readFileSync(
+  path.join(rootDir, 'src/components/GuardianAcrobaticsFx.jsx'),
+  'utf8'
+);
+const acroFxCodeOnly = acroFxSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+assert(
+  !acroFxCodeOnly.includes('<canvas') &&
+    !acroFxCodeOnly.includes('setInterval') &&
+    !acroFxCodeOnly.includes('requestAnimationFrame'),
+  'GuardianAcrobaticsFx uses zero <canvas> buffers and zero JS frame timers'
+);
+
+const bigWinAcroSrc = fs.readFileSync(path.join(rootDir, 'src/components/BigWinPopup.jsx'), 'utf8');
+assert(
+  appJsxSrc.includes('guardianAcrobatics') &&
+    appJsxSrc.includes('GuardianAcrobaticsFx') &&
+    appJsxSrc.includes('guardian-acrobatics-rig') &&
+    bigWinAcroSrc.includes('guardianAcrobatics'),
+  'App.jsx and BigWinPopup.jsx wire guardianAcrobatics plugin and GuardianAcrobaticsFx overlay'
+);
+
+// ----------------------------------------------------------------------------
+// 21. ANDROID / MOTO G STYLUS SPLASH SCREEN RESILIENCE & COMPATIBILITY
+// ----------------------------------------------------------------------------
+console.log('\n--- 21. Testing Android / Moto G Stylus Splash Screen Resilience ---');
+const perfSrc = fs.readFileSync(path.join(rootDir, 'src/polish/egyptPerf.js'), 'utf8');
+const mainSrc = fs.readFileSync(path.join(rootDir, 'src/main.jsx'), 'utf8');
+const splashSrc = fs.readFileSync(path.join(rootDir, 'src/components/SplashScreen.jsx'), 'utf8');
+const indexHtmlSrc = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+const preloaderSrc = fs.readFileSync(path.join(rootDir, 'src/services/assetPreloader.js'), 'utf8');
+const androidStylesSrc = fs.readFileSync(
+  path.join(rootDir, 'android/app/src/main/res/values/styles.xml'),
+  'utf8'
+);
+
+assert(
+  perfSrc.includes('roundRect') && perfSrc.includes('CanvasRenderingContext2D'),
+  'egyptPerf installs CanvasRenderingContext2D.roundRect polyfill for older Android WebViews'
+);
+assert(
+  mainSrc.includes('hidePrebootSplashOnError') && mainSrc.includes('zIndex: 999999'),
+  'ErrorBoundary forcibly hides #preboot-splash and renders above z-index 9999'
+);
+assert(
+  splashSrc.includes('pointerup') &&
+    splashSrc.includes('hasEnteredRef') &&
+    splashSrc.includes('shouldRequestBrowserFullscreen') &&
+    !splashSrc.includes('autoFocus'),
+  'SplashScreen handles stylus/touch pointerup, guards re-entry, skips WebView fullscreen, and omits autoFocus'
+);
+assert(
+  indexHtmlSrc.includes('window.__dcSplashDismissed') && indexHtmlSrc.includes('pointerup'),
+  'index.html preboot splash tracks __dcSplashDismissed and supports pointerup/touchend dismissal'
+);
+assert(
+  preloaderSrc.indexOf('const safetyTimer = setTimeout') < preloaderSrc.indexOf('for (let i = 0; i < remaining.length'),
+  'assetPreloader starts overall safety timeout BEFORE awaiting image batches'
+);
+assert(
+  androidStylesSrc.includes('postSplashScreenTheme') && androidStylesSrc.includes('windowSplashScreenBackground'),
+  'Android AppTheme.NoActionBarLaunch declares postSplashScreenTheme and windowSplashScreenBackground'
+);
+
+// ----------------------------------------------------------------------------
+// 22. NATIVE JUICY HAPTICS, MICRO-HITSTOP & PSEUDO-HAPTICS PLUGIN VERIFICATION
+// ----------------------------------------------------------------------------
+console.log('\n--- 22. Testing Native Juicy Haptics, Micro-Hitstop & Pseudo-Haptics Plugin ---');
+const pkgJsonForHaptics = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+assert(
+  Boolean(pkgJsonForHaptics.dependencies?.['@capacitor/haptics']),
+  'package.json declares @capacitor/haptics native plugin dependency'
+);
+
+const {
+  tactileImpact,
+  TACTILE_PRESETS,
+  HITSTOP_BOUNDS,
+  ImpactStyle: TactileImpactStyle,
+  NotificationType: TactileNotificationType,
+} = await import('../src/plugins/tactileImpactPlugin.js');
+
+assert(
+  HITSTOP_BOUNDS.minMs >= 40 &&
+    HITSTOP_BOUNDS.maxMs <= 75 &&
+    TACTILE_PRESETS.specialTileSlam.hitstopMs >= 45 &&
+    TACTILE_PRESETS.scatter3Slam.hitstopMs >= 55 &&
+    TACTILE_PRESETS.expandingWildLock.hitstopMs >= 45 &&
+    TACTILE_PRESETS.guardianLand.hitstopMs >= 45,
+  'TactileImpact presets enforce CHI 2026 45-65ms micro-hitstop durations for heavy impacts'
+);
+
+// Deterministic native Capacitor Haptics adapter test
+const hapticsLog = [];
+const mockNativeHaptics = {
+  impact: async (opts) => {
+    hapticsLog.push({ fn: 'impact', style: opts?.style });
+  },
+  notification: async (opts) => {
+    hapticsLog.push({ fn: 'notification', type: opts?.type });
+  },
+  selectionChanged: async () => {
+    hapticsLog.push({ fn: 'selectionChanged' });
+  },
+  vibrate: async (opts) => {
+    hapticsLog.push({ fn: 'vibrate', duration: opts?.duration });
+  },
+};
+
+tactileImpact.resetStats();
+tactileImpact.setMuted(false);
+tactileImpact.setHapticsAdapter(mockNativeHaptics, true);
+
+// 1) Reel-stop ascending cadence (col 0 selection -> col 2 Light -> col 4 Medium)
+tactileImpact.onReelStop(0, false, { cooldownMs: 0 });
+tactileImpact.onReelStop(2, false, { cooldownMs: 0 });
+tactileImpact.onReelStop(4, false, { cooldownMs: 0 });
+assert(
+  hapticsLog.length >= 3 &&
+    hapticsLog[0].fn === 'selectionChanged' &&
+    hapticsLog[1].fn === 'impact' &&
+    hapticsLog[1].style === TactileImpactStyle.Light &&
+    hapticsLog[2].fn === 'impact' &&
+    hapticsLog[2].style === TactileImpactStyle.Medium &&
+    tactileImpact.isHitstopActive() === false,
+  'Reel-stop cadence escalates cleanly (Selection -> Light -> Medium) with zero spin-flow hitstop'
+);
+
+// 2) Special tile slam & 3-scatter slam fire Heavy pulse + 45-65ms micro-hitstop
+hapticsLog.length = 0;
+tactileImpact.resetStats();
+tactileImpact.onSpecialTileSlam(2, 1, { row: 1 });
+const slamSample = {};
+tactileImpact.sampleHitstop(undefined, slamSample);
+assert(
+  hapticsLog.some((e) => e.fn === 'impact' && e.style === TactileImpactStyle.Heavy) &&
+    slamSample.active === true &&
+    slamSample.scalePunch > 1.0 &&
+    slamSample.flashAlpha > 0,
+  'Special tile slam triggers native Heavy impact and active micro-hitstop focal scale-punch'
+);
+
+// 3) 1x3 Expanding wild lock fires Heavy + hitstop (and Turbo mode cleanly skips hitstop)
+hapticsLog.length = 0;
+tactileImpact.resetStats();
+tactileImpact.onExpandingWildLock(2, { isTurbo: true });
+assert(
+  hapticsLog.some((e) => e.fn === 'impact' && e.style === TactileImpactStyle.Heavy) &&
+    tactileImpact.isHitstopActive() === false,
+  'Turbo mode preserves native Heavy haptics while suppressing hitstop freeze-frames for fast play'
+);
+
+tactileImpact.resetStats();
+tactileImpact.onExpandingWildLock(2, { isTurbo: false });
+assert(
+  tactileImpact.isHitstopActive() === true && tactileImpact.getHitstopRemainingMs() > 0,
+  '1x3 Expanding Wild lock triggers native Heavy haptic + active micro-hitstop'
+);
+
+// 4) Guardian acrobatics hero strike & stomp landing vs suppressed ambient idle tricks
+hapticsLog.length = 0;
+tactileImpact.resetStats();
+const ambientResult = tactileImpact.onGuardianAcrobaticEvent('land', 'kickFlip', {
+  side: 'left',
+  isAmbient: true,
+});
+assert(
+  ambientResult === false && hapticsLog.length === 0 && tactileImpact.isHitstopActive() === false,
+  'Ambient idle guardian tricks never spam vibration motors or trigger intrusive hitstops'
+);
+
+tactileImpact.onGuardianAcrobaticEvent('land', 'kickFlip', { side: 'left', isAmbient: false });
+assert(
+  hapticsLog.some((e) => e.fn === 'impact' && e.style === TactileImpactStyle.Heavy) &&
+    tactileImpact.isHitstopActive() === true,
+  'Hero guardian kick-flip stomp landing fires native Heavy impact + micro-hitstop'
+);
+
+// 5) Desktop pseudo-haptics recoil target registration & execution
+const mockRecoilEl = { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 };
+const unregMockTarget = tactileImpact.registerPseudoHapticTarget(mockRecoilEl, 'viewport');
+const recoilFired = tactileImpact.triggerPseudoHaptic(TACTILE_PRESETS.specialTileSlam.recoil, {
+  role: 'viewport',
+});
+assert(
+  recoilFired === true && tactileImpact.getStats().pseudoRecoilsFired >= 1,
+  'Desktop pseudo-haptics fires GPU-composited GSAP recoil on registered viewport target'
+);
+unregMockTarget();
+
+// 6) Legacy pattern bridge maps vibration arrays to native ImpactStyle / NotificationType
+hapticsLog.length = 0;
+tactileImpact.resetStats();
+tactileImpact.triggerPattern([50, 35, 80]);
+assert(
+  hapticsLog.some(
+    (e) =>
+      (e.fn === 'notification' && e.type === TactileNotificationType.Success) ||
+      (e.fn === 'impact' && e.style === TactileImpactStyle.Heavy)
+  ),
+  'triggerPattern upgrades legacy vibrate arrays into native Capacitor Notification/Impact pulses'
+);
+
+// Clean up mock adapter & pending timers
+tactileImpact.setHapticsAdapter(null);
+tactileImpact.resetStats();
+
+// 7) Cross-module integration verification
+const soundEngineTactileSrc = fs.readFileSync(path.join(rootDir, 'src/audio/soundEngine.js'), 'utf8');
+const acroPluginTactileSrc = fs.readFileSync(
+  path.join(rootDir, 'src/plugins/guardianAcrobaticsPlugin.js'),
+  'utf8'
+);
+const reelEngineTactileSrc = fs.readFileSync(
+  path.join(rootDir, 'src/engine/PhaserReelEngine.jsx'),
+  'utf8'
+);
+assert(
+  soundEngineTactileSrc.includes('tactileImpactPlugin') &&
+    soundEngineTactileSrc.includes('tactileImpact.triggerPattern') &&
+    soundEngineTactileSrc.includes('tactileImpact.onReelStop') &&
+    soundEngineTactileSrc.includes('tactileImpact.onSpecialTileSlam') &&
+    soundEngineTactileSrc.includes('tactileImpact.onExpandingWildLock'),
+  'soundEngine.js routes haptics through tactileImpactPlugin instead of raw navigator.vibrate'
+);
+assert(
+  acroPluginTactileSrc.includes('tactileImpactPlugin') &&
+    acroPluginTactileSrc.includes('onGuardianAcrobaticEvent') &&
+    acroPluginTactileSrc.includes('isAmbient: true'),
+  'guardianAcrobaticsPlugin.js wires kick-flip/roundhouse/stomp impacts directly into tactileImpact'
+);
+assert(
+  reelEngineTactileSrc.includes('tactileImpactPlugin') &&
+    reelEngineTactileSrc.includes('sampleHitstop') &&
+    reelEngineTactileSrc.includes('onExpandingWildLock') &&
+    reelEngineTactileSrc.includes('onSpecialTileSlam'),
+  'PhaserReelEngine.jsx integrates micro-hitstop freeze-frame rendering and calibrated column impacts'
+);
+assert(
+  appJsxSrc.includes('tactileImpactPlugin') &&
+    appJsxSrc.includes('registerPseudoHapticTarget') &&
+    bigWinAcroSrc.includes('tactileImpactPlugin'),
+  'App.jsx and BigWinPopup.jsx register Desktop pseudo-haptic targets and big-win lock pulses'
+);
+
+// 8) Defense-in-depth security hardening checks (plugin + platform + static server)
+tactileImpact.resetStats();
+assert(
+  tactileImpact.triggerPreset('__proto__') === false &&
+    tactileImpact.triggerPreset('constructor') === false &&
+    tactileImpact.triggerPreset('toString') === false,
+  'TactileImpact triggerPreset blocks prototype-chain property lookups'
+);
+const invalidColorSample = {};
+tactileImpact.triggerHitstop(50, { flashColor: 'javascript:alert(1)' });
+tactileImpact.sampleHitstop(undefined, invalidColorSample);
+assert(
+  invalidColorSample.flashColor === '#ffd700',
+  'TactileImpact sanitizes invalid canvas flashColor values back to safe fallback'
+);
+tactileImpact.resetStats();
+
+const electronMainSrc = fs.readFileSync(path.join(rootDir, 'electron/main.cjs'), 'utf8');
+const serverMainSrc = fs.readFileSync(path.join(rootDir, 'server/server.js'), 'utf8');
+assert(
+  electronMainSrc.includes('will-navigate') &&
+    electronMainSrc.includes('setPermissionRequestHandler') &&
+    electronMainSrc.includes('allowRunningInsecureContent: false') &&
+    electronMainSrc.includes('webviewTag: false'),
+  'Electron main.cjs enforces will-navigate guard, least-privilege permissions, and hardened webPreferences'
+);
+assert(
+  manifestXml.includes('android:allowBackup="false"') &&
+    manifestXml.includes('android:usesCleartextTraffic="false"'),
+  'AndroidManifest.xml disables ADB backup extraction and cleartext HTTP traffic'
+);
+assert(
+  serverMainSrc.includes('path.relative(DIST_DIR, filePath)') &&
+    serverMainSrc.includes("decodedPath.includes('\\0')"),
+  'server/server.js enforces strict path.relative containment and null-byte rejection on static assets'
+);
+
+// ----------------------------------------------------------------------------
+// 23. PERSISTENT SACRED RELIC ALBUM & GUARDIAN MASTERY META-LOOP
+// ----------------------------------------------------------------------------
+console.log('\n--- 23. Testing Persistent Sacred Relic Album & Guardian Mastery ---');
+const {
+  RELIC_ALBUM_CONFIG,
+  loadRelicAlbumState,
+  recordAlbumSpin,
+  recordGuardianTap,
+  recordGuardianPowerUp,
+  forgeRelic,
+  claimSetMastery,
+  equipGuardianAura,
+  buildAlbumView,
+} = await import('../src/retention/relicAlbum.js');
+
+assert(
+  RELIC_ALBUM_CONFIG.sets.length === 3 && RELIC_ALBUM_CONFIG.relics.length === 12,
+  'Sacred Relic Album defines 12 collectibles organized into 3 themed Royal Sets'
+);
+
+const missingRelicArt = RELIC_ALBUM_CONFIG.relics.filter(
+  (r) => !fs.existsSync(path.join(rootDir, 'public', r.art.replace(/^\//, '')))
+);
+assert(
+  missingRelicArt.length === 0,
+  'All 12 Sacred Relic Album artwork files exist on disk in public/assets/'
+);
+
+// In-memory storage mock for multi-day persistence verification
+const memMap = new Map();
+const mockAlbumStorage = {
+  getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+  setItem: (k, v) => memMap.set(k, String(v)),
+};
+
+const day1 = new Date('2026-12-10T10:00:00Z');
+const day2 = new Date('2026-12-11T10:00:00Z');
+let albumLoad1 = loadRelicAlbumState('test_pharaoh', mockAlbumStorage, day1);
+let albumState = albumLoad1.state;
+assert(
+  albumState.stats.distinctDays.length === 1 && !albumState.unlocked.crown_eternal_return,
+  'Day-1 album initializes cleanly with 1 visit day and locked multi-day relic'
+);
+
+// Non-winning spin still grants Sacred Shards so players see visible forward progress
+let spinRes = recordAlbumSpin(albumState, { winAmount: 0, betAmount: 10 }, day1);
+albumState = spinRes.state;
+assert(
+  albumState.shards === RELIC_ALBUM_CONFIG.spinShardBase && albumState.stats.lifetimeSpins === 1,
+  'Non-winning spins award Sacred Shards for steady forward album progress'
+);
+
+// Winning scarab spin unlocks Emerald Scarab Seal; repeat scarab converts to duplicate shards
+spinRes = recordAlbumSpin(
+  albumState,
+  { winAmount: 50, betAmount: 10, winningSymbolIds: ['scarab'] },
+  day1
+);
+albumState = spinRes.state;
+const shardsAfterUnlock = albumState.shards;
+assert(
+  Boolean(albumState.unlocked.emerald_scarab) && Boolean(albumState.unlocked.sapphire_collar),
+  'Symbol win + 5x multiplier unlocks corresponding Dynasty relics'
+);
+
+spinRes = recordAlbumSpin(
+  albumState,
+  { winAmount: 20, betAmount: 10, winningSymbolIds: ['scarab'] },
+  day1
+);
+albumState = spinRes.state;
+assert(
+  albumState.unlocked.emerald_scarab.count === 2 &&
+    albumState.shards >= shardsAfterUnlock + RELIC_ALBUM_CONFIG.duplicateShardReward.common,
+  'Duplicate relic drops convert cleanly into bonus Sacred Shards'
+);
+
+// 5 interactive guardian taps unlock Guardian Dojo Crest
+for (let t = 0; t < 5; t++) {
+  albumState = recordGuardianTap(albumState, day1).state;
+}
+assert(
+  Boolean(albumState.unlocked.guardian_dojo_crest),
+  '5 interactive Guardian martial taps unlock the Guardian Dojo Crest relic'
+);
+
+// Complete Set II (Anubis Scepter + Bastet Lotus + Twin-Column Obelisk + Dojo Crest)
+albumState = recordGuardianPowerUp(albumState, 'left', 2, day1).state;
+albumState = recordGuardianPowerUp(albumState, 'right', 2, day1).state;
+albumState = recordAlbumSpin(albumState, { didExpand: true, winAmount: 20, betAmount: 10 }, day1).state;
+const set2View = buildAlbumView(albumState);
+assert(
+  set2View.unlockedMoves.includes('meteorCorkscrew') &&
+    set2View.unlockedAuras.includes('solar_master'),
+  'Completing Set II unlocks exclusive 1080° Meteor Flip mastery move and Plasma-Solar Master Aura'
+);
+
+// Verify locked aura rejection & Set Mastery claim auto-equip + GSAP plugin pool gating
+const lockedAuraRes = equipGuardianAura(albumState, 'celestial_sovereign');
+assert(
+  lockedAuraRes.ok === false,
+  'equipGuardianAura blocks equipping locked Guardian Pedestal Auras'
+);
+const claimSet2Res = claimSetMastery(albumState, 'trials_of_guardians');
+albumState = claimSet2Res.state;
+assert(
+  claimSet2Res.ok === true && albumState.equippedAura === 'solar_master',
+  'claimSetMastery marks Set II claimed and equips its unlocked Guardian Pedestal Aura'
+);
+
+guardianAcrobatics.setUnlockedMasteryMoves([]);
+const baseMoves = guardianAcrobatics.getMovesForStage(1);
+guardianAcrobatics.setUnlockedMasteryMoves(set2View.unlockedMoves);
+const masteryMoves = guardianAcrobatics.getMovesForStage(1);
+assert(
+  !baseMoves.includes('meteorCorkscrew') && masteryMoves.includes('meteorCorkscrew'),
+  'GuardianAcrobatics plugin gates Mastery Moves until unlocked via Sacred Relic Album'
+);
+guardianAcrobatics.setUnlockedMasteryMoves([]);
+
+// Test Shard Forging (100 shards -> guaranteed unlock of any locked relic)
+albumState.shards = 120;
+const forgeRes = forgeRelic(albumState, 'amethyst_ankh', day1);
+albumState = forgeRes.state;
+assert(
+  forgeRes.ok === true && Boolean(albumState.unlocked.amethyst_ankh) && albumState.shards === 20,
+  'Shard Forging spends 100 Sacred Shards to deterministically unlock a chosen locked relic'
+);
+
+// Persist & reload on Day 2 -> verifies multi-day persistence + Crown of Eternal Return unlock
+const { saveRelicAlbumState } = await import('../src/retention/relicAlbum.js');
+saveRelicAlbumState('test_pharaoh', albumState, mockAlbumStorage);
+const day2Load = loadRelicAlbumState('test_pharaoh', mockAlbumStorage, day2);
+assert(
+  day2Load.state.stats.distinctDays.length === 2 &&
+    Boolean(day2Load.state.unlocked.crown_eternal_return) &&
+    Boolean(day2Load.state.unlocked.amethyst_ankh),
+  'Multi-day reload preserves all relics across days and unlocks Crown of Eternal Return on Day 2'
+);
+
+const relicModalSrc = fs.readFileSync(
+  path.join(rootDir, 'src/components/RelicAlbumModal.jsx'),
+  'utf8'
+);
+const latestAppJsxSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+assert(
+  relicModalSrc.includes('SACRED RELIC ALBUM') &&
+    relicModalSrc.includes('FORGE') &&
+    latestAppJsxSrc.includes('useRelicAlbum') &&
+    latestAppJsxSrc.includes('RelicAlbumModal') &&
+    latestAppJsxSrc.includes('guardian-aura-'),
+  'RelicAlbumModal.jsx and App.jsx wire persistent Sacred Relic Album UI, forging, and Guardian Auras'
+);
+
+// ----------------------------------------------------------------------------
+// 24. WEEKLY PHARAOH'S SOLAR CUP TOURNAMENT & LEADERBOARD
+// ----------------------------------------------------------------------------
+console.log('\n--- 24. Testing Weekly Solar Cup Tournament & Leaderboard ---');
+const {
+  SOLAR_CUP_CONFIG,
+  loadSolarCupState,
+  saveSolarCupState,
+  recordSolarCupSpin,
+  claimWeeklyCupReward,
+  buildSolarCupView,
+} = await import('../src/retention/solarCup.js');
+
+const cupMem = new Map();
+const mockCupStore = {
+  getItem: (k) => (cupMem.has(k) ? cupMem.get(k) : null),
+  setItem: (k, v) => cupMem.set(k, String(v)),
+};
+const week1Date = new Date('2026-12-09T14:00:00Z');
+const week2Date = new Date('2026-12-16T14:00:00Z');
+let cupState = loadSolarCupState('cup_tester', mockCupStore, week1Date);
+const cupSpin1 = recordSolarCupSpin(
+  cupState,
+  { winAmount: 150, betAmount: 10, didExpand: true, bonusTriggered: true },
+  week1Date
+);
+cupState = cupSpin1.state;
+saveSolarCupState('cup_tester', cupState, mockCupStore);
+const cupView = buildSolarCupView(cupState, { playerName: 'Tester', now: week1Date });
+assert(
+  cupSpin1.pointsEarned >= 1000 && cupView.leaderboard.length === SOLAR_CUP_CONFIG.bracketSize,
+  'Solar Cup scores 15x expanding-wild bonus spin accurately and builds a 20-player ranked bracket'
+);
+assert(
+  cupView.leaderboard.some((r) => r.isPlayer && r.rank === cupView.playerRank),
+  'Solar Cup leaderboard accurately ranks and highlights the live player entry'
+);
+const rolledCup = loadSolarCupState('cup_tester', mockCupStore, week2Date);
+const claimCupRes = claimWeeklyCupReward(rolledCup);
+assert(
+  Boolean(rolledCup.pendingWeeklyReward) && claimCupRes.ok === true && claimCupRes.rewardShards > 0,
+  'ISO-week rollover generates a claimable weekly Sacred Shards reward for participating players'
+);
+
+// ----------------------------------------------------------------------------
+// 25. 7-DAY SOLAR STREAK CALENDAR + ANKH STREAK SHIELD
+// ----------------------------------------------------------------------------
+console.log('\n--- 25. Testing 7-Day Solar Streak Calendar & Ankh Streak Shield ---');
+const {
+  STREAK_CALENDAR_CONFIG,
+  loadStreakCalendarState,
+  saveStreakCalendarState,
+  claimStreakDay,
+  buildStreakCalendarView,
+} = await import('../src/retention/streakCalendar.js');
+
+const streakMem = new Map();
+const mockStreakStore = {
+  getItem: (k) => (streakMem.has(k) ? streakMem.get(k) : null),
+  setItem: (k, v) => streakMem.set(k, String(v)),
+};
+assert(
+  STREAK_CALENDAR_CONFIG.days.length === 7 &&
+    STREAK_CALENDAR_CONFIG.days[6].shards > STREAK_CALENDAR_CONFIG.days[0].shards,
+  '7-Day Solar Streak Calendar escalates rewards from Day 1 to Day 7 Grand Climax'
+);
+
+const d1 = new Date('2026-12-01T12:00:00');
+const d2 = new Date('2026-12-02T12:00:00');
+const d4 = new Date('2026-12-04T12:00:00'); // Missed 1 day (Dec 3) -> Ankh Shield should save streak!
+let streakState = loadStreakCalendarState('streak_tester', mockStreakStore, d1).state;
+const c1 = claimStreakDay(streakState, d1);
+streakState = c1.state;
+const c1Dup = claimStreakDay(streakState, d1);
+assert(
+  c1.ok === true && c1.dayClaimed === 1 && c1Dup.ok === false,
+  'Streak Calendar claims Day 1 once and blocks duplicate same-day claims'
+);
+
+const c2 = claimStreakDay(streakState, d2);
+streakState = c2.state;
+saveStreakCalendarState('streak_tester', streakState, mockStreakStore);
+assert(
+  c2.ok === true && c2.dayClaimed === 2 && streakState.shields === 1,
+  'Consecutive Day-2 visit advances streak cleanly while preserving starting Ankh Shield'
+);
+
+const d4Loaded = loadStreakCalendarState('streak_tester', mockStreakStore, d4);
+const c3Saved = claimStreakDay(d4Loaded.state, d4);
+const d4View = buildStreakCalendarView(c3Saved.state, d4);
+assert(
+  d4Loaded.shieldSavedBanner === true &&
+    c3Saved.ok === true &&
+    c3Saved.dayClaimed === 3 &&
+    d4View.shields === 1, // Spent 1 shield to save streak, then earned +1 shield on Day 3!
+  'Ankh Streak Shield automatically protects a 1-day missed visit and Day 3 replenishes +1 shield'
+);
+
+// ----------------------------------------------------------------------------
+// 26. ETHICAL ANTI-LDW CALIBRATION, FTUE COACH & SHAREABLE TROPHY CARD
+// ----------------------------------------------------------------------------
+console.log('\n--- 26. Testing Anti-LDW Classifier, FTUE Coach & Big Win Trophy Card ---');
+const { classifySpinOutcome, formatNetOutcomeLabel } = await import(
+  '../src/retention/netWinClassifier.js'
+);
+const ldwOutcome = classifySpinOutcome(12, 40);
+const breakEvenOutcome = classifySpinOutcome(40, 40);
+const netWinOutcome = classifySpinOutcome(120, 40);
+const bigWinOutcome = classifySpinOutcome(600, 40);
+
+assert(
+  ldwOutcome.category === 'partial_return' &&
+    ldwOutcome.isPartialReturn === true &&
+    ldwOutcome.isNetPositive === false &&
+    formatNetOutcomeLabel(ldwOutcome, false).includes('PARTIAL RETURN'),
+  'Anti-LDW classifier flags partial returns (0 < win < bet) with transparent net-loss label'
+);
+assert(
+  breakEvenOutcome.category === 'break_even' &&
+    netWinOutcome.category === 'net_win' &&
+    bigWinOutcome.category === 'big_win' &&
+    bigWinOutcome.isBigWin === true,
+  'Net-win classifier distinguishes break_even, net_win, and 10x+ big_win accurately'
+);
+
+const soundEngineSrc26 = fs.readFileSync(path.join(rootDir, 'src/audio/soundEngine.js'), 'utf8');
+const ftueSrc = fs.readFileSync(path.join(rootDir, 'src/components/FirstTimeCoach.jsx'), 'utf8');
+const shareCardSrc = fs.readFileSync(path.join(rootDir, 'src/services/bigWinShareCard.js'), 'utf8');
+const bigWinSrc26 = fs.readFileSync(path.join(rootDir, 'src/components/BigWinPopup.jsx'), 'utf8');
+assert(
+  soundEngineSrc26.includes('playPartialReturnChime') &&
+    latestAppJsxSrc.includes('classifySpinOutcome') &&
+    latestAppJsxSrc.includes('playPartialReturnChime'),
+  'Anti-LDW partial return chime is wired into SoundEngine and App.jsx spin evaluation'
+);
+assert(
+  ftueSrc.includes('FTUE_STEPS') &&
+    latestAppJsxSrc.includes('FirstTimeCoach') &&
+    latestAppJsxSrc.includes('SolarCupModal') &&
+    latestAppJsxSrc.includes('StreakCalendarModal'),
+  'App.jsx wires FirstTimeCoach, SolarCupModal, and StreakCalendarModal cleanly'
+);
+assert(
+  shareCardSrc.includes('renderBigWinTrophyCanvas') &&
+    shareCardSrc.includes('navigator.share') &&
+    bigWinSrc26.includes('shareOrDownloadBigWinCard') &&
+    bigWinSrc26.includes('SHARE / SAVE TROPHY CARD'),
+  'BigWinPopup integrates one-tap Shareable Big Win Trophy Card PNG generator & Web Share API'
+);
+
+// ----------------------------------------------------------------------------
+// 27. NET-POSITIVE 3-OF-A-KIND PAYTABLE & LAST-50 BONUS BOOST VERIFICATION
+// ----------------------------------------------------------------------------
+console.log('\n--- 27. Testing Net-Positive 3-in-a-Row Payouts & Last-50 Bonus Boost ---');
+const { MATH_PAYTABLE: livePaytable } = await import('../src/engine/math/paytableConfig.js');
+const { LAST_50_BOOST_CONFIG } = await import('../server/finance/spin.js');
+const every3xProfitableMath = Object.values(livePaytable).every(
+  (s) => !s?.payouts?.[3] || s.payouts[3] > 15
+);
+const every3xProfitableConfig = SYMBOLS.every((s) => !s?.payouts?.[3] || s.payouts[3] > 15);
+assert(
+  every3xProfitableMath && every3xProfitableConfig,
+  'Every symbol 3-of-a-kind payout strictly exceeds 15x lineBet so every 3-in-a-row grants net-positive coins'
+);
+assert(
+  LAST_50_BOOST_CONFIG.thresholdGc === 50 && LAST_50_BOOST_CONFIG.bonusGc >= 500,
+  'Server Last-50 Bonus Boost triggers at <= 50 GC and grants >= 500 GC'
+);
+const routerSrc27 = fs.readFileSync(path.join(rootDir, 'server/finance/router.js'), 'utf8');
+const cashierApiSrc27 = fs.readFileSync(path.join(rootDir, 'src/services/cashierApi.js'), 'utf8');
+assert(
+  routerSrc27.includes('/api/game/last50-boost') &&
+    cashierApiSrc27.includes('claimLast50Boost') &&
+    latestAppJsxSrc.includes('last50BonusBoost') &&
+    latestAppJsxSrc.includes('handleClaimLast50Boost'),
+  'Server router, cashierApi, and App.jsx wire the Last-50 Bonus Boost end-to-end'
+);
+
+// ----------------------------------------------------------------------------
+// 28. STONE STATUE STAGE-0 START & ZERO-GLITCH 2D MARTIAL ARTS VERIFICATION
+// ----------------------------------------------------------------------------
+console.log('\n--- 28. Testing Stage-0 Stone Start & Zero-Glitch 2D Martial Moves ---');
+const schemaSrc28 = fs.readFileSync(path.join(rootDir, 'server/finance/schema.js'), 'utf8');
+const spinSrc28 = fs.readFileSync(path.join(rootDir, 'server/finance/spin.js'), 'utf8');
+const acroPluginSrc28 = fs.readFileSync(
+  path.join(rootDir, 'src/plugins/guardianAcrobaticsPlugin.js'),
+  'utf8'
+);
+const appCssSrc28 = fs.readFileSync(path.join(rootDir, 'src/App.css'), 'utf8');
+const elemFxSrc28 = fs.readFileSync(
+  path.join(rootDir, 'src/components/GuardianElementalFx.jsx'),
+  'utf8'
+);
+assert(
+  schemaSrc28.includes('anubis_charge INTEGER NOT NULL DEFAULT 0') &&
+    schemaSrc28.includes('bastet_charge INTEGER NOT NULL DEFAULT 0') &&
+    spinSrc28.includes("VALUES (?,0,0,0,'anubis'"),
+  'New players start with both Guardians sealed as Stage 0 Dormant Stone Statues in server schema & spin service'
+);
+assert(
+  guardianAcrobatics.getMovesForStage(0).length === 0 &&
+    guardianAcrobatics.pickNextMove('left', 0) === 'stoneTremor' &&
+    elemFxSrc28.includes('if (clampedStage === 0) return null;'),
+  'Stage 0 Stone Statues stay still (stoneTremor on tap only) with zero elemental fire/lightning'
+);
+assert(
+  !acroPluginSrc28.includes('rotationY:') &&
+    !acroPluginSrc28.includes('rotationX:') &&
+    appCssSrc28.includes('.guardian-acro-playing .anubis-guardian-figure') &&
+    latestAppJsxSrc.includes('anubisCharge === 1 && !anubisAcroFx && GUARDIANS.left.eyesClosedImage'),
+  'Acrobatics plugin uses pure 2D GPU transforms (zero 3D tearing) and restricts Anubis blink overlay to Stage 1 idle'
+);
+
+// ----------------------------------------------------------------------------
+// 29. HOT-ROLL WIN STREAK BONUS (2, 3, 4, 5+ WINS IN A ROW)
+// ----------------------------------------------------------------------------
+console.log('\n--- 29. Testing Hot-Roll Win Streak Bonus Points & Multipliers ---');
+const { getWinStreakTier, WIN_STREAK_BONUS_TIERS } = await import('../server/finance/spin.js');
+const { calculateSpinCupPoints } = await import('../src/retention/solarCup.js');
+assert(
+  getWinStreakTier(1) === null &&
+    getWinStreakTier(2)?.cupBonusPoints === 75 &&
+    getWinStreakTier(3)?.cupBonusPoints === 150 &&
+    getWinStreakTier(4)?.cupBonusPoints === 250 &&
+    getWinStreakTier(6)?.cupBonusPoints === 400 &&
+    WIN_STREAK_BONUS_TIERS.length === 4,
+  'Hot-Roll Win Streak tiers escalate cleanly across 2, 3, 4, and 5+ consecutive wins'
+);
+const pts1 = calculateSpinCupPoints({ winAmount: 400, betAmount: 375, winStreak: 1 });
+const pts2 = calculateSpinCupPoints({ winAmount: 400, betAmount: 375, winStreak: 2 });
+const pts3 = calculateSpinCupPoints({ winAmount: 400, betAmount: 375, winStreak: 3 });
+const pts5 = calculateSpinCupPoints({ winAmount: 400, betAmount: 375, winStreak: 5 });
+assert(
+  pts1.streakBonusPts === 0 &&
+    pts2.streakBonusPts === 75 &&
+    pts3.streakBonusPts === 150 &&
+    pts5.streakBonusPts === 400 &&
+    pts3.pointsEarned === pts1.pointsEarned + 150,
+  'Solar Cup awards +75 / +150 / +400 bonus points for 2, 3, and 5+ wins in a row'
+);
+const latestApp29 = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+assert(
+  latestApp29.includes('hot-roll-streak-toast') && latestApp29.includes('s.streakBonus'),
+  'App.jsx displays the Hot-Roll Win Streak Bonus toast & wires server streakBonus'
+);
+
+// ----------------------------------------------------------------------------
+// 30. ADJACENT 3-IN-A-ROW PAYLINE WINS ANYWHERE (REELS 1-3, 2-4, 3-5)
+// ----------------------------------------------------------------------------
+console.log('\n--- 30. Testing Adjacent 3-in-a-Row Wins on Reels 2-3-4 & 3-4-5 ---');
+const { slotMathEngine: adjEngine } = await import('../src/engine/math/SlotMathEngine.js');
+// Middle row (Line 1): [neon_k, eye, eye, eye, neon_q] -> 3-in-a-row on Reels 2-3-4!
+const mid3Grid = [
+  ['neon_10', 'neon_k', 'neon_j'],
+  ['neon_q', 'eye', 'neon_a'],
+  ['neon_j', 'eye', 'neon_k'],
+  ['neon_a', 'eye', 'neon_10'],
+  ['neon_k', 'neon_q', 'neon_j'],
+];
+const mid3Out = adjEngine.evaluateGrid(mid3Grid, 1, {}, 15);
+const mid3Line1 = mid3Out.winningLines.find((w) => w.line.id === 1);
+assert(
+  mid3Line1 &&
+    mid3Line1.symbolId === 'eye' &&
+    mid3Line1.startCol === 1 &&
+    mid3Line1.matchCount === 3 &&
+    mid3Line1.lineWin === livePaytable.eye.payouts[3] &&
+    mid3Line1.lineWin > 15 &&
+    JSON.stringify(mid3Line1.cells) === JSON.stringify([[1, 1], [2, 1], [3, 1]]),
+  'Middle 3-in-a-row on Reels 2-3-4 pays full net-positive payout with exact [col, row] cells'
+);
+
+// Middle row (Line 1): [neon_k, neon_q, scarab, scarab, scarab] -> 3-in-a-row on Reels 3-4-5!
+const right3Grid = [
+  ['neon_10', 'neon_k', 'neon_j'],
+  ['neon_a', 'neon_q', 'neon_k'],
+  ['neon_j', 'scarab', 'neon_a'],
+  ['neon_k', 'scarab', 'neon_10'],
+  ['neon_q', 'scarab', 'neon_j'],
+];
+const right3Out = adjEngine.evaluateGrid(right3Grid, 1, {}, 15);
+const right3Line1 = right3Out.winningLines.find((w) => w.line.id === 1);
+assert(
+  right3Line1 &&
+    right3Line1.symbolId === 'scarab' &&
+    right3Line1.startCol === 2 &&
+    right3Line1.matchCount === 3 &&
+    right3Line1.lineWin === livePaytable.scarab.payouts[3] &&
+    right3Line1.lineWin > 15 &&
+    JSON.stringify(right3Line1.cells) === JSON.stringify([[2, 1], [3, 1], [4, 1]]),
+  'Right-side 3-in-a-row on Reels 3-4-5 pays full net-positive payout with exact [col, row] cells'
+);
+
+// ----------------------------------------------------------------------------
+// 30. FULL HYBRID MISSIONS (3-TIER DECREES, STORY TRIALS, WEEKLY, ROYAL PASS)
+// ----------------------------------------------------------------------------
+console.log('\n--- 30. Testing Full Hybrid Missions, Royal Pass & Tactical Bonus UI ---');
+const {
+  MISSIONS_CONFIG: hybridMissionsCfg,
+  ROYAL_PASS_CONFIG,
+  STORY_QUESTLINES,
+  WEEKLY_GRAND_DECREES,
+} = await import('../src/retention/missions.js');
+assert(
+  hybridMissionsCfg.missions.length === 5 &&
+    hybridMissionsCfg.missions.every((m) => Array.isArray(m.tiers) && m.tiers.length === 3),
+  'All 5 Daily Decrees escalate across 3 tiers (Bronze -> Gold -> Apex)'
+);
+assert(
+  STORY_QUESTLINES.length === 3 &&
+    STORY_QUESTLINES.every((q) => Array.isArray(q.steps) && q.steps.length === 3),
+  '3 persistent sequential 3-step Story Questlines (Pharaoh Trials) are configured'
+);
+assert(
+  WEEKLY_GRAND_DECREES.length === 3 &&
+    ROYAL_PASS_CONFIG.tiers.length === 10 &&
+    ROYAL_PASS_CONFIG.premiumCostGc > 0,
+  '3 Weekly Grand Decrees and 10-tier GC-only Pharaoh Royal Pass are configured'
+);
+const upgradedMissionsPanelSrc = fs.readFileSync(path.join(rootDir, 'src/components/MissionsPanel.jsx'), 'utf8');
+const upgradedBonusModalSrc = fs.readFileSync(path.join(rootDir, 'src/components/BonusGameModal.jsx'), 'utf8');
+const upgradedOverloadSrc = fs.readFileSync(path.join(rootDir, 'src/components/CelestialOverloadBonusModal.jsx'), 'utf8');
+assert(
+  upgradedMissionsPanelSrc.includes('ROYAL PASS') &&
+    upgradedMissionsPanelSrc.includes('ANKH SHIELDS') &&
+    upgradedMissionsPanelSrc.includes('TRIALS') &&
+    upgradedMissionsPanelSrc.includes('WEEKLY'),
+  'MissionsPanel.jsx renders all 4 tabs (Daily 3-Tier, Story Trials, Weekly Grand Decrees, Royal Pass)'
+);
+assert(
+  upgradedBonusModalSrc.includes('SEALED STONE') &&
+    upgradedBonusModalSrc.includes('CURSED SAND') &&
+    upgradedBonusModalSrc.includes('DESCEND TO FLOOR') &&
+    upgradedBonusModalSrc.includes('SAFE NILE PATH') &&
+    upgradedBonusModalSrc.includes('STORM DUAT PATH') &&
+    upgradedBonusModalSrc.includes('INNER SOVEREIGN'),
+  'BonusGameModal.jsx renders all 4 upgraded tactical bonus chambers (3-Floor Vault, Stone-Locked Hold&Win, 3-Ring Wheel, Forked Ascension)'
+);
+assert(
+  upgradedOverloadSrc.includes('BOSS OVERLOAD') &&
+    upgradedOverloadSrc.includes('COMMAND ANUBIS') &&
+    upgradedOverloadSrc.includes('COMMAND BASTET') &&
+    upgradedOverloadSrc.includes('WAVE 4 OVERDRIVE'),
+  'CelestialOverloadBonusModal.jsx renders Elemental Boss Waves + Anubis/Bastet tactical commands + Wave 4 Overdrive'
+);
+
+// ----------------------------------------------------------------------------
+// 31. MODERN WEB GUIDANCE AUTH (NATIVE <dialog>, PASSKEYS, ONE TAP, AUTOFILL)
+// ----------------------------------------------------------------------------
+console.log('\n--- 31. Testing Modern Auth Dialog, Passkeys & Easier Google One Tap ---');
+const modernAuthModalSrc = fs.readFileSync(path.join(rootDir, 'src/components/AuthModal.jsx'), 'utf8');
+const passkeyClientSrc = fs.readFileSync(path.join(rootDir, 'src/services/passkeyAuth.js'), 'utf8');
+const googleIdClientSrc = fs.readFileSync(path.join(rootDir, 'src/services/googleIdentity.js'), 'utf8');
+const modernAppCssSrc = fs.readFileSync(path.join(rootDir, 'src/App.css'), 'utf8');
+assert(
+  modernAuthModalSrc.includes('<dialog') &&
+    modernAuthModalSrc.includes("closedby: 'any'") &&
+    modernAuthModalSrc.includes('showModal()') &&
+    modernAuthModalSrc.includes("closedBy' in HTMLDialogElement.prototype") &&
+    !modernAuthModalSrc.includes('role="dialog"') &&
+    !modernAuthModalSrc.includes('aria-modal="true"'),
+  'AuthModal uses native <dialog closedby="any"> + showModal() with Safari fallback and no redundant dialog ARIA'
+);
+assert(
+  modernAuthModalSrc.includes('username webauthn') &&
+    modernAuthModalSrc.includes('current-password') &&
+    modernAuthModalSrc.includes('new-password') &&
+    modernAuthModalSrc.includes('htmlFor="auth-email"') &&
+    modernAuthModalSrc.includes('Show password'),
+  'AuthModal follows autofill-sign-in/sign-up best practices (labels, username webauthn, current/new-password, Show password toggle)'
+);
+assert(
+  passkeyClientSrc.includes("import 'webauthn-polyfills'") &&
+    passkeyClientSrc.includes("uiMode: 'immediate'") &&
+    passkeyClientSrc.includes('capabilities.immediateGet') ||
+    (passkeyClientSrc.includes('caps.immediateGet') &&
+      passkeyClientSrc.includes("mediation: 'conditional'") &&
+      passkeyClientSrc.includes('signalUnknownCredential')),
+  'passkeyAuth.js implements webauthn-polyfills, Immediate UI Quick Sign-In, Conditional Autofill, Conditional Create & Signal API'
+);
+assert(
+  googleIdClientSrc.includes('preloadGoogleIdentity') &&
+    googleIdClientSrc.includes('triggerLobbyGoogleOneTap') &&
+    googleIdClientSrc.includes('use_fedcm_for_prompt: true'),
+  'googleIdentity.js prewarms GIS and enables non-blocking FedCM Lobby Google One Tap'
+);
+assert(
+  modernAppCssSrc.includes('dialog:modal') &&
+    modernAppCssSrc.includes('overscroll-behavior: contain') &&
+    modernAppCssSrc.includes(':is(:autofill, :-webkit-autofill)'),
+  'App.css applies native <dialog:modal> scroll containment and non-color :autofill highlight indicator'
 );
 
 // ----------------------------------------------------------------------------

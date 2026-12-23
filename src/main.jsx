@@ -4,6 +4,18 @@ import App from './App.jsx';
 import { installEgyptPerf } from './polish/egyptPerf.js';
 import './polish/egyptPolish.css';
 
+function hidePrebootSplashOnError() {
+  try {
+    if (typeof window !== 'undefined') window.__dcSplashDismissed = true;
+    const pre = typeof document !== 'undefined' ? document.getElementById('preboot-splash') : null;
+    if (pre) {
+      pre.classList.remove('splash-exit');
+      pre.style.display = 'none';
+      pre.style.pointerEvents = 'none';
+    }
+  } catch {}
+}
+
 class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -11,10 +23,12 @@ class ErrorBoundary extends React.Component {
   }
 
   static getDerivedStateFromError(error) {
+    hidePrebootSplashOnError();
     return { hasError: true, error };
   }
 
   componentDidCatch(error, errorInfo) {
+    hidePrebootSplashOnError();
     console.error('App ErrorBoundary caught:', error, errorInfo);
   }
 
@@ -36,8 +50,12 @@ class ErrorBoundary extends React.Component {
 
   render() {
     if (this.state.hasError) {
+      hidePrebootSplashOnError();
       return (
         <div style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 999999,
           minHeight: '100vh',
           background: '#0c0414',
           color: '#fbbf24',
@@ -47,7 +65,8 @@ class ErrorBoundary extends React.Component {
           justifyContent: 'center',
           fontFamily: 'sans-serif',
           padding: '24px',
-          textAlign: 'center'
+          textAlign: 'center',
+          overflowY: 'auto'
         }}>
           <h1 style={{ fontSize: '1.8rem', color: '#ef4444', marginBottom: '8px' }}>Something went wrong</h1>
           <p style={{ color: '#aaa', fontSize: '0.9rem', marginBottom: '16px', maxWidth: '600px' }}>
@@ -119,6 +138,24 @@ class ErrorBoundary extends React.Component {
 }
 
 installEgyptPerf();
+
+// Tag macOS Electron frameless window so topbar adds clean traffic-light clearance
+if (typeof window !== 'undefined' && window.electronPlatform?.platform === 'darwin') {
+  document.documentElement.dataset.electronMacos = 'true';
+}
+
+// Register lightweight PWA Service Worker on web origins (skip Capacitor native & Electron file://)
+if (
+  typeof window !== 'undefined' &&
+  'serviceWorker' in navigator &&
+  (window.location.protocol === 'https:' || window.location.hostname === 'localhost') &&
+  !window.Capacitor?.isNativePlatform?.()
+) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ErrorBoundary>

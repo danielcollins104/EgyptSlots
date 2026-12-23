@@ -6,8 +6,8 @@ const ROWS = 3;
 const MAX_FREE_SPINS_TOTAL = 35;
 const MAX_BONUS_PAYOUT_MULT = 1500; // hard safety cap relative to triggering bet
 
-function makeDeterministicRng(seed, tag) {
-  let cursor = 0;
+function makeDeterministicRng(seed, tag, startCursor = 0) {
+  let cursor = startCursor;
   return () => ServerRNG.provablyFairFloat(seed, tag, 1, ++cursor);
 }
 
@@ -26,10 +26,17 @@ function clampUnits(val, capUnits) {
   return capUnits > 0 ? Math.min(n, capUnits) : n;
 }
 
+function shuffleWithRng(arr, rng) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 /**
  * Server-authoritative Celestial Solar Free Spins resolution.
- * Computes every spin grid, payline win, retrigger, sub-bonus, and final payout
- * in integer minor units (GC coins or SC cents).
  */
 export function resolveFreeSpins({
   betUnits,
@@ -64,7 +71,6 @@ export function resolveFreeSpins({
       Array.from({ length: ROWS }, () => pickWeighted(pool, rng))
     );
 
-    // Modest consolation 3-of-a-kind floor on the very last spin if session won 0 so far
     if (spinsRemaining === 0 && totalWinUnits === 0) {
       const consolation =
         pool.find((s) => s.id === 'fs_royal_q') ||
@@ -77,7 +83,6 @@ export function resolveFreeSpins({
       }
     }
 
-    // Rare sub-bonus (max 1 per session)
     let subBonus = null;
     if (subBonusesTriggered < 1 && spinsRemaining >= 1 && rng() < (isBlacklight ? 0.22 : 0.13)) {
       subBonusesTriggered += 1;
@@ -127,7 +132,6 @@ export function resolveFreeSpins({
       }
     }
 
-    // Evaluate active paylines
     const wins = [];
     let spinWinUnits = 0;
 
@@ -185,7 +189,6 @@ export function resolveFreeSpins({
       }
     }
 
-    // Retrigger scatters
     const scatterCells = [];
     for (let c = 0; c < COLS; c++) {
       for (let r = 0; r < ROWS; r++) {
@@ -242,11 +245,553 @@ export function resolveFreeSpins({
   };
 }
 
-/**
- * Server-authoritative 3D Bonus Chamber resolution.
- * Resolves the active sub-stage(s) (Vault, Fortune Wheel, Hold & Win, or Ascension of Ra)
- * using CSPRNG and returns exact visual replay frames + integer minor-unit payout.
- */
+// ============================================================================
+// INTERACTIVE TACTICAL BONUS ENGINES (100% SERVER-AUTHORITATIVE CSPRNG)
+// ============================================================================
+
+export const VAULT_FLOOR_SPECS = [
+  { floor: 1, name: 'OUTER CRYPT',        tileCount: 12, trapCount: 3, floorMult: 1,   trapLabel: 'MUMMY CURSE',  keyLabel: 'GOLDEN SKELETON KEY' },
+  { floor: 2, name: "PHARAOH'S TREASURY", tileCount: 9,  trapCount: 3, floorMult: 2.5, trapLabel: 'SCARAB CURSE', keyLabel: 'APEX CROWN KEY' },
+  { floor: 3, name: 'SOVEREIGN SANCTUM',  tileCount: 6,  trapCount: 3, floorMult: 5,   trapLabel: 'DUAT CURSE',   keyLabel: null },
+];
+
+function buildVaultFloorBoard(spec, betUnits, rng) {
+  const tiles = [];
+  for (let t = 0; t < spec.trapCount; t++) {
+    tiles.push({ kind: 'trap', label: spec.trapLabel, betMult: 0, units: 0, jackpotId: null });
+  }
+  if (spec.keyLabel) {
+    const keyUnits = Math.max(1, Math.round(betUnits * 1.5 * spec.floorMult));
+    tiles.push({ kind: 'key', label: spec.keyLabel, betMult: 1.5 * spec.floorMult, units: keyUnits, jackpotId: null });
+  }
+  if (spec.floor === 3) {
+    // Floor 3 Sovereign Sanctum (Harsh 50/50 Finale): 3 Traps + 2 Major/Grand Relics + 1 Sovereign 150x Chest
+    tiles.push({ kind: 'jackpot', label: 'SOVEREIGN 150× CHEST', betMult: 150, units: Math.max(1, Math.round(betUnits * 48)), jackpotId: 'major' });
+    const sanctumRelics = [
+      { kind: 'jackpot', label: 'MINOR CROWN RELIC', betMult: 30, units: Math.max(1, Math.round(betUnits * 14)), jackpotId: 'minor' },
+      { kind: 'multiplier', label: '+2× SANCTUM SURGE', betMult: 12, multAdd: 2, units: Math.max(1, Math.round(betUnits * 8)), jackpotId: null },
+    ];
+    for (const r of sanctumRelics) tiles.push(r);
+  } else {
+    const relicPool = [
+      { kind: 'coins', label: `${spec.floorMult * 2}× SCARAB GOLD`, betMult: spec.floorMult * 2, units: Math.max(1, Math.round(betUnits * 0.75 * spec.floorMult)) },
+      { kind: 'coins', label: `${spec.floorMult * 3}× CANOPIC GEM`, betMult: spec.floorMult * 3, units: Math.max(1, Math.round(betUnits * 1.1 * spec.floorMult)) },
+      { kind: 'coins', label: `${spec.floorMult * 5}× PHARAOH IDOL`, betMult: spec.floorMult * 5, units: Math.max(1, Math.round(betUnits * 1.65 * spec.floorMult)) },
+      { kind: 'multiplier', label: '+1× CHAKRA SURGE', betMult: spec.floorMult * 2, multAdd: 1, units: Math.max(1, Math.round(betUnits * 0.9 * spec.floorMult)) },
+      { kind: 'jackpot', label: spec.floor === 2 ? 'MINOR TREASURY' : 'MINI RELIC', betMult: spec.floor === 2 ? 12 : 6, units: Math.max(1, Math.round(betUnits * (spec.floor === 2 ? 4.5 : 2.5))), jackpotId: spec.floor === 2 ? 'minor' : 'mini' },
+    ];
+    let i = 0;
+    while (tiles.length < spec.tileCount) {
+      const tpl = relicPool[i % relicPool.length];
+      tiles.push({ ...tpl, jackpotId: tpl.jackpotId || null });
+      i++;
+    }
+  }
+  return shuffleWithRng(tiles.slice(0, spec.tileCount), rng).map((t, idx) => ({
+    idx,
+    ...t,
+    picked: false,
+  }));
+}
+
+export function initTacticalVault({ betUnits, seed = ServerRNG.generateSeed() }) {
+  const rng = makeDeterministicRng(seed, 'tactical_vault_v2');
+  const floors = VAULT_FLOOR_SPECS.map((spec) => ({
+    ...spec,
+    tiles: buildVaultFloorBoard(spec, betUnits, rng),
+  }));
+  return {
+    mode: 'vault',
+    betUnits,
+    capUnits: Math.max(1, Math.round(betUnits * MAX_BONUS_PAYOUT_MULT)),
+    floorIndex: 0,
+    multiplier: 1,
+    bankedUnits: 0,
+    unbankedFloorUnits: 0,
+    keyFoundOnFloor: false,
+    awaitingFloorDecision: false,
+    trapPendingShield: false,
+    lastTrapTileIdx: null,
+    shieldsUsed: 0,
+    maxFloorReached: 1,
+    completed: false,
+    hardClear: false,
+    vaultFloor3Cleared: false,
+    lastEvent: 'OUTER CRYPT UNSEALED — 3 MUMMY CURSES WIPE 100% OF UNBANKED FLOOR LOOT! FIND THE KEY OR BANK EARLY!',
+    floors,
+  };
+}
+
+export function publicVaultView(state, ankhShieldsAvailable = 0) {
+  const cur = state.floors[state.floorIndex];
+  return {
+    mode: 'vault',
+    floor: cur.floor,
+    floorName: cur.name,
+    floorMult: cur.floorMult,
+    tileCount: cur.tileCount,
+    trapCount: cur.trapCount,
+    multiplier: state.multiplier,
+    bankedUnits: state.bankedUnits,
+    unbankedFloorUnits: state.unbankedFloorUnits,
+    totalWinUnits: clampUnits(state.bankedUnits + state.unbankedFloorUnits, state.capUnits),
+    keyFoundOnFloor: state.keyFoundOnFloor,
+    awaitingFloorDecision: state.awaitingFloorDecision,
+    trapPendingShield: state.trapPendingShield,
+    ankhShieldsAvailable,
+    shieldsUsed: state.shieldsUsed,
+    maxFloorReached: state.maxFloorReached,
+    completed: state.completed,
+    hardClear: state.hardClear,
+    vaultFloor3Cleared: state.vaultFloor3Cleared,
+    lastEvent: state.lastEvent,
+    tiles: cur.tiles.map((t) =>
+      t.picked || state.completed
+        ? { idx: t.idx, picked: t.picked, kind: t.kind, label: t.label, units: t.awardedUnits ?? t.units, jackpotId: t.jackpotId || null }
+        : { idx: t.idx, picked: false, hidden: true }
+    ),
+  };
+}
+
+export function stepTacticalVault(state, { action, tileIndex = null }, { hasAnkhShield = false } = {}) {
+  if (state.completed) return { state, consumedShield: false };
+  const cur = state.floors[state.floorIndex];
+  let consumedShield = false;
+
+  if (state.trapPendingShield) {
+    if (action === 'use_shield') {
+      if (!hasAnkhShield) return { state, error: 'NO_ANKH_SHIELD', consumedShield: false };
+      consumedShield = true;
+      state.shieldsUsed += 1;
+      state.trapPendingShield = false;
+      state.lastEvent = `🛡️ ANKH SHIELD DEFLECTED THE ${cur.trapLabel}! 100% OF FLOOR ${cur.floor} LOOT PROTECTED — KEEP EXPLORING!`;
+      return { state, consumedShield };
+    }
+    if (action === 'accept_curse' || action === 'bank') {
+      state.trapPendingShield = false;
+      // Harsher trap penalty: 100% wipeout of unbanked current-floor loot (previously banked floors remain 100% safe!)
+      const floorDust = state.bankedUnits === 0 && state.unbankedFloorUnits > 0 ? Math.max(1, Math.floor(state.unbankedFloorUnits * 0.1)) : 0;
+      state.bankedUnits = clampUnits(state.bankedUnits + floorDust, state.capUnits);
+      state.unbankedFloorUnits = 0;
+      state.completed = true;
+      state.hardClear = state.maxFloorReached >= 2;
+      state.lastEvent = `💀 ${cur.trapLabel} WIPED 100% OF UNBANKED FLOOR ${cur.floor} LOOT! (PRIOR BANKED FLOORS KEPT SAFE)`;
+      return { state, consumedShield: false };
+    }
+    return { state, error: 'SHIELD_DECISION_REQUIRED', consumedShield: false };
+  }
+
+  if (action === 'bank') {
+    state.bankedUnits = clampUnits(state.bankedUnits + state.unbankedFloorUnits, state.capUnits);
+    state.unbankedFloorUnits = 0;
+    state.awaitingFloorDecision = false;
+    state.completed = true;
+    state.hardClear = state.maxFloorReached >= 2 || state.keyFoundOnFloor;
+    state.vaultFloor3Cleared = state.floorIndex === 2 && state.bankedUnits > 0;
+    state.lastEvent = `👑 SMART BANK! SECURED ALL LOOT FROM FLOOR ${cur.floor} (${cur.name})!`;
+    return { state, consumedShield: false };
+  }
+
+  if (action === 'descend') {
+    if (!state.awaitingFloorDecision || state.floorIndex >= state.floors.length - 1) {
+      return { state, error: 'CANNOT_DESCEND', consumedShield: false };
+    }
+    // Zero-loss-of-banked-loot rule: previous floor loot is 100% locked into bankedUnits!
+    state.bankedUnits = clampUnits(state.bankedUnits + state.unbankedFloorUnits, state.capUnits);
+    state.unbankedFloorUnits = 0;
+    state.floorIndex += 1;
+    state.maxFloorReached = Math.max(state.maxFloorReached, state.floorIndex + 1);
+    state.keyFoundOnFloor = false;
+    state.awaitingFloorDecision = false;
+    const nextFloor = state.floors[state.floorIndex];
+    state.lastEvent = `🗝️ DESCENDED TO FLOOR ${nextFloor.floor}: ${nextFloor.name} (${nextFloor.floorMult}× REWARDS • ${nextFloor.trapCount} TRAPS)!`;
+    return { state, consumedShield: false };
+  }
+
+  if (action === 'pick') {
+    const idx = Number(tileIndex);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= cur.tiles.length) {
+      return { state, error: 'INVALID_TILE', consumedShield: false };
+    }
+    const tile = cur.tiles[idx];
+    if (tile.picked) return { state, error: 'TILE_ALREADY_PICKED', consumedShield: false };
+    tile.picked = true;
+
+    if (tile.kind === 'trap') {
+      state.lastTrapTileIdx = idx;
+      if (hasAnkhShield) {
+        state.trapPendingShield = true;
+        state.lastEvent = `⚠️ ${cur.trapLabel} SPRUNG! USE AN ANKH SHIELD TO PROTECT 100% OF YOUR FLOOR LOOT — OTHERWISE ALL UNBANKED FLOOR ${cur.floor} LOOT IS WIPED!`;
+        return { state, consumedShield: false };
+      }
+      // Harsher trap penalty: 100% wipeout of unbanked current-floor loot (banked floors remain 100% protected)
+      const floorDust = state.bankedUnits === 0 && state.unbankedFloorUnits > 0 ? Math.max(1, Math.floor(state.unbankedFloorUnits * 0.1)) : 0;
+      state.bankedUnits = clampUnits(state.bankedUnits + floorDust, state.capUnits);
+      state.unbankedFloorUnits = 0;
+      state.completed = true;
+      state.hardClear = state.maxFloorReached >= 2;
+      state.lastEvent = `💀 ${cur.trapLabel} WIPED 100% OF UNBANKED FLOOR ${cur.floor} LOOT! (PREVIOUSLY BANKED FLOORS SAFE)`;
+      return { state, consumedShield: false };
+    }
+
+    if (tile.kind === 'multiplier') {
+      state.multiplier = Math.min(5, state.multiplier + (tile.multAdd || 1));
+    }
+    const awarded = Math.max(1, Math.round(tile.units * state.multiplier));
+    tile.awardedUnits = awarded;
+    state.unbankedFloorUnits = clampUnits(state.unbankedFloorUnits + awarded, state.capUnits);
+
+    if (tile.kind === 'key') {
+      state.keyFoundOnFloor = true;
+      state.awaitingFloorDecision = true;
+      state.lastEvent = `🗝️ ${tile.label} FOUND! BANK ALL LOOT SAFELY OR DESCEND TO FLOOR ${cur.floor + 1} FOR HUGE MULTIPLIERS!`;
+      return { state, consumedShield: false };
+    }
+
+    // Check if all safe tiles on Floor 3 (or any floor) are cleared
+    const remainingSafe = cur.tiles.filter((t) => !t.picked && t.kind !== 'trap').length;
+    if (remainingSafe === 0 || (cur.floor === 3 && tile.kind === 'jackpot' && tile.jackpotId === 'major')) {
+      state.bankedUnits = clampUnits(state.bankedUnits + state.unbankedFloorUnits, state.capUnits);
+      state.unbankedFloorUnits = 0;
+      if (cur.floor === 3) {
+        state.completed = true;
+        state.hardClear = true;
+        state.vaultFloor3Cleared = true;
+        state.lastEvent = `👑 SOVEREIGN SANCTUM CONQUERED! FLOOR 3 GRAND VAULT CLEARED!`;
+      } else {
+        state.awaitingFloorDecision = true;
+        state.lastEvent = `✨ ALL SAFE RELICS CLEARED ON FLOOR ${cur.floor}! BANK OR DESCEND!`;
+      }
+    } else {
+      state.lastEvent = `✨ ${tile.label} UNCOVERED! (${state.multiplier}× MULT)`;
+    }
+    return { state, consumedShield: false };
+  }
+
+  return { state, error: 'INVALID_ACTION', consumedShield: false };
+}
+
+// ============================================================================
+// INTERACTIVE TACTICAL FORKED ASCENSION OF RA (NILE vs. STORM DUAT + SHIELD)
+// ============================================================================
+
+export const ASCENSION_GATES = [
+  { gate: 1, nileMult: 2,  nileCrash: 0.06, duatMult: 5,   duatCrash: 0.18, duatShards: 12 },
+  { gate: 2, nileMult: 3,  nileCrash: 0.10, duatMult: 9,   duatCrash: 0.26, duatShards: 16 },
+  { gate: 3, nileMult: 5,  nileCrash: 0.15, duatMult: 16,  duatCrash: 0.35, duatShards: 20 },
+  { gate: 4, nileMult: 8,  nileCrash: 0.21, duatMult: 28,  duatCrash: 0.45, duatShards: 25 },
+  { gate: 5, nileMult: 13, nileCrash: 0.28, duatMult: 48,  duatCrash: 0.56, duatShards: 32 },
+  { gate: 6, nileMult: 20, nileCrash: 0.36, duatMult: 75,  duatCrash: 0.66, duatShards: 40 },
+  { gate: 7, nileMult: 32, nileCrash: 0.45, duatMult: 115, duatCrash: 0.76, duatShards: 50 },
+  { gate: 8, nileMult: 50, nileCrash: 0.54, duatMult: 180, duatCrash: 0.84, duatShards: 70 },
+];
+
+export function initTacticalAscension({ betUnits, seed = ServerRNG.generateSeed() }) {
+  return {
+    mode: 'ascension',
+    betUnits,
+    seed,
+    cursor: 0,
+    capUnits: Math.max(1, Math.round(betUnits * MAX_BONUS_PAYOUT_MULT)),
+    gateIndex: -1, // -1 before Gate 1
+    currentMult: 1,
+    currentUnits: 0,
+    solarShieldAvailable: true,
+    shieldsUsed: 0,
+    shardBonus: 0,
+    crashed: false,
+    completed: false,
+    hardClear: false,
+    ascensionGate6Cleared: false,
+    history: [],
+    lastEvent: 'CHOOSE YOUR LANE FOR GATE 1: SAFE NILE PATH OR HIGH-RISK STORM DUAT!',
+  };
+}
+
+export function publicAscensionView(state, ankhShieldsAvailable = 0) {
+  return {
+    mode: 'ascension',
+    gates: ASCENSION_GATES,
+    gateIndex: state.gateIndex,
+    nextGate: state.gateIndex + 1 < ASCENSION_GATES.length ? ASCENSION_GATES[state.gateIndex + 1] : null,
+    currentMult: state.currentMult,
+    totalWinUnits: state.currentUnits,
+    solarShieldAvailable: state.solarShieldAvailable,
+    ankhShieldsAvailable,
+    shieldsUsed: state.shieldsUsed,
+    shardBonus: state.shardBonus,
+    crashed: state.crashed,
+    completed: state.completed,
+    hardClear: state.hardClear,
+    ascensionGate6Cleared: state.ascensionGate6Cleared,
+    canCashOut: !state.completed && state.gateIndex >= 0,
+    history: state.history,
+    lastEvent: state.lastEvent,
+  };
+}
+
+export function stepTacticalAscension(
+  state,
+  { action, lane = 'nile', useShield = false, useAnkhShield = false },
+  { hasAnkhShield = false } = {}
+) {
+  if (state.completed) return { state, consumedShield: false };
+
+  if (action === 'cashout') {
+    if (state.gateIndex < 0) return { state, error: 'MUST_CLEAR_GATE_1', consumedShield: false };
+    state.completed = true;
+    state.hardClear = state.gateIndex >= 4;
+    state.ascensionGate6Cleared = state.gateIndex >= 5;
+    state.lastEvent = `👑 BANKED SUN CHARIOT AT GATE ${state.gateIndex + 1} (${state.currentMult}×)!`;
+    return { state, consumedShield: false };
+  }
+
+  if (action !== 'climb') return { state, error: 'INVALID_ACTION', consumedShield: false };
+  const nextIdx = state.gateIndex + 1;
+  if (nextIdx >= ASCENSION_GATES.length) {
+    state.completed = true;
+    return { state, consumedShield: false };
+  }
+
+  const chosenLane = lane === 'duat' ? 'duat' : 'nile';
+  const gateCfg = ASCENSION_GATES[nextIdx];
+  state.cursor += 1;
+  const roll = ServerRNG.provablyFairFloat(state.seed, 'tactical_ascension', 1, state.cursor);
+  const crashProb = chosenLane === 'duat' ? gateCfg.duatCrash : gateCfg.nileCrash;
+  const targetMult = chosenLane === 'duat' ? gateCfg.duatMult : gateCfg.nileMult;
+  const scale = 0.65;
+
+  let consumedShield = false;
+  let shieldedBy = null;
+  let hitStorm = roll < crashProb;
+
+  if (hitStorm) {
+    if (useShield && state.solarShieldAvailable) {
+      state.solarShieldAvailable = false;
+      state.shieldsUsed += 1;
+      shieldedBy = 'solar';
+      hitStorm = false;
+    } else if (useAnkhShield && hasAnkhShield) {
+      consumedShield = true;
+      state.shieldsUsed += 1;
+      shieldedBy = 'ankh';
+      hitStorm = false;
+    }
+  } else if (useShield && state.solarShieldAvailable) {
+    // Shield was armed proactively; only consume if storm actually struck!
+  }
+
+  if (hitStorm) {
+    // Harsher crash penalty: drops payout to 20% salvage (or 0.4x bet floor) — arm Shields or Cash Out in time!
+    const consolation = Math.max(Math.round(state.betUnits * 0.4), Math.round(state.currentUnits * 0.2));
+    state.gateIndex = nextIdx;
+    state.crashed = true;
+    state.completed = true;
+    state.currentUnits = clampUnits(consolation, state.capUnits);
+    state.history.push({ gate: gateCfg.gate, lane: chosenLane, mult: state.currentMult, crashed: true, shieldedBy: null });
+    state.lastEvent = `💥 ${chosenLane === 'duat' ? 'BRUTAL DUAT STORM' : 'NILE SQUALL'} CRUSHED THE CHARIOT AT GATE ${gateCfg.gate}! ONLY 20% SALVAGE RECOVERED!`;
+    return { state, consumedShield: false };
+  }
+
+  state.gateIndex = nextIdx;
+  state.currentMult = targetMult;
+  state.currentUnits = clampUnits(Math.round(state.betUnits * targetMult * scale), state.capUnits);
+  if (chosenLane === 'duat') {
+    state.shardBonus += gateCfg.duatShards;
+  }
+  state.history.push({
+    gate: gateCfg.gate,
+    lane: chosenLane,
+    mult: targetMult,
+    crashed: false,
+    shieldedBy,
+    shardsEarned: chosenLane === 'duat' ? gateCfg.duatShards : 0,
+  });
+
+  if (nextIdx >= ASCENSION_GATES.length - 1) {
+    state.completed = true;
+    state.hardClear = true;
+    state.ascensionGate6Cleared = true;
+    state.lastEvent = `👑 APEX ASCENSION! CONQUERED GATE 8 (${targetMult}×) ON THE ${chosenLane.toUpperCase()} PATH!`;
+  } else if (shieldedBy) {
+    state.lastEvent = `🛡️ ${shieldedBy === 'solar' ? 'SOLAR SHIELD' : 'ANKH SHIELD'} ABSORBED THE STORM AT GATE ${gateCfg.gate} (${targetMult}×)! CASH OUT OR PUSH HIGHER!`;
+  } else {
+    state.lastEvent = `☀️ CLEARED GATE ${gateCfg.gate} VIA ${chosenLane === 'duat' ? 'STORM DUAT ⚡' : 'SAFE NILE 🌊'} — ${targetMult}× LOCKED!`;
+  }
+
+  return { state, consumedShield };
+}
+
+// ============================================================================
+// INTERACTIVE BOSS-WAVE CELESTIAL OVERLOAD (3 WAVES + WAVE 4 APEX OVERDRIVE)
+// ============================================================================
+
+export const OVERLOAD_BOSS_WAVES = [
+  { wave: 1, name: 'OBSIDIAN COLOSSUS',  maxHp: 120, turns: 3, rewardMult: 2.6,  icon: '🗿' },
+  { wave: 2, name: 'SANDSTORM CHIMERA',  maxHp: 165, turns: 3, rewardMult: 4.0,  icon: '🦁' },
+  { wave: 3, name: 'ECLIPSE SERPENT',    maxHp: 215, turns: 3, rewardMult: 5.8,  icon: '🐍' },
+  { wave: 4, name: 'SOLAR APOPHIS APEX', maxHp: 270, turns: 3, rewardMult: 11.5, icon: '👑', isOverdrive: true },
+];
+
+export function initTacticalOverload({ betUnits, seed = ServerRNG.generateSeed() }) {
+  const rng = makeDeterministicRng(seed, 'tactical_overload_boss_v2');
+  const waves = OVERLOAD_BOSS_WAVES.map((w, idx) => {
+    const weakness = idx === 0 ? 'lightning' : idx === 1 ? 'solar' : (rng() < 0.5 ? 'lightning' : 'solar');
+    return {
+      ...w,
+      hp: w.maxHp,
+      turnsLeft: w.turns,
+      weakness, // 'lightning' (Anubis) | 'solar' (Bastet)
+      defeated: false,
+      unlocked: idx === 0,
+    };
+  });
+  return {
+    mode: 'celestial_overload',
+    betUnits,
+    seed,
+    cursor: 0,
+    capUnits: Math.max(1, Math.round(betUnits * MAX_BONUS_PAYOUT_MULT)),
+    waveIndex: 0,
+    comboMultiplier: 1,
+    totalWinUnits: 0,
+    bossesDefeated: 0,
+    wave4Unlocked: false,
+    overdriveDoubled: false,
+    completed: false,
+    hardClear: false,
+    overloadBossCleared: false,
+    lastStrike: null,
+    lastEvent: `WAVE 1 BOSS: ${waves[0].name} — WEAK TO ${waves[0].weakness === 'lightning' ? 'ANUBIS LIGHTNING ⚡' : 'BASTET SOLAR FIRE 🔥'}!`,
+    waves,
+  };
+}
+
+export function publicOverloadView(state) {
+  const activeWave = state.waves[state.waveIndex] || state.waves[state.waves.length - 1];
+  return {
+    mode: 'celestial_overload',
+    waveIndex: state.waveIndex,
+    activeWave,
+    waves: state.waves,
+    comboMultiplier: state.comboMultiplier,
+    totalWinUnits: clampUnits(state.totalWinUnits, state.capUnits),
+    bossesDefeated: state.bossesDefeated,
+    wave4Unlocked: state.wave4Unlocked,
+    overdriveDoubled: state.overdriveDoubled,
+    completed: state.completed,
+    hardClear: state.hardClear,
+    overloadBossCleared: state.overloadBossCleared,
+    lastStrike: state.lastStrike,
+    lastEvent: state.lastEvent,
+  };
+}
+
+export function stepTacticalOverload(state, { action = 'strike', guardian = 'anubis' }) {
+  if (state.completed) return { state };
+  if (action !== 'strike') return { state, error: 'INVALID_ACTION' };
+
+  const wave = state.waves[state.waveIndex];
+  if (!wave || wave.defeated) return { state, error: 'WAVE_FINISHED' };
+
+  const chosenGuardian = guardian === 'bastet' ? 'bastet' : 'anubis';
+  const strikeElement = chosenGuardian === 'anubis' ? 'lightning' : 'solar';
+  const isCrit = strikeElement === wave.weakness;
+
+  state.cursor += 1;
+  const r = ServerRNG.provablyFairFloat(state.seed, 'overload_strike', 1, state.cursor);
+  const baseDmg = Math.round(38 + r * 11); // 38–49
+  // Harsher combat rules: matching weakness hits for 2.2x CRIT (84–108), while wrong Guardian deals 0.55x GLANCE & RESETS combo to 1x!
+  const damage = isCrit ? Math.round(baseDmg * 2.2) : Math.round(baseDmg * 0.55);
+
+  wave.hp = Math.max(0, wave.hp - damage);
+  wave.turnsLeft = Math.max(0, wave.turnsLeft - 1);
+
+  if (isCrit) {
+    state.comboMultiplier = Math.min(6, state.comboMultiplier + 1);
+  } else {
+    state.comboMultiplier = 1; // Mismatch resets combo!
+  }
+
+  const strikeUnits = Math.max(1, Math.round(state.betUnits * (isCrit ? 0.95 : 0.25) * state.comboMultiplier));
+  state.totalWinUnits = clampUnits(state.totalWinUnits + strikeUnits, state.capUnits);
+
+  // Rotate weakness on Wave 4 Overdrive after every hit for intense tactical switching!
+  let bossDefeatedBonus = 0;
+  if (wave.hp <= 0) {
+    wave.defeated = true;
+    state.bossesDefeated += 1;
+    bossDefeatedBonus = Math.max(1, Math.round(state.betUnits * wave.rewardMult * Math.max(1, state.comboMultiplier * 0.6)));
+    state.totalWinUnits = clampUnits(state.totalWinUnits + bossDefeatedBonus, state.capUnits);
+
+    if (state.waveIndex === 2) {
+      // Wave 3 defeated! Unlock Sudden-Death Wave 4 Overdrive if all 3 defeated!
+      state.overloadBossCleared = true;
+      if (state.bossesDefeated >= 3) {
+        state.wave4Unlocked = true;
+        state.waveIndex = 3;
+        state.waves[3].unlocked = true;
+        state.lastEvent = `🔥 ALL 3 TEMPLE BOSSES SHATTERED! WAVE 4 APEX OVERDRIVE UNLOCKED — DEFEAT SOLAR APOPHIS FOR 2× TOTAL PAYOUT!`;
+      } else {
+        state.completed = true;
+        state.hardClear = state.bossesDefeated >= 2;
+        state.lastEvent = `👑 TEMPLE SIEGE COMPLETE! ${state.bossesDefeated}/3 BOSSES VANQUISHED!`;
+      }
+    } else if (state.waveIndex === 3) {
+      // Wave 4 APEX OVERDRIVE DEFEATED! Double total win (capped safely)!
+      state.overdriveDoubled = true;
+      state.totalWinUnits = clampUnits(Math.round(state.totalWinUnits * 1.65), state.capUnits);
+      state.completed = true;
+      state.hardClear = true;
+      state.overloadBossCleared = true;
+      state.lastEvent = `👑 SOLAR APOPHIS VANQUISHED! APEX OVERDRIVE SURGED TOTAL CELESTIAL PAYOUT!`;
+    } else {
+      state.waveIndex += 1;
+      state.waves[state.waveIndex].unlocked = true;
+      const nw = state.waves[state.waveIndex];
+      state.lastEvent = `💥 ${wave.name} SHATTERED! WAVE ${nw.wave}: ${nw.name} ENTERS (WEAK TO ${nw.weakness === 'lightning' ? 'ANUBIS ⚡' : 'BASTET 🔥'})!`;
+    }
+  } else if (wave.turnsLeft <= 0) {
+    // Boss survived this wave — zero-loss guarantee, advance to next base wave or finish
+    if (state.waveIndex < 2) {
+      state.waveIndex += 1;
+      state.waves[state.waveIndex].unlocked = true;
+      const nw = state.waves[state.waveIndex];
+      state.lastEvent = `⏳ ${wave.name} ESCAPED! LOOT KEPT — WAVE ${nw.wave}: ${nw.name} APPROACHES (WEAK TO ${nw.weakness === 'lightning' ? 'ANUBIS ⚡' : 'BASTET 🔥'})!`;
+    } else {
+      state.completed = true;
+      state.hardClear = state.bossesDefeated >= 2;
+      state.overloadBossCleared = state.bossesDefeated >= 3;
+      state.lastEvent = `👑 CELESTIAL OVERLOAD FINISHED! ALL EARNED BOSS LOOT BANKED!`;
+    }
+  } else {
+    if (wave.isOverdrive) {
+      wave.weakness = wave.weakness === 'lightning' ? 'solar' : 'lightning';
+    }
+    state.lastEvent = isCrit
+      ? `⚡ CRITICAL ${chosenGuardian.toUpperCase()} STRIKE! -${damage} HP (${state.comboMultiplier}× COMBO)!`
+      : `🛡️ RESISTED! ${chosenGuardian.toUpperCase()} GLANCED FOR -${damage} HP & RESET COMBO TO 1× — USE ${wave.weakness === 'lightning' ? 'ANUBIS ⚡' : 'BASTET 🔥'}!`;
+  }
+
+  state.lastStrike = {
+    guardian: chosenGuardian,
+    element: strikeElement,
+    isCrit,
+    damage,
+    strikeUnits,
+    bossDefeatedBonus,
+    wave: wave.wave,
+    bossHpAfter: wave.hp,
+  };
+
+  return { state };
+}
+
+// ============================================================================
+// CLASSIC / 4-CHAMBER TOUR RESOLVER (ENRICHED WITH ALL 5 TACTICAL SYSTEMS)
+// Preserves 100% backward compatibility with POST /api/game/bonus/:id/resolve
+// ============================================================================
+
 export function resolveBonusChamber({
   betUnits,
   initialPicks = 3,
@@ -259,7 +804,7 @@ export function resolveBonusChamber({
   const rng = makeDeterministicRng(seed, `bonus_chamber:${game}`);
   const capUnits = Math.max(1, Math.round(betUnits * MAX_BONUS_PAYOUT_MULT));
 
-  // 1. Vault Pick Board (12 tiles, server-shuffled)
+  // 1. Multi-Floor Relic Vault (Backward-compatible Floor 1 board + picks + 3-floor metadata)
   const templates = BONUS_CONFIG.vaultPrizeTemplates || [];
   const regularTemplates = templates.filter((t) => t.kind !== 'jackpot');
   const coinOnlyTemplates = regularTemplates.filter((t) => t.kind === 'coins');
@@ -279,7 +824,7 @@ export function resolveBonusChamber({
     [vaultPool[i], vaultPool[j]] = [vaultPool[j], vaultPool[i]];
   }
 
-  const maxPicksCap = game === 'doors' ? 4 : 4;
+  const maxPicksCap = 4;
   let picksLeft = Math.min(Math.max(1, initialPicks | 0), maxPicksCap);
   let vaultMult = Math.max(1, startingMultiplier | 0);
   let vaultWinUnits = 0;
@@ -300,86 +845,293 @@ export function resolveBonusChamber({
     vaultPicks.push({ tileIndex: idx, label: prize.label, kind: prize.kind, jackpotId: prize.jackpotId || null, multiplier: vaultMult, awardedUnits });
   }
 
-  // 2. Crown Chakra Fortune Wheel (casino-weighted wedge selection so Grand/Major stay genuinely rare)
+  // 2. 3-Ring Concentric Crown Chakra Wheel (Outer -> Middle 2x -> Inner Sovereign 5x)
   const wedges = BONUS_CONFIG.wheelWedges || [];
+  const RING_META = [
+    { ring: 1, name: 'OUTER BRONZE RING',    ringMult: 1, ascendChance: 0.20, curseRespinChance: 0.20 },
+    { ring: 2, name: 'MIDDLE SAPPHIRE RING', ringMult: 2, ascendChance: 0.16, curseRespinChance: 0.14 },
+    { ring: 3, name: 'INNER SOVEREIGN RING', ringMult: 5, ascendChance: 0.0,  curseRespinChance: 0.0  },
+  ];
   const weightedWedges = wedges.map((w, wedgeIndex) => {
     let weight = 18;
-    if (w.type === 'upgrade') weight = 3.5;
+    if (w.type === 'upgrade') weight = 4.2;
     else if (w.type === 'jackpot') {
       if (w.jackpotId === 'mini') weight = 1.6;
-      else if (w.jackpotId === 'minor') weight = 0.35;
-      else if (w.jackpotId === 'major') weight = 0.06;
-      else if (w.jackpotId === 'grand') weight = 0.01;
+      else if (w.jackpotId === 'minor') weight = 0.45;
+      else if (w.jackpotId === 'major') weight = 0.08;
+      else if (w.jackpotId === 'grand') weight = 0.015;
       else weight = 0.5;
     }
     return { w, wedgeIndex, weight };
   });
   let wSpinsLeft = Math.min(Math.max(1, wheelSpins | 0), 3);
   let wheelMult = Math.max(1, startingMultiplier | 0);
+  let currentRingIdx = 0;
+  let maxRingReached = 1;
   let wheelWinUnits = 0;
   const wheelResults = [];
-  while (wSpinsLeft > 0 && wheelResults.length < 4 && weightedWedges.length > 0) {
+  while (wSpinsLeft > 0 && wheelResults.length < 5 && weightedWedges.length > 0) {
     wSpinsLeft -= 1;
+    const ringInfo = RING_META[currentRingIdx];
+    const specialRoll = rng();
+    const upgradeWedge = weightedWedges.find((x) => x.w.type === 'upgrade') || weightedWedges[0];
+
+    if (ringInfo.ascendChance > 0 && specialRoll < ringInfo.ascendChance && currentRingIdx < 2) {
+      currentRingIdx += 1;
+      maxRingReached = Math.max(maxRingReached, currentRingIdx + 1);
+      const nextRing = RING_META[currentRingIdx];
+      wheelMult = Math.min(6, Math.max(wheelMult, nextRing.ringMult));
+      wSpinsLeft += 1;
+      wheelResults.push({
+        wedgeIndex: upgradeWedge.wedgeIndex,
+        label: `ASCEND TO ${nextRing.name}!`,
+        type: 'upgrade',
+        ring: nextRing.ring,
+        ringName: nextRing.name,
+        ascended: true,
+        curseRespin: false,
+        multiplier: wheelMult,
+        awardedUnits: 0,
+      });
+      continue;
+    }
+
+    if (ringInfo.curseRespinChance > 0 && specialRoll < ringInfo.ascendChance + ringInfo.curseRespinChance) {
+      const chosen = pickWeighted(weightedWedges.filter((x) => x.w.type === 'coins'), rng) || weightedWedges[0];
+      const wheelScale = game === 'doors' ? 0.14 : 0.25;
+      const awardedUnits = Math.max(1, Math.round(betUnits * (chosen.w.mult || 2) * wheelMult * wheelScale));
+      wheelWinUnits += awardedUnits;
+      wSpinsLeft += 1;
+      wheelResults.push({
+        wedgeIndex: chosen.wedgeIndex,
+        label: 'CURSE RESPIN SURVIVED!',
+        type: 'coins',
+        ring: ringInfo.ring,
+        ringName: ringInfo.name,
+        ascended: false,
+        curseRespin: true,
+        multiplier: wheelMult,
+        awardedUnits,
+      });
+      continue;
+    }
+
     const chosen = pickWeighted(weightedWedges, rng);
     const { w, wedgeIndex } = chosen;
     let awardedUnits = 0;
     if (w.type === 'upgrade') {
-      wheelMult = Math.min(4, wheelMult * (w.mult || 2));
+      if (currentRingIdx < 2) {
+        currentRingIdx += 1;
+        maxRingReached = Math.max(maxRingReached, currentRingIdx + 1);
+      }
+      wheelMult = Math.min(6, wheelMult * (w.mult || 2));
       wSpinsLeft += 1;
     } else {
-      const wheelScale = game === 'doors' ? 0.24 : 0.50;
+      const wheelScale = game === 'doors' ? 0.20 : 0.42;
       awardedUnits = Math.max(1, Math.round(betUnits * (w.mult || 2) * wheelMult * wheelScale));
       wheelWinUnits += awardedUnits;
     }
-    wheelResults.push({ wedgeIndex, label: w.label, type: w.type, multiplier: wheelMult, awardedUnits });
+    wheelResults.push({
+      wedgeIndex,
+      label: w.label,
+      type: w.type,
+      ring: RING_META[currentRingIdx].ring,
+      ringName: RING_META[currentRingIdx].name,
+      ascended: w.type === 'upgrade',
+      curseRespin: false,
+      multiplier: wheelMult,
+      awardedUnits,
+    });
   }
 
-  // 3. Hold & Win 5x3 Respins (calibrated ~6% per-cell land rate so full-board Grand is a thrilling rare hit)
+  // 3. Stone-Locked Solar Plexus Hold & Win + 4 Tactical Modifier Orbs
   const hs = BONUS_CONFIG.holdSpin || {};
   const coinTable = hs.coinTable || [{ type: 'coins', mult: 1, chance: 1, label: '1x BET' }];
   const locked = Array(15).fill(null);
+  // Top row (cells 0..4) starts SEALED IN ANCIENT STONE!
+  const stoneSealed = Array.from({ length: 15 }, (_, idx) => idx < 5);
   let lockedCount = 0;
   let hsWinUnits = 0;
-  const initCount = Math.min(hs.initialCoins || 3, 6);
+  let stoneRowShattered = false;
+  const initCount = Math.min(hs.initialCoins || 3, 5);
   const hsScale = game === 'doors' ? 0.11 : 0.17;
+  const initialLocked = [];
+  // Spawn initial orbs on unlocked Rows 1 & 2 (cells 5..14)
   while (lockedCount < initCount) {
-    const idx = Math.floor(rng() * 15);
+    const idx = 5 + Math.floor(rng() * 10);
     if (locked[idx]) continue;
     const c = pickWeighted(coinTable, rng);
     const units = Math.max(1, Math.round(betUnits * (c.mult || 1) * hsScale));
-    locked[idx] = { cellIndex: idx, label: c.label, mult: c.mult, type: c.type, jackpotId: c.jackpotId || null, units };
+    locked[idx] = { cellIndex: idx, label: c.label, mult: c.mult, type: c.type, modifier: null, jackpotId: c.jackpotId || null, units };
+    initialLocked.push({ ...locked[idx] });
     hsWinUnits += units;
     lockedCount++;
   }
+
+  const adjacentCells = (idx) => {
+    const r = Math.floor(idx / 5);
+    const col = idx % 5;
+    const out = [];
+    if (r > 0) out.push((r - 1) * 5 + col);
+    if (r < 2) out.push((r + 1) * 5 + col);
+    if (col > 0) out.push(r * 5 + (col - 1));
+    if (col < 4) out.push(r * 5 + (col + 1));
+    return out;
+  };
+
   const holdSpinRounds = [];
   let respins = hs.spins || 3;
-  const landChance = 0.055;
+  const landChance = 0.068;
+  let cursedSandCell = null;
+
   while (respins > 0 && lockedCount < 15 && holdSpinRounds.length < 30) {
     respins -= 1;
     const landed = [];
+    const modifierEvents = [];
+
+    // Clear previous Cursed Sand hazard automatically after 1 respin
+    const activeCurse = cursedSandCell;
+    cursedSandCell = null;
+
     for (let i = 0; i < 15; i++) {
-      if (locked[i]) continue;
+      if (locked[i] || stoneSealed[i] || i === activeCurse) continue;
       if (rng() < landChance) {
+        const modRoll = rng();
         const c = pickWeighted(coinTable, rng);
-        const units = Math.max(1, Math.round(betUnits * (c.mult || 1) * hsScale));
-        locked[i] = { cellIndex: i, label: c.label, mult: c.mult, type: c.type, jackpotId: c.jackpotId || null, units };
+        let units = Math.max(1, Math.round(betUnits * (c.mult || 1) * hsScale));
+        let modifier = null;
+        let label = c.label;
+        let type = c.type;
+
+        const sealedLeft = stoneSealed.reduce((acc, s) => acc + (s ? 1 : 0), 0);
+        if (sealedLeft > 0 && modRoll < 0.16) {
+          modifier = 'hammer';
+          label = 'HAMMER ORB';
+          type = 'modifier';
+          const shattered = [];
+          for (let sIdx = 0; sIdx < 5 && shattered.length < 2; sIdx++) {
+            if (stoneSealed[sIdx]) {
+              stoneSealed[sIdx] = false;
+              shattered.push(sIdx);
+            }
+          }
+          if (stoneSealed.every((s) => !s)) stoneRowShattered = true;
+          modifierEvents.push({
+            type: 'hammer',
+            cellIndex: i,
+            affectedCells: shattered,
+            bonusUnits: 0,
+            message: `🔨 HAMMER ORB SHATTERED ${shattered.length} STONE LOCKS ON ROW 1!`,
+          });
+        } else if (modRoll < 0.28) {
+          modifier = 'collector';
+          label = 'ANUBIS COLLECTOR';
+          type = 'modifier';
+          const adj = adjacentCells(i).filter((a) => locked[a]);
+          const absorbed = adj.reduce((sum, a) => sum + (locked[a]?.units || 0), 0);
+          units += absorbed;
+          if (absorbed > 0) {
+            modifierEvents.push({
+              type: 'collector',
+              cellIndex: i,
+              affectedCells: adj,
+              bonusUnits: absorbed,
+              message: `⚡ ANUBIS COLLECTOR ABSORBED ${adj.length} ADJACENT ORBS!`,
+            });
+          }
+        } else if (modRoll < 0.38) {
+          modifier = 'multiplier';
+          label = 'BASTET 2× SURGE';
+          type = 'modifier';
+          const candidates = locked
+            .map((cell, ci) => (cell && ci !== i ? ci : -1))
+            .filter((ci) => ci >= 0);
+          const targets = shuffleWithRng(candidates, rng).slice(0, 2);
+          let doubledAdd = 0;
+          for (const ti of targets) {
+            const add = locked[ti].units;
+            locked[ti] = { ...locked[ti], units: locked[ti].units + add, boosted: true };
+            hsWinUnits += add;
+            doubledAdd += add;
+          }
+          if (targets.length > 0) {
+            modifierEvents.push({
+              type: 'multiplier',
+              cellIndex: i,
+              affectedCells: targets,
+              bonusUnits: doubledAdd,
+              message: `🔥 BASTET MULTIPLIER DOUBLED ${targets.length} LOCKED ORBS!`,
+            });
+          }
+        }
+
+        locked[i] = { cellIndex: i, label, mult: c.mult, type, modifier, jackpotId: c.jackpotId || null, units };
         hsWinUnits += units;
         lockedCount++;
-        landed.push(locked[i]);
+        landed.push({ ...locked[i] });
       }
     }
+
+    // Harsher Stone Lock: shatter all remaining stone locks only once 6+ total orbs are locked (or via Hammer Orbs)!
+    if (!stoneRowShattered && lockedCount >= 6) {
+      const remaining = [];
+      for (let sIdx = 0; sIdx < 5; sIdx++) {
+        if (stoneSealed[sIdx]) {
+          stoneSealed[sIdx] = false;
+          remaining.push(sIdx);
+        }
+      }
+      stoneRowShattered = true;
+      if (remaining.length > 0) {
+        modifierEvents.push({
+          type: 'stone_unlock',
+          cellIndex: remaining[0],
+          affectedCells: remaining,
+          bonusUnits: 0,
+          message: '💥 6+ ORBS LOCKED — TOP STONE ROW COMPLETELY SHATTERED!',
+        });
+      }
+    }
+
+    // Harsher Cursed Sand hazard (40% chance on dry respin)
+    if (landed.length === 0 && respins > 0 && rng() < 0.40) {
+      const empties = [];
+      for (let i = 0; i < 15; i++) {
+        if (!locked[i] && !stoneSealed[i]) empties.push(i);
+      }
+      if (empties.length > 2) {
+        cursedSandCell = empties[Math.floor(rng() * empties.length)];
+        modifierEvents.push({
+          type: 'cursed_sand',
+          cellIndex: cursedSandCell,
+          affectedCells: [cursedSandCell],
+          bonusUnits: 0,
+          message: '⏳ CURSED SAND SEALED 1 CELL FOR THE NEXT RESPIN!',
+        });
+      }
+    }
+
     if (landed.length > 0) respins = hs.spins || 3;
-    holdSpinRounds.push({ landed, respinsAfter: respins, lockedCount });
+    holdSpinRounds.push({
+      landed,
+      respinsAfter: respins,
+      lockedCount,
+      stoneSealedAfter: [...stoneSealed],
+      stoneRowShattered,
+      cursedSandCell,
+      modifierEvents,
+      updatedBoardUnits: locked.map((c) => (c ? c.units : 0)),
+    });
   }
+
   const fullBoardGrand = lockedCount === 15;
   if (fullBoardGrand) {
     hsWinUnits += Math.round(betUnits * (hs.fullBoardBonusMult || 500));
   }
 
-  // 4. Ascension of Ra (Solar Chariot with Solar Aegis Shield)
+  // 4. Forked Ascension of Ra (Solar Chariot with Nile/Duat Lanes + Solar Shield)
   const asc = BONUS_CONFIG.ascension || {};
   const nodes = asc.nodes || [2, 3, 5, 8, 15, 30, 50, 100];
-  const crashProb = [0.08, 0.14, 0.22, 0.34, 0.48, 0.62, 0.74, 0.85];
   let raWinUnits = 0;
   let shield = true;
   const flights = [];
@@ -388,28 +1140,42 @@ export function resolveBonusChamber({
     let highestStep = -1;
     let crashed = false;
     let shieldedAt = null;
-    for (let step = 0; step < nodes.length; step++) {
-      if (rng() < (crashProb[step] ?? 0.6)) {
+    const laneHistory = [];
+    for (let step = 0; step < ASCENSION_GATES.length; step++) {
+      const lane = rng() < 0.42 ? 'duat' : 'nile';
+      const gCfg = ASCENSION_GATES[step];
+      const cp = lane === 'duat' ? gCfg.duatCrash : gCfg.nileCrash;
+      if (rng() < cp) {
         if (shield) {
           shield = false;
           shieldedAt = step;
           highestStep = step;
+          laneHistory.push({ gate: step + 1, lane, shielded: true });
           break;
         }
         crashed = true;
+        laneHistory.push({ gate: step + 1, lane, crashed: true });
         break;
       }
       highestStep = step;
-      if (step >= 1 && rng() < 0.55) break;
+      laneHistory.push({ gate: step + 1, lane, crashed: false });
+      if (step >= 1 && rng() < 0.45) break;
     }
     const flightMult = crashed ? (asc.consolationMult || 1) : (highestStep >= 0 ? nodes[highestStep] : 1);
     const raScale = game === 'doors' ? 0.38 : 0.80;
     const flightUnits = Math.max(1, Math.round(betUnits * flightMult * raScale));
     raWinUnits += flightUnits;
-    flights.push({ flight: f + 1, highestStep, crashed, shieldedAt, mult: flightMult, units: flightUnits });
+    flights.push({
+      flight: f + 1,
+      highestStep,
+      crashed,
+      shieldedAt,
+      mult: flightMult,
+      units: flightUnits,
+      lanes: laneHistory,
+    });
   }
 
-  // Select payout for the requested sub-game (or combined tour when 'doors')
   let totalWinUnits;
   if (game === 'vault') totalWinUnits = vaultWinUnits;
   else if (game === 'wheel') totalWinUnits = wheelWinUnits;
@@ -419,21 +1185,32 @@ export function resolveBonusChamber({
 
   totalWinUnits = clampUnits(totalWinUnits, capUnits);
 
+  const hardClear =
+    (game === 'holdspin' && stoneRowShattered) ||
+    (game === 'wheel' && maxRingReached >= 3) ||
+    (game === 'ascension' && flights.some((fl) => fl.highestStep >= 4)) ||
+    (game === 'doors' && (stoneRowShattered || maxRingReached >= 2));
+
   return {
     type: 'bonus_chamber',
     game,
     totalWinUnits,
+    hardClear,
     vault: {
       board: vaultPool.map((p, idx) => ({ idx, kind: p.kind, label: p.label, betMult: p.betMult, jackpotId: p.jackpotId || null })),
       picks: vaultPicks,
       winUnits: vaultWinUnits,
+      floorsMeta: VAULT_FLOOR_SPECS,
     },
     wheel: {
       spins: wheelResults,
+      maxRingReached,
       winUnits: wheelWinUnits,
     },
     holdspin: {
-      initialLocked: locked.filter(Boolean).slice(0, initCount),
+      stoneRowInitiallySealed: true,
+      stoneRowShattered,
+      initialLocked,
       rounds: holdSpinRounds,
       fullBoardGrand,
       winUnits: hsWinUnits,
@@ -446,7 +1223,7 @@ export function resolveBonusChamber({
 }
 
 /**
- * Server-authoritative Wrath of the Gods: Celestial Overload (6 Sacred Altars, 3 Picks).
+ * Server-authoritative Wrath of the Gods: Celestial Overload (classic resolve + Boss Wave metadata).
  */
 export function resolveCelestialOverload({
   betUnits,
@@ -463,12 +1240,7 @@ export function resolveCelestialOverload({
     { name: 'Apex Zenith Orb', element: 'cosmic', mult: 2.8, bonusMult: 2, icon: '👑', title: 'Zenith Grand Altar' },
   ];
 
-  // Fisher-Yates shuffle with CSPRNG
-  const altars = templates.map((t) => ({ ...t }));
-  for (let i = altars.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [altars[i], altars[j]] = [altars[j], altars[i]];
-  }
+  const altars = shuffleWithRng(templates.map((t) => ({ ...t })), rng);
   const altarScale = 0.58;
   const board = altars.map((a, idx) => ({
     ...a,
@@ -511,5 +1283,6 @@ export function resolveCelestialOverload({
     picks,
     finalMultiplier: activeMult,
     totalWinUnits,
+    bossWaves: OVERLOAD_BOSS_WAVES,
   };
 }

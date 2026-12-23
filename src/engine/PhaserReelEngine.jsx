@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useImperativeHandle, forwardRef, memo } from 'react';
 import gsap from 'gsap';
 import { SYMBOLS, THEME_ASSETS, GUARDIANS, PAYLINES } from '../config/slotConfig';
+import { REEL_STRIPS } from './math/ReelStripModel';
 import { soundEngine } from '../audio/soundEngine';
+import { ambientMusicEngine } from '../audio/ambientMusicEngine';
 import {
   smoothPerformance,
   yieldToMain,
   yieldAfterFrame,
   keyImageToCanvasAsync,
 } from '../plugins/smoothPerformancePlugin';
+import { tactileImpact } from '../plugins/tactileImpactPlugin';
 import { getCachedImage } from '../services/assetPreloader';
 
 // Native internal resolution (exact 5:3 aspect ratio matching 1315x789 PSD reel_net)
@@ -18,6 +21,185 @@ const ROWS = 3;
 const COL_W = GAME_W / COLS; // 170
 const ROW_H = GAME_H / ROWS; // 170
 const STRIP_SIZE = 7;
+
+// Lookup table mapping symbol ID -> symbol config, plus calibrated 72-stop physical strips per column
+const SYMBOL_BY_ID = Object.fromEntries(SYMBOLS.map((s) => [s.id, s]));
+const NON_EXPANDING_SYMBOLS = SYMBOLS.filter((s) => !s.isExpanding);
+const COLUMN_STRIPS = REEL_STRIPS.map((stripIds) =>
+  stripIds.map((id) => SYMBOL_BY_ID[id] || NON_EXPANDING_SYMBOLS[0])
+);
+
+/**
+ * Returns the target HiDPI / Retina backing-store scale factor capped by performance tier:
+ * - high (Retina MacBooks, 4K desktops, iPads, modern phones): up to 2x native pixels
+ * - balanced (mid-tier laptops/Chromebooks): up to 1.5x
+ * - lite (low-end mobile/thermal constrained): 1x
+ */
+function getCanvasDpr() {
+  const tier = smoothPerformance.getTier();
+  const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  if (tier === 'high') return Math.min(2, Math.max(1, rawDpr));
+  if (tier === 'balanced') return Math.min(1.5, Math.max(1, rawDpr));
+  return 1;
+}
+
+/**
+ * Finds the authentic physical strip neighbors (peekAbove & peekBelow) for a 3-row target window
+ * on column `colIndex`, falling back gracefully when bonus/special overrides synthesize symbols.
+ */
+function findStripNeighbors(colIndex, targetSymbols, fallbackIdx = 0) {
+  const strip = COLUMN_STRIPS[colIndex] || NON_EXPANDING_SYMBOLS;
+  const len = strip.length;
+  if (targetSymbols && targetSymbols.length >= 3) {
+    const id0 = targetSymbols[0]?.id;
+    const id1 = targetSymbols[1]?.id;
+    const id2 = targetSymbols[2]?.id;
+    for (let i = 0; i < len; i++) {
+      if (
+        strip[i].id === id0 &&
+        strip[(i + 1) % len].id === id1 &&
+        strip[(i + 2) % len].id === id2
+      ) {
+        return {
+          peekAbove: strip[(i - 1 + len) % len],
+          peekBelow: strip[(i + 3) % len],
+          stripIndex: i,
+        };
+      }
+    }
+  }
+  const safeIdx = ((fallbackIdx % len) + len) % len;
+  return {
+    peekAbove: strip[(safeIdx - 1 + len) % len],
+    peekBelow: strip[(safeIdx + 3) % len],
+    stripIndex: safeIdx,
+  };
+}
+
+/**
+ * Pre-bakes a cinema-grade 180-degree shutter directional vertical motion-blur sprite
+ * using a fast 2-pass premultiplied-alpha 1D vertical box convolution (<0.5ms per symbol at startup,
+ * 0.00ms runtime filter overhead at 60/120Hz!). Eliminates 60Hz stroboscopic aliasing during fast spins.
+ */
+function createMotionBlurSprite(sourceCan, r1 = 12, r2 = 9) {
+  if (!sourceCan || !sourceCan.width || !sourceCan.height) return sourceCan;
+  const logicalW = sourceCan.__lw || sourceCan.width;
+  const logicalH = sourceCan.__lh || sourceCan.height;
+  const dprScale = Math.max(1, sourceCan.width / logicalW);
+  const sr1 = Math.max(1, Math.round(r1 * dprScale));
+  const sr2 = Math.max(1, Math.round(r2 * dprScale));
+  const padY = sr1 + sr2 + Math.ceil(2 * dprScale);
+  const cw = sourceCan.width;
+  const ch = sourceCan.height + padY * 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  canvas.__lw = logicalW;
+  canvas.__lh = ch / dprScale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return sourceCan;
+
+  // On 'lite' mobile GPUs (e.g. Moto G Stylus Adreno 610 / Mali-G52), avoid synchronous
+  // getImageData() GPU readbacks during boot; use a zero-readback multi-tap smear instead.
+  if (smoothPerformance.getTier() === 'lite') {
+    const taps = 5;
+    const span = sr1 + sr2;
+    for (let i = 0; i < taps; i++) {
+      const u = (i / (taps - 1)) * 2 - 1;
+      ctx.globalAlpha = 0.34 * Math.exp(-1.2 * u * u);
+      ctx.drawImage(sourceCan, 0, padY + u * span);
+    }
+    ctx.globalAlpha = 1;
+    return canvas;
+  }
+
+  ctx.drawImage(sourceCan, 0, padY);
+
+  try {
+    const imgData = ctx.getImageData(0, 0, cw, ch);
+    const data = imgData.data;
+
+    const pr = new Float32Array(ch);
+    const pg = new Float32Array(ch);
+    const pb = new Float32Array(ch);
+    const pa = new Float32Array(ch);
+    const tr = new Float32Array(ch);
+    const tg = new Float32Array(ch);
+    const tb = new Float32Array(ch);
+    const ta = new Float32Array(ch);
+    const prefix = new Float32Array(ch + 1);
+
+    const blur1D = (src, dst, radius) => {
+      prefix[0] = 0;
+      for (let y = 0; y < ch; y++) {
+        prefix[y + 1] = prefix[y] + src[y];
+      }
+      const win = radius * 2 + 1;
+      for (let y = 0; y < ch; y++) {
+        const y0 = y - radius < 0 ? 0 : y - radius;
+        const y1 = y + radius >= ch ? ch - 1 : y + radius;
+        dst[y] = (prefix[y1 + 1] - prefix[y0]) / win;
+      }
+    };
+
+    for (let x = 0; x < cw; x++) {
+      // 1. Read column & premultiply alpha to prevent dark fringe bleeding
+      for (let y = 0; y < ch; y++) {
+        const off = (y * cw + x) * 4;
+        const a = data[off + 3];
+        const af = a / 255;
+        pr[y] = data[off] * af;
+        pg[y] = data[off + 1] * af;
+        pb[y] = data[off + 2] * af;
+        pa[y] = a;
+      }
+
+      // 2. Two-pass vertical box blur -> smooth tent/Gaussian directional motion streak
+      blur1D(pr, tr, sr1);
+      blur1D(pg, tg, sr1);
+      blur1D(pb, tb, sr1);
+      blur1D(pa, ta, sr1);
+
+      blur1D(tr, pr, sr2);
+      blur1D(tg, pg, sr2);
+      blur1D(tb, pb, sr2);
+      blur1D(ta, pa, sr2);
+
+      // 3. Unpremultiply & write back
+      for (let y = 0; y < ch; y++) {
+        const off = (y * cw + x) * 4;
+        const a = pa[y];
+        if (a > 0.5) {
+          const invA = 255 / a;
+          data[off] = Math.min(255, Math.round(pr[y] * invA));
+          data[off + 1] = Math.min(255, Math.round(pg[y] * invA));
+          data[off + 2] = Math.min(255, Math.round(pb[y] * invA));
+          data[off + 3] = Math.min(255, Math.round(a));
+        } else {
+          data[off] = 0;
+          data[off + 1] = 0;
+          data[off + 2] = 0;
+          data[off + 3] = 0;
+        }
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    return canvas;
+  } catch (_) {
+    // Fallback multi-tap vertical smear if getImageData is unavailable in a mocked canvas
+    ctx.clearRect(0, 0, cw, ch);
+    const taps = 9;
+    const span = sr1 + sr2;
+    for (let i = 0; i < taps; i++) {
+      const u = (i / (taps - 1)) * 2 - 1;
+      ctx.globalAlpha = 0.24 * Math.exp(-1.5 * u * u);
+      ctx.drawImage(sourceCan, 0, padY + u * span);
+    }
+    ctx.globalAlpha = 1;
+    return canvas;
+  }
+}
 
 // Precomputed zero-allocation cell coordinate lookup tables (eliminates per-frame string GC in 60/120Hz loop)
 const CELL_DASH_KEYS = Array.from({ length: COLS }, (_, c) =>
@@ -76,11 +258,17 @@ function drawCabochonGem(ctx, cx, cy, rx, ry, primaryColor, highlightColor) {
  *     and casts a deep drop shadow onto the tile below!
  */
 function create3DPopOutRoyalSprites(sym, size) {
-  // 1. Create the recessed velvet & brushed-gold tile frame canvas
+  const dpr = getCanvasDpr();
+  const pxSize = Math.round(size * dpr);
+
+  // 1. Create the recessed velvet & brushed-gold tile frame canvas (Retina supersampled)
   const frameCan = document.createElement('canvas');
-  frameCan.width = size;
-  frameCan.height = size;
+  frameCan.width = pxSize;
+  frameCan.height = pxSize;
+  frameCan.__lw = size;
+  frameCan.__lh = size;
   const fCtx = frameCan.getContext('2d');
+  fCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   // Larger tiles with less space between each other
   const tileSize = Math.round(size * 0.85);
@@ -153,11 +341,14 @@ function create3DPopOutRoyalSprites(sym, size) {
   );
   fCtx.stroke();
 
-  // 2. Create the 3D Pop-Out Tilted Gold & Gemstone Letter Artifact Canvas
+  // 2. Create the 3D Pop-Out Tilted Gold & Gemstone Letter Artifact Canvas (Retina supersampled)
   const artCan = document.createElement('canvas');
-  artCan.width = size;
-  artCan.height = size;
+  artCan.width = pxSize;
+  artCan.height = pxSize;
+  artCan.__lw = size;
+  artCan.__lh = size;
   const aCtx = artCan.getContext('2d');
+  aCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   const cx = size / 2;
   const cy = size / 2 + 6;
@@ -242,10 +433,12 @@ function create3DPopOutRoyalSprites(sym, size) {
 
   aCtx.restore();
 
-  // 3. Composite Normal Sprite (Frame + Pop-Out Artifact)
+  // 3. Composite Normal Sprite (Frame + Pop-Out Artifact at native HiDPI)
   const normalCan = document.createElement('canvas');
-  normalCan.width = size;
-  normalCan.height = size;
+  normalCan.width = pxSize;
+  normalCan.height = pxSize;
+  normalCan.__lw = size;
+  normalCan.__lh = size;
   const nCtx = normalCan.getContext('2d');
   nCtx.drawImage(frameCan, 0, 0);
   nCtx.drawImage(artCan, 0, 0);
@@ -268,10 +461,16 @@ function create3DPopOutRoyalSprites(sym, size) {
  *     plaque that physically bursts out past the edges of the tile frame!
  */
 function create3DPopOutBonusSprites(sym, size, scarabNoFrameImg) {
+  const dpr = getCanvasDpr();
+  const pxSize = Math.round(size * dpr);
+
   const frameCan = document.createElement('canvas');
-  frameCan.width = size;
-  frameCan.height = size;
+  frameCan.width = pxSize;
+  frameCan.height = pxSize;
+  frameCan.__lw = size;
+  frameCan.__lh = size;
   const fCtx = frameCan.getContext('2d');
+  fCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   // Larger tiles with less space between each other
   const tileSize = Math.round(size * 0.86);
@@ -330,11 +529,14 @@ function create3DPopOutBonusSprites(sym, size, scarabNoFrameImg) {
   drawCabochonGem(fCtx, size / 2 - cOff, size / 2 + cOff, 6, 6, '#10b981', '#a7f3d0');
   drawCabochonGem(fCtx, size / 2 + cOff, size / 2 + cOff, 6, 6, '#c084fc', '#f3e8ff');
 
-  // 2. 3D Pop-Out Treasure Chest + Scarab Crest + 3D "BONUS" Banner
+  // 2. 3D Pop-Out Treasure Chest + Scarab Crest + 3D "BONUS" Banner (Retina supersampled)
   const artCan = document.createElement('canvas');
-  artCan.width = size;
-  artCan.height = size;
+  artCan.width = pxSize;
+  artCan.height = pxSize;
+  artCan.__lw = size;
+  artCan.__lh = size;
   const aCtx = artCan.getContext('2d');
+  aCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   const cx = size / 2;
   const cy = size / 2;
@@ -429,8 +631,10 @@ function create3DPopOutBonusSprites(sym, size, scarabNoFrameImg) {
   aCtx.restore();
 
   const normalCan = document.createElement('canvas');
-  normalCan.width = size;
-  normalCan.height = size;
+  normalCan.width = pxSize;
+  normalCan.height = pxSize;
+  normalCan.__lw = size;
+  normalCan.__lh = size;
   const nCtx = normalCan.getContext('2d');
   nCtx.drawImage(frameCan, 0, 0);
   nCtx.drawImage(artCan, 0, 0);
@@ -452,13 +656,19 @@ function create3DPopOutBonusSprites(sym, size, scarabNoFrameImg) {
 function createBakedSprite(sourceImgOrCanvas, targetW, targetH, filterStr = '', glowColor = '') {
   const tier = smoothPerformance.getTier();
   const isHigh = tier === 'high';
+  const dpr = getCanvasDpr();
   const pad = glowColor ? (isHigh ? 18 : 12) : 0;
   const cw = Math.round(targetW + pad * 2);
   const ch = Math.round(targetH + pad * 2);
   const canvas = document.createElement('canvas');
-  canvas.width = cw;
-  canvas.height = ch;
+  canvas.width = Math.round(cw * dpr);
+  canvas.height = Math.round(ch * dpr);
+  canvas.__lw = cw;
+  canvas.__lh = ch;
   const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   // On balanced/lite tiers, use a 0.1ms radial gradient halo instead of 25ms CPU Gaussian shadowBlur!
   if (glowColor && !isHigh) {
@@ -561,11 +771,19 @@ function loadImage(src) {
   const preloaded = getCachedImage(src);
   if (preloaded) return Promise.resolve(preloaded);
   return new Promise((resolve) => {
+    let settled = false;
+    const done = (val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = setTimeout(() => done(null), 3500);
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.decoding = 'async';
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
+    img.onload = () => done(img);
+    img.onerror = () => done(null);
     img.src = src;
   });
 }
@@ -582,9 +800,11 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
   activeWinLineIdx,
   selectedLines = 15,
   linesPreviewTrigger = 0,
+  isSplashActive = false,
 }, ref) {
   const canvasRef = useRef(null);
   const engineRef = useRef(null);
+  const isSplashActiveRef = useRef(isSplashActive);
   const callbacksRef = useRef({ onColumnStop, onSpinComplete, onSlamStop });
   const winStateRef = useRef({
     winningLines: [],
@@ -617,6 +837,13 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
   }), []);
 
   useEffect(() => {
+    isSplashActiveRef.current = isSplashActive;
+    if (!isSplashActive) {
+      engineRef.current?.markDirty?.();
+    }
+  }, [isSplashActive]);
+
+  useEffect(() => {
     callbacksRef.current = { onColumnStop, onSpinComplete, onSlamStop };
   }, [onColumnStop, onSpinComplete, onSlamStop]);
 
@@ -642,43 +869,140 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    // Opaque 2D context (`alpha: false`) eliminates per-frame 433,500-pixel alpha premultiplication/blending on GPU
+    // Opaque 2D context (`alpha: false`) eliminates per-frame alpha premultiplication/blending on GPU
     const ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
+    let activeDpr = 1;
+    const syncCanvasResolution = () => {
+      const nextDpr = getCanvasDpr();
+      const targetW = Math.round(GAME_W * nextDpr);
+      const targetH = Math.round(GAME_H * nextDpr);
+      if (canvas.width !== targetW || canvas.height !== targetH || activeDpr !== nextDpr) {
+        activeDpr = nextDpr;
+        canvas.width = targetW;
+        canvas.height = targetH;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        isDirty = true;
+        forceImmediateRedraw = true;
+      }
+    };
 
-    const nonExpandingSymbols = SYMBOLS.filter((s) => !s.isExpanding);
+    const nonExpandingSymbols = NON_EXPANDING_SYMBOLS;
     const randomSymbol = () =>
       nonExpandingSymbols[Math.floor(Math.random() * nonExpandingSymbols.length)];
 
+    /**
+     * Synchronizes a reel's resting virtual drum tape (k = -1..3) and legacy strip[4..6]
+     * to a 3-row symbol array at pos = 0 so IDLE, windup, and cascades stay 100% aligned.
+     */
+    const syncRestingTape = (reel, colSyms, peekAbove = null, peekBelow = null) => {
+      const safeSyms =
+        colSyms && colSyms.length >= 3
+          ? [colSyms[0], colSyms[1], colSyms[2]]
+          : [randomSymbol(), randomSymbol(), randomSymbol()];
+      const neighbors = findStripNeighbors(reel.colIndex, safeSyms, reel.stripCursor || 0);
+      const topPeek = peekAbove || neighbors.peekAbove;
+      const botPeek = peekBelow || neighbors.peekBelow;
+
+      reel.strip[3] = topPeek;
+      reel.strip[4] = safeSyms[0];
+      reel.strip[5] = safeSyms[1];
+      reel.strip[6] = safeSyms[2];
+      reel.targetSymbols = safeSyms;
+      reel.peekAboveSym = topPeek;
+      reel.peekBelowSym = botPeek;
+      reel.stripCursor = neighbors.stripIndex;
+
+      reel.tape.clear();
+      reel.tape.set(-1, botPeek);
+      reel.tape.set(0, safeSyms[2]); // Row 2 (bottom)
+      reel.tape.set(1, safeSyms[1]); // Row 1 (middle)
+      reel.tape.set(2, safeSyms[0]); // Row 0 (top)
+      reel.tape.set(3, topPeek);     // Just above top bezel
+      reel.pos = 0;
+      reel.stopIdx = 0;
+      reel.stopPos = 0;
+    };
+
+    /**
+     * Reads the symbol at continuous virtual tape index `k` (k increases upward along the drum).
+     * Uses explicit resting/landing overrides in `reel.tape` when present, otherwise feeds directly
+     * from the calibrated 72-stop physical casino strip `COLUMN_STRIPS[c]` with zero allocation.
+     */
+    const getTapeSymbol = (reel, k) => {
+      const override = reel.tape.get(k);
+      if (override) return override;
+      const colStrip = COLUMN_STRIPS[reel.colIndex] || nonExpandingSymbols;
+      const len = colStrip.length;
+      // k = 2 aligns with stripCursor (top row), so moving upward (larger k) walks backward along the physical strip
+      const idx = (((reel.stripCursor - (k - 2)) % len) + len) % len;
+      return colStrip[idx];
+    };
+
     const reels = Array.from({ length: COLS }, (_, c) => {
+      const initCol =
+        initialGrid?.[c]?.length >= 3
+          ? [initialGrid[c][0], initialGrid[c][1], initialGrid[c][2]]
+          : [randomSymbol(), randomSymbol(), randomSymbol()];
+
       const strip = Array.from({ length: STRIP_SIZE }, (__, idx) => {
         const visibleRow = idx - (STRIP_SIZE - ROWS);
-        if (visibleRow >= 0 && initialGrid?.[c]?.[visibleRow]) {
-          return initialGrid[c][visibleRow];
+        if (visibleRow >= 0 && initCol[visibleRow]) {
+          return initCol[visibleRow];
         }
         return randomSymbol();
       });
 
       const isExp = Boolean(initialExpandedCols?.[c]);
 
-      return {
+      const reelObj = {
         colIndex: c,
         x: c * COL_W,
         centerX: c * COL_W + COL_W / 2,
         strip,
-        scrollPx: 0,
-        offsetY: 0,
+        tape: new Map(),
+        stripCursor: c * 11,
+        pos: 0,
         velocity: 0,
         state: 'IDLE',
+        phaseTime: 0,
+        delayDur: 0,
+        windupDur: 0.11,
+        pullbackPx: 18,
+        accelDur: 0.18,
+        cruiseDur: 0.6,
+        cruiseVel: 2380,
+        suspenseDur: 0,
+        suspensePeakVel: 2850,
+        decelSymbols: 4,
+        brakeStartPos: 0,
+        brakeDist: 0,
+        brakeDur: 0.5,
+        brakePow: 1.65,
+        stopIdx: 0,
+        stopPos: 0,
+        overshootPx: 18,
+        settleDur: 0.16,
         anticipation: false,
-        targetSymbols: initialGrid?.[c] || [randomSymbol(), randomSymbol(), randomSymbol()],
+        suspenseTickStep: 0,
+        suspenseRiserPlayed: false,
+        hasSpecialSlam: false,
+        hasSpecial: false,
+        didNotifyStop: true,
+        isTurbo: false,
+        targetSymbols: initCol,
+        peekAboveSym: null,
+        peekBelowSym: null,
         willExpand: isExp,
         expandedVisible: isExp,
         tallScaleX: isExp ? 1 : 0,
         tallScaleY: isExp ? 1 : 0,
         tallAlpha: isExp ? 1 : 0,
-        landingQueue: null,
+        slamCell: null,
         tweens: [],
       };
+      syncRestingTape(reelObj, initCol);
+      return reelObj;
     });
 
     const particles = [];
@@ -712,10 +1036,12 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     };
 
     const buildStaticBackdrop = (netImg) => {
+      const bgDpr = getCanvasDpr();
       const bgCan = document.createElement('canvas');
-      bgCan.width = GAME_W;
-      bgCan.height = GAME_H;
+      bgCan.width = Math.round(GAME_W * bgDpr);
+      bgCan.height = Math.round(GAME_H * bgDpr);
       const bCtx = bgCan.getContext('2d');
+      bCtx.setTransform(bgDpr, 0, 0, bgDpr, 0, 0);
 
       // 1. Deep Basalt / Obsidian Base Stone with Micro-Grain Texture
       const stoneGrad = bCtx.createLinearGradient(0, 0, GAME_W, GAME_H);
@@ -779,11 +1105,12 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       }
       sprites.staticBg = bgCan;
 
-      // 3. Pre-render 2026 High-Def Fluted Gold & Lapis Reel Divider Pillars
+      // 3. Pre-render 2026 High-Def Fluted Gold & Lapis Reel Divider Pillars (Retina supersampled)
       const pillarCan = document.createElement('canvas');
-      pillarCan.width = GAME_W;
-      pillarCan.height = GAME_H;
+      pillarCan.width = Math.round(GAME_W * bgDpr);
+      pillarCan.height = Math.round(GAME_H * bgDpr);
       const pCtx = pillarCan.getContext('2d');
+      pCtx.setTransform(bgDpr, 0, 0, bgDpr, 0, 0);
 
       for (let c = 1; c < COLS; c++) {
         const px = c * COL_W;
@@ -825,21 +1152,36 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       }
       sprites.reelDividerPillars = pillarCan;
 
+      // Cylindrical drum roll-off shadows (top/bottom curvature into cabinet bezel) + subtle crown glass highlight
       const shadeCan = document.createElement('canvas');
-      shadeCan.width = GAME_W;
-      shadeCan.height = GAME_H;
+      shadeCan.width = Math.round(GAME_W * bgDpr);
+      shadeCan.height = Math.round(GAME_H * bgDpr);
       const sCtx = shadeCan.getContext('2d');
-      const shadeTop = sCtx.createLinearGradient(0, 0, 0, 38);
-      shadeTop.addColorStop(0, 'rgba(6, 1, 15, 0.58)');
+      sCtx.setTransform(bgDpr, 0, 0, bgDpr, 0, 0);
+
+      const shadeTop = sCtx.createLinearGradient(0, 0, 0, 74);
+      shadeTop.addColorStop(0, 'rgba(4, 1, 12, 0.78)');
+      shadeTop.addColorStop(0.28, 'rgba(5, 1, 14, 0.36)');
+      shadeTop.addColorStop(0.62, 'rgba(6, 1, 15, 0.10)');
       shadeTop.addColorStop(1, 'rgba(6, 1, 15, 0)');
       sCtx.fillStyle = shadeTop;
-      sCtx.fillRect(0, 0, GAME_W, 38);
+      sCtx.fillRect(0, 0, GAME_W, 74);
 
-      const shadeBot = sCtx.createLinearGradient(0, GAME_H - 38, 0, GAME_H);
+      const shadeBot = sCtx.createLinearGradient(0, GAME_H - 74, 0, GAME_H);
       shadeBot.addColorStop(0, 'rgba(6, 1, 15, 0)');
-      shadeBot.addColorStop(1, 'rgba(6, 1, 15, 0.58)');
+      shadeBot.addColorStop(0.38, 'rgba(6, 1, 15, 0.10)');
+      shadeBot.addColorStop(0.72, 'rgba(5, 1, 14, 0.36)');
+      shadeBot.addColorStop(1, 'rgba(4, 1, 12, 0.78)');
       sCtx.fillStyle = shadeBot;
-      sCtx.fillRect(0, GAME_H - 38, GAME_W, 38);
+      sCtx.fillRect(0, GAME_H - 74, GAME_W, 74);
+
+      const crownSheen = sCtx.createLinearGradient(0, GAME_H * 0.2, 0, GAME_H * 0.56);
+      crownSheen.addColorStop(0, 'rgba(255, 245, 210, 0)');
+      crownSheen.addColorStop(0.45, 'rgba(255, 245, 210, 0.032)');
+      crownSheen.addColorStop(1, 'rgba(255, 245, 210, 0)');
+      sCtx.fillStyle = crownSheen;
+      sCtx.fillRect(0, GAME_H * 0.2, GAME_W, GAME_H * 0.36);
+
       sprites.staticShade = shadeCan;
     };
 
@@ -856,11 +1198,19 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       isDirty = true;
       forceImmediateRedraw = true;
     };
+    syncCanvasResolution();
 
     // Cooperative Time-Sliced Sprite Baker (yields after paint frames so ZERO >50ms Long Tasks ever occur!)
     if (!sprites.__ready) {
       (async () => {
+        try {
         let sliceStart = performance.now();
+        // On lite/mobile devices, give the Frame-0 splash screen brief CPU/GPU priority before baking
+        if (isSplashActiveRef.current && smoothPerformance.getTier() === 'lite') {
+          await new Promise((r) => setTimeout(r, 250));
+          if (isDisposed) return;
+          sliceStart = performance.now();
+        }
         const yieldIfNeeded = async (forceFrame = false) => {
           const spinningNow = reels.some((r) => r.state !== 'IDLE');
           if (forceFrame || spinningNow || performance.now() - sliceStart >= 3.5) {
@@ -907,6 +1257,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
               customOverlay || bonusCrestOverlay
             );
             sprites[`sym_${sym.id}`] = normalCan;
+            sprites[`blur_${sym.id}`] = createMotionBlurSprite(normalCan);
             sprites[`frame_${sym.id}`] = frameCan;
             sprites[`pop_${sym.id}`] = artCan;
             isDirty = true;
@@ -918,6 +1269,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
             const royalSize = Math.round(ROW_H * 0.96);
             const { normalCan, frameCan, artCan } = create3DPopOutRoyalSprites(sym, royalSize);
             sprites[`sym_${sym.id}`] = normalCan;
+            sprites[`blur_${sym.id}`] = createMotionBlurSprite(normalCan);
             sprites[`frame_${sym.id}`] = frameCan;
             sprites[`pop_${sym.id}`] = artCan;
             isDirty = true;
@@ -932,16 +1284,23 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           const baseSize = Math.round(ROW_H * 0.96);
 
           if (sym.isWild && !sym.isExpanding && wildGlowImg) {
+            const wildDpr = getCanvasDpr();
             const comp = document.createElement('canvas');
-            comp.width = baseSize;
-            comp.height = baseSize;
+            comp.width = Math.round(baseSize * wildDpr);
+            comp.height = Math.round(baseSize * wildDpr);
+            comp.__lw = baseSize;
+            comp.__lh = baseSize;
             const cCtx = comp.getContext('2d');
+            cCtx.setTransform(wildDpr, 0, 0, wildDpr, 0, 0);
+            cCtx.imageSmoothingEnabled = true;
+            cCtx.imageSmoothingQuality = 'high';
             cCtx.drawImage(wildGlowImg, 0, 0, baseSize, baseSize);
             if (sym.neonFilter && smoothPerformance.getTier() !== 'lite') {
               cCtx.filter = sym.neonFilter;
             }
             cCtx.drawImage(rawImg, 0, 0, baseSize, baseSize);
             sprites[`sym_${sym.id}`] = comp;
+            sprites[`blur_${sym.id}`] = createMotionBlurSprite(comp);
             await yieldIfNeeded();
             sprites[`win_${sym.id}`] = createBakedSprite(
               comp,
@@ -959,6 +1318,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
               ''
             );
             sprites[`sym_${sym.id}`] = normalSprite;
+            sprites[`blur_${sym.id}`] = createMotionBlurSprite(normalSprite);
             await yieldIfNeeded();
             sprites[`win_${sym.id}`] = createBakedSprite(
               normalSprite,
@@ -1110,8 +1470,205 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         }
         sprites.__ready = true;
         isDirty = true;
+        } catch (err) {
+          console.warn('[PhaserReelEngine] Non-fatal sprite bake warning:', err);
+          sprites.__ready = true;
+          isDirty = true;
+        }
       })();
     }
+
+    // =========================================================================
+    // PHYSICAL VEGAS DRUM SPIN CONTROLLER (C1-Continuous Windup -> Cruise -> Brake -> Detent Settle)
+    // =========================================================================
+    const enterBrakePhase = (reel) => {
+      reel.state = 'BRAKE';
+      reel.phaseTime = 0;
+
+      // Pick stop index strictly above the visible viewport (with motion-blur clearance) so target symbols
+      // ALWAYS enter cleanly from above the top bezel and roll smoothly into rows 0, 1, 2 (ZERO teleport!)
+      const minSafeStop = Math.ceil((reel.pos + 26) / ROW_H) + 3;
+      const desiredStop = Math.round(reel.pos / ROW_H) + reel.decelSymbols;
+      const stopIdx = Math.max(minSafeStop, desiredStop);
+      const stopPos = stopIdx * ROW_H;
+
+      reel.stopIdx = stopIdx;
+      reel.stopPos = stopPos;
+
+      // Splice authentic target window + strip neighbor peek symbols cleanly into the offscreen upcoming tape
+      const neighbors = findStripNeighbors(reel.colIndex, reel.targetSymbols, reel.stripCursor);
+      const colStrip = COLUMN_STRIPS[reel.colIndex] || nonExpandingSymbols;
+      const peekAbove2 =
+        colStrip[(((neighbors.stripIndex - 2) % colStrip.length) + colStrip.length) % colStrip.length] ||
+        neighbors.peekAbove;
+
+      reel.peekAboveSym = neighbors.peekAbove;
+      reel.peekBelowSym = neighbors.peekBelow;
+      reel.stripCursor = neighbors.stripIndex;
+
+      reel.tape.set(stopIdx, reel.targetSymbols[2]);     // Row 2 (bottom)
+      reel.tape.set(stopIdx + 1, reel.targetSymbols[1]); // Row 1 (middle)
+      reel.tape.set(stopIdx + 2, reel.targetSymbols[0]); // Row 0 (top)
+      reel.tape.set(stopIdx + 3, neighbors.peekAbove);   // Peeks in from top bezel during overshoot
+      reel.tape.set(stopIdx + 4, peekAbove2);
+
+      // Exact C1-continuous power braking curve:
+      //   pos(u) = brakeStartPos + brakeDist * (1 - (1 - u)^p)
+      //   Setting brakeDur = (p * brakeDist) / v0 guarantees EXACT velocity continuity at u=0 and v=0 at u=1!
+      reel.brakeStartPos = reel.pos;
+      reel.brakeDist = stopPos + reel.overshootPx - reel.pos;
+      const entryVel = Math.max(600, reel.velocity);
+      reel.brakeDur = Math.max(0.18, (reel.brakePow * reel.brakeDist) / entryVel);
+    };
+
+    const fireColumnImpact = (reel) => {
+      if (reel.didNotifyStop) return;
+      reel.didNotifyStop = true;
+
+      // Keep legacy strip[4..6] aligned with target symbols at impact
+      reel.strip[3] = reel.peekAboveSym || reel.strip[3];
+      reel.strip[4] = reel.targetSymbols[0];
+      reel.strip[5] = reel.targetSymbols[1];
+      reel.strip[6] = reel.targetSymbols[2];
+
+      const plannedRare = plannedRareCellsByCol[reel.colIndex];
+      const hasSpecialSlam = reel.hasSpecialSlam;
+      const hasSpecial = reel.hasSpecial;
+
+      if (hasSpecialSlam) {
+        const hitOrder = illuminatedTiles.length + 1;
+        const slamRow =
+          plannedRare?.row ??
+          reel.targetSymbols.findIndex((s) => s?.isBonus || s?.isGuardianAwakener || s?.isExpanding);
+        tactileImpact.onSpecialTileSlam(reel.colIndex, hitOrder, {
+          isTurbo: reel.isTurbo,
+          row: slamRow >= 0 ? slamRow : 1,
+        });
+        soundEngine.playSpecialTileSlam(reel.colIndex, hitOrder);
+      } else {
+        tactileImpact.onReelStop(reel.colIndex, hasSpecial, { isTurbo: reel.isTurbo });
+        soundEngine.playReelStop(reel.colIndex, hasSpecial);
+      }
+      if (hasSpecial) {
+        spawnParticles(
+          reel.centerX,
+          GAME_H / 2,
+          hasSpecialSlam ? 26 : 14,
+          reel.colIndex >= 3 ? '#c084fc' : '#00e5ff'
+        );
+      }
+
+      // Check if this column landed a Rare Illumination Tile!
+      let rareTileHit = null;
+      if (plannedRare) {
+        const nowHit = performance.now();
+        const hitOrder = illuminatedTiles.length + 1;
+        const tileEntry = {
+          col: plannedRare.col,
+          row: plannedRare.row,
+          sym: plannedRare.sym,
+          kind: plannedRare.kind,
+          order: hitOrder,
+          bornAt: nowHit,
+          slamBornAt: nowHit,
+          explodeAt: 0,
+        };
+        illuminatedTiles.push(tileEntry);
+
+        const cellCenterX = plannedRare.col * COL_W + COL_W / 2;
+        const cellCenterY = plannedRare.row * ROW_H + ROW_H / 2;
+        spawnParticles(cellCenterX, cellCenterY, 28, hitOrder % 2 === 1 ? '#00f0ff' : '#fbbf24');
+
+        // If 3rd illuminated tile just hit -> trigger 3-Tile Supernova Detonation across all illuminated tiles!
+        const didExplode3 = illuminatedTiles.length >= 3;
+        if (didExplode3) {
+          illuminatedTiles.forEach((it) => {
+            if (!it.explodeAt) {
+              it.explodeAt = nowHit + 220;
+            }
+            const ix = it.col * COL_W + COL_W / 2;
+            const iy = it.row * ROW_H + ROW_H / 2;
+            spawnParticles(ix, iy, 32, '#ffd700');
+          });
+        }
+
+        rareTileHit = {
+          col: plannedRare.col,
+          row: plannedRare.row,
+          sym: plannedRare.sym,
+          kind: plannedRare.kind,
+          count: illuminatedTiles.length,
+          totalPlanned: totalPlannedRareCount,
+          exploded: didExplode3,
+          allIlluminatedCells: illuminatedTiles.map((it) => [it.col, it.row]),
+        };
+        isDirty = true;
+      } else if (hasSpecialSlam) {
+        // Even if only 1 bonus scatter landed on the whole spin, record a local slam shockwave for that cell
+        const specialRow = reel.targetSymbols.findIndex(
+          (s) => s?.isBonus || s?.isGuardianAwakener || s?.isExpanding
+        );
+        if (specialRow !== -1) {
+          reel.slamCell = { row: specialRow, bornAt: performance.now() };
+          const cellCenterX = reel.colIndex * COL_W + COL_W / 2;
+          const cellCenterY = specialRow * ROW_H + ROW_H / 2;
+          spawnParticles(cellCenterX, cellCenterY, 22, '#fbbf24');
+          isDirty = true;
+        }
+      }
+
+      if (callbacksRef.current.onColumnStop) {
+        callbacksRef.current.onColumnStop(
+          reel.colIndex,
+          reel.willExpand,
+          reel.targetSymbols,
+          rareTileHit,
+          hasSpecialSlam
+        );
+      }
+    };
+
+    const finishReelSettle = (reel) => {
+      // Normalize reel back to pos = 0 with exact target symbols locked into resting tape
+      syncRestingTape(reel, reel.targetSymbols, reel.peekAboveSym, reel.peekBelowSym);
+      reel.velocity = 0;
+      reel.phaseTime = 0;
+      reel.state = 'IDLE';
+
+      if (reel.willExpand) {
+        reel.expandedVisible = true;
+        reel.tallScaleX = 0.3;
+        reel.tallScaleY = 0.1;
+        reel.tallAlpha = 0.01;
+        isDirty = true;
+
+        spawnParticles(reel.centerX, GAME_H * 0.3, 14, '#ffd700');
+        spawnParticles(reel.centerX, GAME_H * 0.7, 14, '#00e5ff');
+
+        tactileImpact.onExpandingWildLock(reel.colIndex, { isTurbo: reel.isTurbo });
+
+        const expTween = gsap.to(reel, {
+          tallScaleX: 1,
+          tallScaleY: 1,
+          tallAlpha: 1,
+          duration: 0.36,
+          ease: 'back.out(1.8)',
+          onUpdate: () => {
+            isDirty = true;
+          },
+          onComplete: () => {
+            isDirty = true;
+          },
+        });
+        reel.tweens.push(expTween);
+      }
+
+      if (reels.every((r) => r.state === 'IDLE')) {
+        if (callbacksRef.current.onSpinComplete) {
+          callbacksRef.current.onSpinComplete();
+        }
+      }
+    };
 
     // Spin Controller with Turbo Flow Mode & 3-Tile Guardian Illumination Suspense support
     const startSpin = (targetGrid, targetExpanded, isTurbo = false) => {
@@ -1165,88 +1722,82 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       });
 
       let specialCountSoFar = 0;
+      let prevPlannedStopSec = 0;
 
       reels.forEach((reel, c) => {
-        reel.targetSymbols = targetGrid[c];
-        reel.willExpand = Boolean(targetExpanded[c]);
+        // If a previous spin was still in motion, lock its current symbols cleanly at pos = 0 first
+        if (reel.state !== 'IDLE' || reel.pos !== 0) {
+          syncRestingTape(reel, [reel.strip[4], reel.strip[5], reel.strip[6]]);
+        }
+
+        const targetCol = targetGrid[c] || [randomSymbol(), randomSymbol(), randomSymbol()];
+        const plannedRare = plannedRareCellsByCol[c];
+        const willExpand = Boolean(targetExpanded[c]);
+        const hasSpecialSlam =
+          Boolean(plannedRare) ||
+          willExpand ||
+          targetCol.some((s) => s?.isBonus || s?.isGuardianAwakener || s?.isExpanding);
+        const hasSpecial = hasSpecialSlam || targetCol.some((s) => s?.isWild);
+
+        reel.targetSymbols = targetCol;
+        reel.willExpand = willExpand;
         reel.expandedVisible = false;
         reel.tallAlpha = 0;
-        reel.scrollPx = 0;
-        reel.offsetY = 0;
         reel.velocity = 0;
-        reel.landingQueue = null;
         reel.slamCell = null;
         reel.isTurbo = isTurbo;
+        reel.hasSpecialSlam = hasSpecialSlam;
+        reel.hasSpecial = hasSpecial;
+        reel.didNotifyStop = false;
+        reel.suspenseTickStep = 0;
+        reel.suspenseRiserPlayed = false;
         reel.anticipation = specialCountSoFar >= 2 && c >= 2 && !isTurbo;
 
-        if (
-          reel.willExpand ||
-          Boolean(plannedRareCellsByCol[c]) ||
-          targetGrid[c].some((s) => s.isBonus)
-        ) {
+        if (willExpand || Boolean(plannedRare) || targetCol.some((s) => s?.isBonus)) {
           specialCountSoFar++;
         }
 
-        // When 2 special tiles have landed, the remaining reel(s)—especially the final reel (c === 4)—
-        // spin noticeably longer (+1.65s on final reel, +0.85s on reel 4) with accelerating tempo & volume!
-        const suspenseExtraSec = reel.anticipation ? (c === 4 ? 1.65 : 0.85) : 0;
-        // True Vegas multi-revolution reel spin: every reel cycles multiple full 3-row windows before landing.
-        // Normal: 0.56s..1.44s @ 3400px/s (~12..30 symbols); Turbo: 0.26s..0.58s @ 4800px/s (~8..17 symbols at high RPM).
-        const baseSpinSec = isTurbo ? 0.26 + c * 0.08 : 0.56 + c * 0.22;
-        const spinDurationSec = baseSpinSec + suspenseExtraSec;
-        const cruiseVelocity = isTurbo ? 4800 : 3400;
-        const suspensePeakVelocity = c === 4 ? 4500 : 4000;
+        // Light, airy, effortless Vegas drum timing:
+        // - Fast, nimble launch (65ms pullback + 95ms ramp) with brisk 3150 px/s cruise (~18.5 sym/s)
+        // - Generous multi-revolution spin (~1.03s..1.96s across reels 1..5, crisp ~230ms left-to-right stop wave)
+        // - Crisp ~0.25s landing deceleration + light 12px mechanical cushion (zero heavy/sluggish drag!)
+        reel.delayDur = isTurbo ? c * 0.015 : c * 0.032;
+        reel.windupDur = isTurbo ? 0.035 : 0.065;
+        reel.pullbackPx = isTurbo ? 6 : 11;
+        reel.accelDur = isTurbo ? 0.055 : 0.095;
+        reel.cruiseVel = isTurbo ? 4100 : 3150;
+        reel.overshootPx = hasSpecialSlam ? (isTurbo ? 14 : 22) : (isTurbo ? 7 : 12);
+        reel.settleDur = hasSpecialSlam ? (isTurbo ? 0.11 : 0.16) : (isTurbo ? 0.08 : 0.11);
 
-        reel.state = 'WINDUP';
-
-        const tl = gsap.timeline({ delay: isTurbo ? c * 0.015 : c * 0.035 });
-        reel.tweens.push(tl);
-
-        tl.to(reel, {
-          offsetY: isTurbo ? -10 : -16,
-          duration: isTurbo ? 0.045 : 0.085,
-          ease: 'power2.out',
-        })
-          .call(() => {
-            reel.state = 'SPINNING';
-            reel.offsetY = 0;
-            reel.velocity = isTurbo ? 1600 : 1050;
-          })
-          .to(reel, {
-            velocity: cruiseVelocity,
-            duration: isTurbo ? 0.07 : 0.14,
-            ease: 'power2.in',
-          })
-          .to(reel, {
-            velocity: cruiseVelocity,
-            duration: baseSpinSec,
-            ease: 'none',
-          });
-
-        if (reel.anticipation && suspenseExtraSec > 0) {
-          // Final-tile suspense phase: accelerate spin velocity/tempo while rising audio crescendo plays!
-          tl.call(() => {
-            if (!isTurbo && c === 4) {
-              soundEngine.playAnticipationRiser(suspenseExtraSec);
-            }
-          }).to(reel, {
-            velocity: suspensePeakVelocity,
-            duration: suspenseExtraSec,
-            ease: 'power2.in',
-          });
+        if (reel.anticipation) {
+          reel.suspensePeakVel = c === 4 ? 3750 : 3500;
+          reel.decelSymbols = c === 4 ? 6 : 5;
+          reel.brakePow = c === 4 ? 2.65 : 1.85;
+          reel.suspenseDur = c === 4 ? 0.78 : 0.42;
+        } else {
+          reel.suspensePeakVel = reel.cruiseVel;
+          reel.decelSymbols = 3;
+          reel.brakePow = isTurbo ? 1.25 : (hasSpecialSlam ? 1.28 : 1.32);
+          reel.suspenseDur = 0;
         }
 
-        tl.call(() => {
-          const buf0 = randomSymbol();
-          const buf1 = randomSymbol();
-          reel.landingQueue = [
-            buf0,
-            buf1,
-            reel.targetSymbols[0],
-            reel.targetSymbols[1],
-            reel.targetSymbols[2],
-          ];
-        });
+        const baseCruiseDur = isTurbo ? 0.22 + c * 0.065 : 0.62 + c * 0.20;
+        const estBrakeDur =
+          (reel.brakePow * ((reel.decelSymbols + 0.5) * ROW_H + reel.overshootPx)) /
+          Math.max(800, reel.anticipation ? reel.suspensePeakVel : reel.cruiseVel);
+
+        // Guarantee strict left-to-right stop ordering even when multiple columns enter anticipation
+        const minImpactSec =
+          c === 0 ? 0 : prevPlannedStopSec + (isTurbo ? 0.08 : (reel.anticipation ? 0.38 : 0.21));
+        const baseImpactSec =
+          reel.delayDur + reel.windupDur + reel.accelDur + baseCruiseDur + reel.suspenseDur + estBrakeDur;
+        const extraToKeepOrder = Math.max(0, minImpactSec - baseImpactSec);
+
+        reel.cruiseDur = baseCruiseDur + extraToKeepOrder;
+        prevPlannedStopSec = baseImpactSec + extraToKeepOrder;
+
+        reel.phaseTime = 0;
+        reel.state = reel.delayDur > 0 ? 'DELAY' : 'WINDUP';
       });
     };
 
@@ -1254,22 +1805,21 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     const instantStop = () => {
       const isAnySpinning = reels.some((r) => r.state !== 'IDLE');
       if (!isAnySpinning) return;
+      tactileImpact.clearHitstop();
       isDirty = true;
 
       reels.forEach((reel) => {
         reel.tweens.forEach((t) => t.kill());
         reel.tweens = [];
+        const wasPendingNotify = !reel.didNotifyStop;
+        reel.didNotifyStop = true;
         reel.state = 'IDLE';
         reel.velocity = 0;
-        reel.scrollPx = 0;
-        reel.offsetY = 0;
-        reel.landingQueue = null;
+        reel.phaseTime = 0;
 
-        // Immediately place target symbols directly into the 3 visible positions (strip[4..6])
+        // Immediately place target symbols directly into resting tape & visible strip[4..6]
         if (reel.targetSymbols && reel.targetSymbols.length >= 3) {
-          reel.strip[4] = reel.targetSymbols[0];
-          reel.strip[5] = reel.targetSymbols[1];
-          reel.strip[6] = reel.targetSymbols[2];
+          syncRestingTape(reel, reel.targetSymbols);
         }
 
         if (reel.willExpand) {
@@ -1279,11 +1829,12 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           reel.tallAlpha = 1;
         }
 
-        if (callbacksRef.current.onColumnStop) {
+        if (wasPendingNotify && callbacksRef.current.onColumnStop) {
           callbacksRef.current.onColumnStop(reel.colIndex, reel.willExpand, reel.targetSymbols);
         }
       });
 
+      tactileImpact.onSlamStop({ isTurbo: true });
       soundEngine.playSlamStop();
 
       if (callbacksRef.current.onSlamStop) {
@@ -1293,176 +1844,6 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       if (callbacksRef.current.onSpinComplete) {
         callbacksRef.current.onSpinComplete();
       }
-    };
-
-    const triggerReelLandingBounce = (reel) => {
-      reel.state = 'LANDING';
-      reel.velocity = 0;
-      reel.scrollPx = 0;
-      reel.offsetY = 0;
-
-      // Guarantee 100% deterministic alignment between visible rows (strip[4..6]) and targetSymbols[0..2]
-      reel.strip[4] = reel.targetSymbols[0];
-      reel.strip[5] = reel.targetSymbols[1];
-      reel.strip[6] = reel.targetSymbols[2];
-
-      const plannedRare = plannedRareCellsByCol[reel.colIndex];
-      const hasSpecialSlam =
-        Boolean(plannedRare) ||
-        reel.willExpand ||
-        reel.targetSymbols.some((s) => s.isBonus || s.isGuardianAwakener || s.isExpanding);
-      const hasSpecial =
-        hasSpecialSlam || reel.targetSymbols.some((s) => s.isWild);
-
-      const bounceTl = gsap.timeline();
-      reel.tweens.push(bounceTl);
-
-      const isTurbo = Boolean(reel.isTurbo);
-
-      // When a special tile hits, it REALLY SLAMS into place (38px deep high-velocity impact + heavy recoil)!
-      const slamDepthPx = hasSpecialSlam ? (isTurbo ? 22 : 38) : (isTurbo ? 8 : 15);
-      const slamDownSec = hasSpecialSlam ? 0.052 : (isTurbo ? 0.055 : 0.088);
-      const slamReboundSec = hasSpecialSlam ? 0.27 : (isTurbo ? 0.12 : 0.21);
-      const slamReboundEase = hasSpecialSlam
-        ? 'back.out(3.6)'
-        : isTurbo
-        ? 'back.out(1.8)'
-        : 'back.out(2.3)';
-
-      bounceTl
-        .fromTo(
-          reel,
-          { offsetY: 0 },
-          {
-            offsetY: slamDepthPx,
-            duration: slamDownSec,
-            ease: hasSpecialSlam ? 'power4.in' : 'power1.out',
-            onComplete: () => {
-              if (hasSpecialSlam) {
-                soundEngine.playSpecialTileSlam(reel.colIndex, illuminatedTiles.length + 1);
-              } else {
-                soundEngine.playReelStop(reel.colIndex, hasSpecial);
-              }
-              if (hasSpecial) {
-                spawnParticles(
-                  reel.centerX,
-                  GAME_H / 2,
-                  hasSpecialSlam ? 26 : 14,
-                  reel.colIndex >= 3 ? '#c084fc' : '#00e5ff'
-                );
-              }
-
-              // Check if this column landed a Rare Illumination Tile!
-              let rareTileHit = null;
-              if (plannedRare) {
-                const nowHit = performance.now();
-                const hitOrder = illuminatedTiles.length + 1;
-                const tileEntry = {
-                  col: plannedRare.col,
-                  row: plannedRare.row,
-                  sym: plannedRare.sym,
-                  kind: plannedRare.kind,
-                  order: hitOrder,
-                  bornAt: nowHit,
-                  slamBornAt: nowHit,
-                  explodeAt: 0,
-                };
-                illuminatedTiles.push(tileEntry);
-
-                const cellCenterX = plannedRare.col * COL_W + COL_W / 2;
-                const cellCenterY = plannedRare.row * ROW_H + ROW_H / 2;
-                spawnParticles(cellCenterX, cellCenterY, 28, hitOrder % 2 === 1 ? '#00f0ff' : '#fbbf24');
-
-                // If 3rd illuminated tile just hit -> trigger 3-Tile Supernova Detonation across all illuminated tiles!
-                const didExplode3 = illuminatedTiles.length >= 3;
-                if (didExplode3) {
-                  illuminatedTiles.forEach((it) => {
-                    if (!it.explodeAt) {
-                      it.explodeAt = nowHit + 220;
-                    }
-                    const ix = it.col * COL_W + COL_W / 2;
-                    const iy = it.row * ROW_H + ROW_H / 2;
-                    spawnParticles(ix, iy, 32, '#ffd700');
-                  });
-                }
-
-                rareTileHit = {
-                  col: plannedRare.col,
-                  row: plannedRare.row,
-                  sym: plannedRare.sym,
-                  kind: plannedRare.kind,
-                  count: illuminatedTiles.length,
-                  totalPlanned: totalPlannedRareCount,
-                  exploded: didExplode3,
-                  allIlluminatedCells: illuminatedTiles.map((it) => [it.col, it.row]),
-                };
-                isDirty = true;
-              } else if (hasSpecialSlam) {
-                // Even if only 1 bonus scatter landed on the whole spin, record a local slam shockwave for that cell
-                const specialRow = reel.targetSymbols.findIndex(
-                  (s) => s?.isBonus || s?.isGuardianAwakener || s?.isExpanding
-                );
-                if (specialRow !== -1) {
-                  reel.slamCell = { row: specialRow, bornAt: performance.now() };
-                  const cellCenterX = reel.colIndex * COL_W + COL_W / 2;
-                  const cellCenterY = specialRow * ROW_H + ROW_H / 2;
-                  spawnParticles(cellCenterX, cellCenterY, 22, '#fbbf24');
-                  isDirty = true;
-                }
-              }
-
-              if (callbacksRef.current.onColumnStop) {
-                callbacksRef.current.onColumnStop(
-                  reel.colIndex,
-                  reel.willExpand,
-                  reel.targetSymbols,
-                  rareTileHit,
-                  hasSpecialSlam
-                );
-              }
-            },
-          }
-        )
-        .to(reel, {
-          offsetY: 0,
-          duration: slamReboundSec,
-          ease: slamReboundEase,
-          onComplete: () => {
-            reel.state = 'IDLE';
-
-            if (reel.willExpand) {
-              reel.expandedVisible = true;
-              reel.tallScaleX = 0.3;
-              reel.tallScaleY = 0.1;
-              reel.tallAlpha = 0.01;
-              isDirty = true;
-
-              spawnParticles(reel.centerX, GAME_H * 0.3, 14, '#ffd700');
-              spawnParticles(reel.centerX, GAME_H * 0.7, 14, '#00e5ff');
-
-              const expTween = gsap.to(reel, {
-                tallScaleX: 1,
-                tallScaleY: 1,
-                tallAlpha: 1,
-                duration: 0.36,
-                ease: 'back.out(1.8)',
-                onUpdate: () => {
-                  isDirty = true;
-                },
-                onComplete: () => {
-                  isDirty = true;
-                },
-              });
-              reel.tweens.push(expTween);
-            }
-
-            if (reels.every((r) => r.state === 'IDLE')) {
-              if (callbacksRef.current.onSpinComplete) {
-                callbacksRef.current.onSpinComplete();
-              }
-            }
-          },
-        });
     };
 
     // =========================================================================
@@ -1526,6 +1907,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         const nowExp = performance.now();
         activeCascade.phase = 'EXPLODING';
         activeCascade.phaseStart = nowExp;
+        tactileImpact.onSpecialTileSlam(2, 3, { row: 1 });
         soundEngine.playSpecialTileSlam?.(2, 3);
         soundEngine.playThunderStrike?.();
 
@@ -1552,10 +1934,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         for (let c = 0; c < COLS; c++) {
           const reel = reels[c];
           if (newGrid[c] && newGrid[c].length >= 3) {
-            reel.targetSymbols = newGrid[c];
-            reel.strip[4] = newGrid[c][0];
-            reel.strip[5] = newGrid[c][1];
-            reel.strip[6] = newGrid[c][2];
+            syncRestingTape(reel, newGrid[c]);
           }
 
           for (let r = 0; r < ROWS; r++) {
@@ -1622,10 +2001,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       for (let c = 0; c < COLS; c++) {
         const reel = reels[c];
         if (newGrid?.[c] && newGrid[c].length >= 3) {
-          reel.targetSymbols = newGrid[c];
-          reel.strip[4] = newGrid[c][0];
-          reel.strip[5] = newGrid[c][1];
-          reel.strip[6] = newGrid[c][2];
+          syncRestingTape(reel, newGrid[c]);
         }
       }
 
@@ -1643,13 +2019,34 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       return true;
     };
 
+    // Zero-allocation reusable buffer for 45–65ms micro-hitstop freeze-frame sampling
+    const hitstopSample = {
+      active: false,
+      progress: 1,
+      scalePunch: 1,
+      flashAlpha: 0,
+      flashColor: '#ffd700',
+      focalX: 0.5,
+      focalY: 0.5,
+    };
+    let wasHitstopActive = false;
+
     const tick = () => {
       if (isDisposed) return;
+      // Pause canvas drawing while covered by the full-screen splash overlay to keep mobile touch/stylus 100% responsive
+      if (isSplashActiveRef.current) return;
       const now = performance.now();
       const rawDt = (now - lastTime) / 1000;
       lastTime = now;
       // High-precision frame delta bounded to [1ms, 45ms] to prevent stutter or physics lag
       const dt = Math.min(0.045, Math.max(0.001, rawDt));
+
+      tactileImpact.sampleHitstop(now, hitstopSample);
+      const isHitstopFrozen = hitstopSample.active;
+      if (wasHitstopActive && !isHitstopFrozen) {
+        isDirty = true;
+      }
+      wasHitstopActive = isHitstopFrozen;
 
       const {
         winningLines: wins,
@@ -1669,7 +2066,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           now - illuminatedTiles[illuminatedTiles.length - 1].bornAt < 3400);
       const hasTransitions = reels.some(
         (r) =>
-          r.offsetY !== 0 ||
+          r.pos !== 0 ||
           (r.tallAlpha > 0.001 && r.tallAlpha < 0.999) ||
           (r.slamCell && now - r.slamCell.bornAt < 300)
       );
@@ -1680,6 +2077,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         hasParticles ||
         hasTransitions ||
         hasIlluminated ||
+        isHitstopFrozen ||
         Boolean(activeCascade);
 
       // Feed Live Frame-Time Watchdog during active spins so choppy devices auto-adapt immediately
@@ -1709,8 +2107,20 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         forceImmediateRedraw = false;
       }
 
+      ctx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
+
+      // Apply micro-hitstop focal scale-punch during 45–65ms heavy impact freeze-frames
+      if (isHitstopFrozen && hitstopSample.scalePunch > 1.001) {
+        const fx = hitstopSample.focalX * GAME_W;
+        const fy = hitstopSample.focalY * GAME_H;
+        ctx.save();
+        ctx.translate(fx, fy);
+        ctx.scale(hitstopSample.scalePunch, hitstopSample.scalePunch);
+        ctx.translate(-fx, -fy);
+      }
+
       if (sprites.staticBg) {
-        ctx.drawImage(sprites.staticBg, 0, 0);
+        ctx.drawImage(sprites.staticBg, 0, 0, GAME_W, GAME_H);
       } else {
         ctx.fillStyle = '#060710';
         ctx.fillRect(0, 0, GAME_W, GAME_H);
@@ -1722,37 +2132,145 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       const popLiftY = -4 - 4 * Math.sin(now * 0.011);
 
       reels.forEach((reel, c) => {
-        if (reel.state === 'SPINNING') {
-          const step = reel.velocity * dt;
-          reel.scrollPx += step;
+        // 1. Advance continuous C1-smooth physical drum state machine (paused during 45–65ms micro-hitstop!)
+        if (reel.state !== 'IDLE' && !isHitstopFrozen) {
+          const prevPos = reel.pos;
+          let stepDt = dt;
+          reel.phaseTime += dt;
 
-          while (reel.scrollPx >= ROW_H) {
-            reel.scrollPx -= ROW_H;
-            soundEngine.playReelTick(c);
+          if (reel.state === 'DELAY') {
+            if (reel.phaseTime >= reel.delayDur) {
+              const carry = reel.phaseTime - reel.delayDur;
+              reel.state = 'WINDUP';
+              reel.phaseTime = carry;
+              stepDt = carry;
+            }
+          }
 
-            reel.strip.pop();
-            if (reel.landingQueue && reel.landingQueue.length > 0) {
-              const nextSym = reel.landingQueue.pop();
-              reel.strip.unshift(nextSym);
-              const remaining = reel.landingQueue.length;
-              if (remaining === 0) {
-                reel.landingQueue = null;
-                triggerReelLandingBounce(reel);
-                break;
+          if (reel.state === 'WINDUP') {
+            const u = Math.min(1, reel.phaseTime / reel.windupDur);
+            // Smooth zero-jerk upward pullback: pos goes 0 -> -pullbackPx, ending at exact v = 0
+            reel.pos = -reel.pullbackPx * (0.5 - 0.5 * Math.cos(Math.PI * u));
+            reel.velocity =
+              -((reel.pullbackPx * Math.PI) / (2 * reel.windupDur)) * Math.sin(Math.PI * u);
+            if (u >= 1) {
+              const carry = reel.phaseTime - reel.windupDur;
+              reel.pos = -reel.pullbackPx;
+              reel.velocity = 0;
+              reel.state = 'ACCEL';
+              reel.phaseTime = carry;
+              stepDt = carry;
+            }
+          }
+
+          if (reel.state === 'ACCEL') {
+            const u = Math.min(1, reel.phaseTime / reel.accelDur);
+            // Smooth S-curve motor ramp from v=0 -> cruiseVel with zero acceleration discontinuity
+            reel.velocity = reel.cruiseVel * (0.5 - 0.5 * Math.cos(Math.PI * u));
+            reel.pos += reel.velocity * stepDt;
+            if (u >= 1) {
+              const carry = reel.phaseTime - reel.accelDur;
+              reel.velocity = reel.cruiseVel;
+              reel.state = 'CRUISE';
+              reel.phaseTime = carry;
+            }
+          } else if (reel.state === 'CRUISE') {
+            reel.velocity = reel.cruiseVel;
+            reel.pos += reel.velocity * dt;
+            if (reel.phaseTime >= reel.cruiseDur) {
+              if (reel.anticipation && reel.suspenseDur > 0) {
+                const carry = reel.phaseTime - reel.cruiseDur;
+                reel.state = 'SUSPENSE_CRUISE';
+                reel.phaseTime = carry;
+                if (!reel.suspenseRiserPlayed && !reel.isTurbo && c === 4) {
+                  reel.suspenseRiserPlayed = true;
+                  const estBrakeSec =
+                    (reel.brakePow * (reel.decelSymbols * ROW_H + reel.overshootPx)) /
+                    Math.max(600, reel.suspensePeakVel);
+                  const totalSuspenseSec = reel.suspenseDur + estBrakeSec;
+                  soundEngine.playAnticipationRiser(totalSuspenseSec);
+                  ambientMusicEngine.setSuspense?.(1.0, Math.round(totalSuspenseSec * 1000 + 350));
+                }
               } else {
-                // Brisk, crisp progressive landing curve matching higher cruise RPM
-                const decelMultipliers = [0.62, 0.75, 0.88, 0.96];
-                const mult = decelMultipliers[Math.min(decelMultipliers.length - 1, remaining - 1)] || 0.75;
-                reel.velocity = Math.max(reel.isTurbo ? 2400 : 1650, (reel.anticipation ? 3600 : (reel.isTurbo ? 4400 : 3200)) * mult);
+                enterBrakePhase(reel);
               }
-            } else {
-              reel.strip.unshift(randomSymbol());
+            }
+          } else if (reel.state === 'SUSPENSE_CRUISE') {
+            const u = Math.min(1, reel.phaseTime / reel.suspenseDur);
+            const ease = 0.5 - 0.5 * Math.cos(Math.PI * u);
+            reel.velocity = reel.cruiseVel + (reel.suspensePeakVel - reel.cruiseVel) * ease;
+            reel.pos += reel.velocity * dt;
+            if (u >= 1) {
+              reel.velocity = reel.suspensePeakVel;
+              enterBrakePhase(reel);
+            }
+          } else if (reel.state === 'BRAKE') {
+            const u = Math.min(1, reel.phaseTime / reel.brakeDur);
+            const oneMinusU = 1 - u;
+            reel.pos = reel.brakeStartPos + reel.brakeDist * (1 - Math.pow(oneMinusU, reel.brakePow));
+            reel.velocity =
+              u >= 1
+                ? 0
+                : ((reel.brakePow * reel.brakeDist) / reel.brakeDur) *
+                  Math.pow(oneMinusU, reel.brakePow - 1);
+
+            if (u >= 1) {
+              reel.pos = reel.stopPos + reel.overshootPx;
+              reel.velocity = 0;
+              fireColumnImpact(reel);
+              reel.state = 'SETTLE';
+              reel.phaseTime = 0;
+            }
+          } else if (reel.state === 'SETTLE') {
+            const w = Math.min(1, reel.phaseTime / reel.settleDur);
+            const zeta = reel.hasSpecialSlam ? 0.54 : reel.isTurbo ? 0.78 : 0.64;
+            const wd = Math.PI * (reel.hasSpecialSlam ? 1.45 : 1.25);
+            const sqrtTerm = Math.sqrt(1 - zeta * zeta);
+            const env = Math.exp((-zeta * wd * w) / sqrtTerm);
+            const rawSpring = env * (Math.cos(wd * w) + (zeta / sqrtTerm) * Math.sin(wd * w));
+            const tailFade = w > 0.85 ? 1 - Math.pow((w - 0.85) / 0.15, 2) : 1;
+            const springOffset = reel.overshootPx * rawSpring * tailFade;
+            reel.pos = reel.stopPos + springOffset;
+            reel.velocity = (reel.pos - prevPos) / dt;
+
+            if (w >= 1) {
+              finishReelSettle(reel);
+            }
+          }
+
+          // Detect symbol boundary crossings for reel tick / slow-mo suspense tick audio
+          if (
+            reel.state === 'ACCEL' ||
+            reel.state === 'CRUISE' ||
+            reel.state === 'SUSPENSE_CRUISE' ||
+            reel.state === 'BRAKE'
+          ) {
+            const prevStep = Math.floor(prevPos / ROW_H);
+            const currStep = Math.floor(reel.pos / ROW_H);
+            if (currStep > prevStep) {
+              soundEngine.playReelTick(c);
+              if (
+                reel.state === 'BRAKE' &&
+                reel.anticipation &&
+                !reel.isTurbo &&
+                reel.velocity > 10 &&
+                reel.velocity < 1150
+              ) {
+                reel.suspenseTickStep += 1;
+                soundEngine.playSuspenseTick?.(reel.suspenseTickStep, c);
+              }
             }
           }
         }
 
+        const isActiveSpinPhase =
+          reel.state === 'ACCEL' ||
+          reel.state === 'CRUISE' ||
+          reel.state === 'SUSPENSE_CRUISE' ||
+          reel.state === 'BRAKE';
+
         // Anticipation & 2/3 Tile Suspense Spotlight
-        if (reel.state === 'SPINNING' && (reel.anticipation || illuminatedTiles.length === 2)) {
+        if (isActiveSpinPhase && (reel.anticipation || illuminatedTiles.length === 2)) {
           const pulseA = 0.14 + 0.08 * Math.sin(now * 0.018);
           ctx.fillStyle =
             illuminatedTiles.length === 2
@@ -1764,7 +2282,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           ctx.strokeRect(reel.x + 2, 2, COL_W - 4, GAME_H - 4);
         }
 
-        // Draw 1x3 Tall Guardian OR Symbol Strip
+        // Draw 1x3 Tall Guardian OR Continuous Physical Symbol Drum
         if (reel.expandedVisible && reel.tallAlpha > 0.01) {
           const tallSprite = c >= 3 ? sprites.tallBastetCol : sprites.tallAnubisCol;
           if (tallSprite) {
@@ -1776,29 +2294,49 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
             ctx.restore();
           }
         } else {
-          const speedRatio = Math.min(1, reel.velocity / 3400);
-          const stretchY = 1 + speedRatio * 0.24;
-          const squashX = 1 - speedRatio * 0.05;
+          const absVel = Math.abs(reel.velocity);
+          const speedRatio = Math.min(1, absVel / 3150);
+          // Smooth cinema-shutter motion blur crossfade: sharp below 750 px/s, full directional streak above 2350 px/s
+          const blurMix =
+            reel.state === 'IDLE' || reel.state === 'DELAY'
+              ? 0
+              : Math.max(0, Math.min(1, (absVel - 750) / 1600));
+          const motionBlend =
+            reel.state === 'IDLE' || reel.state === 'DELAY'
+              ? 0
+              : Math.min(1, absVel / 1200);
+          const velStretchY = 1 + speedRatio * 0.055;
+          const velSquashX = 1 - speedRatio * 0.02;
+          const isIdle = reel.state === 'IDLE';
 
-          for (let idx = 0; idx < STRIP_SIZE; idx++) {
-            const sym = reel.strip[idx];
-            const visibleRow = idx - (STRIP_SIZE - ROWS);
+          const baseIdx = Math.floor(reel.pos / ROW_H);
+          const minK = baseIdx - 1;
+          const maxK = baseIdx + 4;
+          const logicalStopIdx = reel.state === 'SETTLE' ? reel.stopIdx : 0;
+
+          for (let k = minK; k <= maxK; k++) {
+            const sym = getTapeSymbol(reel, k);
+            if (!sym) continue;
+
+            // Logical row (0, 1, 2) only applies cleanly when IDLE or SETTLING on the final landing window
+            const logicalRow =
+              isIdle || reel.state === 'SETTLE' ? logicalStopIdx + 2 - k : -99;
             const cascadeDropY =
-              visibleRow >= 0 &&
-              visibleRow < ROWS &&
+              isIdle &&
+              logicalRow >= 0 &&
+              logicalRow < ROWS &&
               activeCascade?.phase === 'CASCADING' &&
               activeCascade.dropOffsets?.[c]
-                ? activeCascade.dropOffsets[c][visibleRow] || 0
+                ? activeCascade.dropOffsets[c][logicalRow] || 0
                 : 0;
-            const centerY =
-              visibleRow * ROW_H + ROW_H / 2 + reel.scrollPx + reel.offsetY + cascadeDropY;
 
+            const centerY = (2 - k) * ROW_H + ROW_H / 2 + reel.pos + cascadeDropY;
             if (centerY < -ROW_H || centerY > GAME_H + ROW_H) continue;
 
             const cellCommaKey =
-              visibleRow >= 0 && visibleRow < ROWS ? CELL_COMMA_KEYS[c][visibleRow] : null;
+              logicalRow >= 0 && logicalRow < ROWS ? CELL_COMMA_KEYS[c][logicalRow] : null;
             const cellDashKey =
-              visibleRow >= 0 && visibleRow < ROWS ? CELL_DASH_KEYS[c][visibleRow] : null;
+              logicalRow >= 0 && logicalRow < ROWS ? CELL_DASH_KEYS[c][logicalRow] : null;
 
             const isCascadeTargetCell =
               cellCommaKey !== null &&
@@ -1812,8 +2350,10 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
               if (sprite && expProg < 0.65) {
                 const scaleOut = 1 + 0.42 * Math.sin((expProg / 0.65) * Math.PI * 0.5);
                 const alphaOut = Math.max(0, 1 - expProg / 0.62);
-                const dw = Math.round(sprite.width * scaleOut);
-                const dh = Math.round(sprite.height * scaleOut);
+                const baseW = sprite.__lw || sprite.width;
+                const baseH = sprite.__lh || sprite.height;
+                const dw = Math.round(baseW * scaleOut);
+                const dh = Math.round(baseH * scaleOut);
                 ctx.save();
                 ctx.globalAlpha = alphaOut;
                 ctx.drawImage(
@@ -1862,14 +2402,14 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
             // If this symbol is a winning cell and has separate 3D Frame + Pop-Out Artifact layers,
             // animate the 3D object lifting up and bursting out off its tile frame!
             if (isWinningCell && frameSprite && popSprite) {
-              const fw = Math.round(frameSprite.width * framePulse);
-              const fh = Math.round(frameSprite.height * framePulse);
+              const fw = Math.round((frameSprite.__lw || frameSprite.width) * framePulse);
+              const fh = Math.round((frameSprite.__lh || frameSprite.height) * framePulse);
               const fx = Math.round(reel.centerX - fw / 2);
               const fy = Math.round(centerY - fh / 2);
               ctx.drawImage(frameSprite, fx, fy, fw, fh);
 
-              const pw = Math.round(popSprite.width * popOutPulse);
-              const ph = Math.round(popSprite.height * popOutPulse);
+              const pw = Math.round((popSprite.__lw || popSprite.width) * popOutPulse);
+              const ph = Math.round((popSprite.__lh || popSprite.height) * popOutPulse);
               const px = Math.round(reel.centerX - pw / 2);
               const py = Math.round(centerY - ph / 2 + popLiftY);
               ctx.drawImage(popSprite, px, py, pw, ph);
@@ -1881,18 +2421,18 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
 
               if (!sprite) continue;
 
-              const sw = sprite.width;
-              const sh = sprite.height;
+              const sw = sprite.__lw || sprite.width;
+              const sh = sprite.__lh || sprite.height;
 
               // Check if this specific visible cell just slammed into place (within 260ms)
               let slamBornAt = 0;
-              if (visibleRow >= 0 && reel.state !== 'SPINNING') {
+              if (logicalRow >= 0 && logicalRow < ROWS && (isIdle || reel.state === 'SETTLE')) {
                 const illumEntry = illuminatedTiles.find(
-                  (it) => it.col === c && it.row === visibleRow
+                  (it) => it.col === c && it.row === logicalRow
                 );
                 if (illumEntry && illumEntry.slamBornAt) {
                   slamBornAt = illumEntry.slamBornAt;
-                } else if (reel.slamCell && reel.slamCell.row === visibleRow) {
+                } else if (reel.slamCell && reel.slamCell.row === logicalRow) {
                   slamBornAt = reel.slamCell.bornAt;
                 }
               }
@@ -1902,10 +2442,10 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
                 // Heavy Physical Slam-Crush Scale (1.36x -> 1.0x impact crush + seismic shockwave ring!)
                 const slamProg = slamElapsed / 280;
                 const slamScale = 1 + 0.36 * Math.pow(1 - slamProg, 1.6);
-                const dw = Math.round(sw * slamScale);
-                const dh = Math.round(sh * slamScale);
-                const dx = Math.round(reel.centerX - dw / 2 + zapJitterX);
-                const dy = Math.round(centerY - dh / 2 + zapJitterY);
+                const dw = sw * slamScale;
+                const dh = sh * slamScale;
+                const dx = reel.centerX - dw / 2 + zapJitterX;
+                const dy = centerY - dh / 2 + zapJitterY;
                 ctx.drawImage(sprite, dx, dy, dw, dh);
 
                 // Expanding gold-cyan seismic shockwave ring on slam impact
@@ -1926,17 +2466,59 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
                 const dx = Math.round(reel.centerX - dw / 2 + zapJitterX);
                 const dy = Math.round(centerY - dh / 2 + zapJitterY);
                 ctx.drawImage(sprite, dx, dy, dw, dh);
-              } else {
-                // Direct hardware 1:1 bitblt for ultra-smooth 60/120 FPS spin without software resampling
+              } else if (isIdle) {
+                // Resting state: 1:1 native-pixel hardware blit (HiDPI-sharp on Retina/4K)
                 const dx = Math.round(reel.centerX - sw / 2 + zapJitterX);
                 const dy = Math.round(centerY - sh / 2 + zapJitterY);
-                ctx.drawImage(sprite, dx, dy);
+                ctx.drawImage(sprite, dx, dy, sw, sh);
+              } else {
+                // Active physical reel motion: subtle cylindrical drum curvature + cinema directional motion blur
+                const normY = (centerY - GAME_H * 0.5) / (GAME_H * 0.5);
+                const edgeCurve = Math.min(1, normY * normY);
+                const cylScaleY = 1 - 0.06 * motionBlend * edgeCurve;
+                const cylScaleX = 1 - 0.02 * motionBlend * edgeCurve;
+                const scaleX = velSquashX * cylScaleX;
+                const scaleY = velStretchY * cylScaleY;
+
+                const blurSprite = sprites[`blur_${sym.id}`];
+                const blurLW = blurSprite ? blurSprite.__lw || blurSprite.width : sw;
+                const blurLH = blurSprite ? blurSprite.__lh || blurSprite.height : sh;
+
+                if (blurSprite && blurMix >= 0.92) {
+                  // Full cruise motion streak (single draw call!)
+                  const bw = blurLW * scaleX;
+                  const bh = blurLH * scaleY;
+                  ctx.drawImage(blurSprite, reel.centerX - bw / 2, centerY - bh / 2, bw, bh);
+                } else if (blurSprite && blurMix > 0.03) {
+                  // Constant-luminance crossfade between sharp tile and directional motion-blur streak
+                  const dw = sw * scaleX;
+                  const dh = sh * scaleY;
+                  const bw = blurLW * scaleX;
+                  const bh = blurLH * scaleY;
+                  if (blurMix <= 0.65) {
+                    ctx.drawImage(sprite, reel.centerX - dw / 2, centerY - dh / 2, dw, dh);
+                    ctx.globalAlpha = blurMix;
+                    ctx.drawImage(blurSprite, reel.centerX - bw / 2, centerY - bh / 2, bw, bh);
+                  } else {
+                    const fadeT = (blurMix - 0.65) / 0.27;
+                    ctx.globalAlpha = 1 - fadeT;
+                    ctx.drawImage(sprite, reel.centerX - dw / 2, centerY - dh / 2, dw, dh);
+                    ctx.globalAlpha = 0.65 + fadeT * 0.35;
+                    ctx.drawImage(blurSprite, reel.centerX - bw / 2, centerY - bh / 2, bw, bh);
+                  }
+                  ctx.globalAlpha = 1;
+                } else {
+                  // Sub-pixel floating-point positioning eliminates 1px judder during windup, slow-mo & settle!
+                  const dw = sw * scaleX;
+                  const dh = sh * scaleY;
+                  ctx.drawImage(sprite, reel.centerX - dw / 2, centerY - dh / 2, dw, dh);
+                }
               }
             }
 
             if (isWinningCell) {
               // Sparkling 4-point star glint that rotates and twinkles on winning symbols
-              const glintTime = now * 0.006 + c * 1.6 + visibleRow * 2.3;
+              const glintTime = now * 0.006 + c * 1.6 + logicalRow * 2.3;
               const glintAlpha = 0.4 + 0.6 * Math.sin(glintTime);
               if (glintAlpha > 0.1) {
                 const glintX = reel.centerX + 36;
@@ -1962,11 +2544,11 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
 
       // 2026 Architectural Fluted Gold & Lapis Reel Divider Pillars
       if (sprites.reelDividerPillars) {
-        ctx.drawImage(sprites.reelDividerPillars, 0, 0);
+        ctx.drawImage(sprites.reelDividerPillars, 0, 0, GAME_W, GAME_H);
       }
 
       if (sprites.staticShade) {
-        ctx.drawImage(sprites.staticShade, 0, 0);
+        ctx.drawImage(sprites.staticShade, 0, 0, GAME_W, GAME_H);
       }
 
       // =========================================================================
@@ -2287,7 +2869,13 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
               x: c * COL_W + COL_W / 2,
               y: r * ROW_H + ROW_H / 2,
             }));
-            const winPts = allPts.slice(0, activeWin.matchCount);
+            const winPts =
+              Array.isArray(activeWin.cells) && activeWin.cells.length > 0
+                ? activeWin.cells.map(([c, r]) => ({
+                    x: c * COL_W + COL_W / 2,
+                    y: r * ROW_H + ROW_H / 2,
+                  }))
+                : allPts.slice(0, activeWin.matchCount);
 
             // Subtle dashed path for the full 5-reel payline template
             if (activeWin.matchCount < COLS) {
@@ -2351,15 +2939,17 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
 
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.vy += 200 * dt;
-        p.alpha -= p.decay * dt;
+        if (!isHitstopFrozen) {
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vy += 200 * dt;
+          p.alpha -= p.decay * dt;
 
-        if (p.alpha <= 0) {
-          particles[i] = particles[particles.length - 1];
-          particles.pop();
-          continue;
+          if (p.alpha <= 0) {
+            particles[i] = particles[particles.length - 1];
+            particles.pop();
+            continue;
+          }
         }
 
         ctx.globalAlpha = Math.max(0, p.alpha);
@@ -2369,6 +2959,25 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         ctx.fill();
       }
       ctx.globalAlpha = 1;
+
+      if (isHitstopFrozen && hitstopSample.scalePunch > 1.001) {
+        ctx.restore();
+      }
+
+      // Subtle radial impact flash during micro-hitstop freeze-frame for crisp visual weight
+      if (isHitstopFrozen && hitstopSample.flashAlpha > 0.005) {
+        const fx = hitstopSample.focalX * GAME_W;
+        const fy = hitstopSample.focalY * GAME_H;
+        const grad = ctx.createRadialGradient(fx, fy, 12, fx, fy, GAME_W * 0.58);
+        grad.addColorStop(0, hitstopSample.flashColor || '#ffd700');
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.min(0.28, hitstopSample.flashAlpha);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, GAME_W, GAME_H);
+        ctx.restore();
+      }
     };
 
     gsap.ticker.add(tick);
@@ -2390,11 +2999,13 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('resize', syncCanvasResolution, { passive: true });
 
     return () => {
       isDisposed = true;
       gsap.ticker.remove(tick);
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('resize', syncCanvasResolution);
       reels.forEach((r) => r.tweens.forEach((t) => t.kill()));
     };
   }, []);

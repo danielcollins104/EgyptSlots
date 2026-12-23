@@ -180,7 +180,10 @@ export default {
       newHeaders.set('X-Content-Type-Options', 'nosniff');
       newHeaders.set('X-Frame-Options', 'SAMEORIGIN');
       newHeaders.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-      newHeaders.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
+      newHeaders.set(
+        'Permissions-Policy',
+        'camera=(self "https://buy.moonpay.com" "https://buy-sandbox.moonpay.com" "https://sell.moonpay.com" "https://sell-sandbox.moonpay.com"), microphone=(), geolocation=(self), payment=(self "https://secure.nmi.com" "https://pay.google.com" "https://buy.moonpay.com" "https://buy-sandbox.moonpay.com")'
+      );
       return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers: newHeaders });
     }
 

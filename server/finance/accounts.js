@@ -251,6 +251,14 @@ export class Accounts {
     return { user: this.publicUser(this.getUser(user.id)), canClaimDaily: this.canClaimDaily(user.id), ...this.createSession(user.id, ip) };
   }
 
+  /** Issues a session for an already-verified player credential (e.g., WebAuthn passkey). */
+  issuePlayerSession(user, ip = null, method = 'passkey') {
+    if (!user || user.status === 'closed') throw forbidden('ACCOUNT_CLOSED', 'Account closed.');
+    if (user.role !== 'PLAYER') throw forbidden('STAFF_PASSWORD_REQUIRED', 'Staff accounts must sign in with email and password.');
+    this.audit.record({ actorId: user.id, actorRole: user.role, action: 'LOGIN', targetType: 'user', targetId: user.id, ip, details: { method } });
+    return this.createSession(user.id, ip);
+  }
+
   /** Second step for brand-new Google players: age + state + terms, then the account is created atomically. */
   completeGoogleSignup({ signupTicket, dob, state, name, acceptTerms } = {}, ip = null) {
     if (acceptTerms !== true) throw bad('TERMS_REQUIRED', 'Please confirm you are 18+ and accept the Terms of Service and Privacy Policy.');

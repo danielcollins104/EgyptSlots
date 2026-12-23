@@ -32,6 +32,8 @@ const NO_RETRY_PATHS = new Set([
   '/api/auth/google/complete',
   '/api/auth/google/nonce',
   '/api/auth/providers',
+  '/api/auth/passkey/login/options',
+  '/api/auth/passkey/login/verify',
   '/api/auth/step-up',
   '/api/auth/step-up/google',
 ]);
@@ -221,6 +223,16 @@ export const api = {
   async googleComplete(payload) { return setTokenFrom(await request('POST', '/api/auth/google/complete', withNativeFlag(payload))); },
   stepUpGoogle: (credential) => request('POST', '/api/auth/step-up/google', { credential }),
 
+  // WebAuthn Passkeys (Immediate Quick Sign-In, Conditional Autofill, Explicit Button & Conditional Create)
+  passkeyLoginOptions: () => request('POST', '/api/auth/passkey/login/options', {}),
+  async passkeyLoginVerify(credential) {
+    return setTokenFrom(await request('POST', '/api/auth/passkey/login/verify', withNativeFlag(credential)));
+  },
+  passkeyRegisterOptions: (payload = {}) => request('POST', '/api/auth/passkey/register/options', payload),
+  passkeyRegisterVerify: (credential) => request('POST', '/api/auth/passkey/register/verify', credential),
+  listPasskeys: () => request('GET', '/api/auth/passkeys'),
+  deletePasskey: (id) => request('DELETE', `/api/auth/passkeys/${encodeURIComponent(id)}`),
+
   me: () => request('GET', '/api/me'),
   geoStatus: () => request('GET', '/api/geo/status'),
   verifyGeo: ({ lat, lng, accuracy = null }) => request('POST', '/api/geo/verify', { lat, lng, accuracy }),
@@ -231,9 +243,14 @@ export const api = {
 
   packages: () => request('GET', '/api/payments/packages'),
   methods: () => request('GET', '/api/payments/methods'),
+  savedCards: () => request('GET', '/api/payments/saved-cards'),
+  setDefaultSavedCard: (id) => request('POST', `/api/payments/saved-cards/${encodeURIComponent(id)}/default`, {}),
+  removeSavedCard: (id) => request('DELETE', `/api/payments/saved-cards/${encodeURIComponent(id)}`),
   createPayment: (p) => request('POST', '/api/payments/intents', p, { idempotent: true }),
   payment: (id) => request('GET', `/api/payments/intents/${encodeURIComponent(id)}`),
+  syncPayment: (id) => request('POST', `/api/payments/intents/${encodeURIComponent(id)}/sync`, {}),
   cancelPayment: (id) => request('POST', `/api/payments/intents/${encodeURIComponent(id)}/cancel`, {}),
+  chargeCardIntent: (id, payload) => request('POST', `/api/payments/intents/${encodeURIComponent(id)}/charge`, payload),
   chargePayment: (id, sourceId, verificationToken = null) =>
     request('POST', `/api/payments/intents/${encodeURIComponent(id)}/charge`, {
       sourceId,
@@ -262,19 +279,24 @@ export const api = {
   createOnRampOrder: (p) => request('POST', '/api/onramp/orders', p, { idempotent: true }),
   onRampOrders: () => request('GET', '/api/onramp/orders'),
   onRampOrder: (id) => request('GET', `/api/onramp/orders/${encodeURIComponent(id)}`),
+  syncOnRampOrder: (id) => request('POST', `/api/onramp/orders/${encodeURIComponent(id)}/sync`, {}),
   createOffRampOrder: (p) => request('POST', '/api/offramp/orders', p, { idempotent: true }),
   offRampOrders: () => request('GET', '/api/offramp/orders'),
 
   spin: (p, idempotencyKey = null) =>
     request('POST', '/api/game/spin', p, { idempotent: !idempotencyKey, idempotencyKey }),
+  claimLast50Boost: () => request('POST', '/api/game/last50-boost', {}),
   gameState: () => request('GET', '/api/game/state'),
   resolveBonus: (id, payload = {}) => request('POST', `/api/game/bonus/${encodeURIComponent(id)}/resolve`, payload),
+  stepBonus: (id, payload = {}) => request('POST', `/api/game/bonus/${encodeURIComponent(id)}/step`, payload),
   seed: () => request('GET', '/api/game/seed'),
   rotateSeed: () => request('POST', '/api/game/seed/rotate', {}),
   spinHistory: () => request('GET', '/api/game/history'),
   verifySpin: (id) => request('GET', `/api/game/verify/${encodeURIComponent(id)}`),
   missions: () => request('GET', '/api/missions'),
   claimMission: (payload) => request('POST', '/api/missions/claim', payload),
+  upgradeRoyalPass: () => request('POST', '/api/missions/royal-pass/upgrade', {}),
+  buyAnkhShield: () => request('POST', '/api/missions/buy-shield', {}),
 
   // Responsible Gambling (server-enforced limits), W-9/OFAC Compliance & CCPA/VCDPA Privacy
   getRgLimits: () => request('GET', '/api/rg/limits'),

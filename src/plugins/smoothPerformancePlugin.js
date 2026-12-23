@@ -616,7 +616,16 @@ export async function keyImageToCanvasAsync(img, threshold = 26, feather = 44, m
       const bitmap = await createImageBitmap(img);
       const jobId = workerJobSeq++;
       const workerRes = await new Promise((resolve) => {
-        workerCallbacks.set(jobId, { resolve });
+        const timer = setTimeout(() => {
+          workerCallbacks.delete(jobId);
+          resolve(null);
+        }, 2500);
+        workerCallbacks.set(jobId, {
+          resolve: (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+        });
         worker.postMessage(
           { id: jobId, bitmap, threshold, feather, maxDim, wantBitmap: true },
           [bitmap]
@@ -750,7 +759,16 @@ export function processNeonKeyedUrl(src, threshold = 28, feather = 42) {
         const bitmap = await createImageBitmap(blob);
         const jobId = workerJobSeq++;
         const workerRes = await new Promise((resolve) => {
-          workerCallbacks.set(jobId, { resolve });
+          const timer = setTimeout(() => {
+            workerCallbacks.delete(jobId);
+            resolve(null);
+          }, 2500);
+          workerCallbacks.set(jobId, {
+            resolve: (val) => {
+              clearTimeout(timer);
+              resolve(val);
+            },
+          });
           worker.postMessage({ id: jobId, bitmap, threshold, feather, maxDim }, [bitmap]);
         });
         if (workerRes?.passthrough) {

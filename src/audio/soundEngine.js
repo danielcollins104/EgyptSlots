@@ -22,6 +22,8 @@
 //    audio collisions, and automatic node disconnection on completion.
 // ============================================================================
 
+import { tactileImpact } from '../plugins/tactileImpactPlugin.js';
+
 // Pure C-Major / Solfeggio Harmonic Pentatonic Frequencies (Hz)
 const HARMONIC_SCALE = {
   C2: 65.41,
@@ -280,24 +282,14 @@ class SoundEngine {
 
   setMuted(muted) {
     this.muted = muted;
+    tactileImpact.setMuted(muted);
     if (muted) {
       this.stopAmbientDrone();
     }
   }
 
   triggerHaptics(pattern = [40, 50, 60]) {
-    try {
-      if (
-        typeof window !== 'undefined' &&
-        'navigator' in window &&
-        'vibrate' in navigator &&
-        (!navigator.userActivation || navigator.userActivation.hasBeenActive)
-      ) {
-        navigator.vibrate(pattern);
-      }
-    } catch {
-      // Haptics unavailable on non-touch desktop browsers
-    }
+    tactileImpact.triggerPattern(pattern);
   }
 
   playButtonClick(pitch = 520) {
@@ -305,7 +297,7 @@ class SoundEngine {
     this.init();
     if (!this.ctx) return;
 
-    this.triggerHaptics([10]);
+    tactileImpact.onButtonClick();
     const now = this.ctx.currentTime;
 
     // Ultra-soft felt/wood UI tap (non-fatiguing across long sessions)
@@ -339,7 +331,7 @@ class SoundEngine {
     this.init();
     if (!this.ctx) return;
 
-    this.triggerHaptics([16]);
+    tactileImpact.onSpinStart();
     const now = this.ctx.currentTime;
 
     // 1. Cushioned velvet sub-bass pulse (tactile, warm, non-intrusive)
@@ -377,7 +369,7 @@ class SoundEngine {
     this.init();
     if (!this.ctx) return;
 
-    this.triggerHaptics([14, 24]);
+    tactileImpact.onFlowStreak();
     const now = this.ctx.currentTime;
 
     // Pure C-Major9 / Solfeggio intervals that step gently through octaves
@@ -411,7 +403,7 @@ class SoundEngine {
     this.init();
     if (!this.ctx) return;
 
-    this.triggerHaptics([24, 35]);
+    tactileImpact.onSlamStop();
     const now = this.ctx.currentTime;
 
     // 1. Warm cushioned low-end mechanical settle (no sawtooth buzz!)
@@ -460,7 +452,7 @@ class SoundEngine {
     this.init();
     if (!this.ctx) return;
 
-    this.triggerHaptics([22, 30, 40, 25, 50]);
+    tactileImpact.onAnticipationRiser();
     const now = this.ctx.currentTime;
     // Extended ceiling covers the slow-mo tick reveal (cruise + landing ≈ 3.7s)
     const totalSec = Math.max(0.6, Math.min(4.4, Number(durationSec) || 1.65));
@@ -545,7 +537,7 @@ class SoundEngine {
     if (!this.ctx) return;
 
     const safeOrder = Math.max(1, Math.min(4, hitOrder));
-    this.triggerHaptics(safeOrder >= 3 ? [45, 30, 65] : [32, 24, 42]);
+    tactileImpact.onSpecialTileSlam(colIndex, safeOrder);
     const now = this.ctx.currentTime;
 
     // 1. Seismic Sub-Bass Stone Tablet Slam (128 Hz -> 32 Hz punch)
@@ -612,8 +604,8 @@ class SoundEngine {
     const safeCol = Math.max(0, Math.min(4, colIndex));
     const progress = (safeStep - 1) / 13;
 
-    // Escalating haptic pulse per tick (stronger as the reveal approaches the wire)
-    this.triggerHaptics([Math.round(12 + progress * 26)]);
+    // Escalating calibrated haptic pulse per tick (Selection -> Light -> Medium)
+    tactileImpact.onSuspenseTick(safeStep, safeCol);
 
     const now = this.ctx.currentTime;
     const baseFreq = (REEL_STOP_BASS[safeCol] || HARMONIC_SCALE.A3) * 2;
@@ -677,7 +669,7 @@ class SoundEngine {
     if (!this.ctx) return;
 
     const safeCol = Math.max(0, Math.min(4, colIndex));
-    this.triggerHaptics(hasSpecial ? [18, 28] : [10 + safeCol * 3]);
+    tactileImpact.onReelStop(safeCol, hasSpecial);
 
     const now = this.ctx.currentTime;
     const bassFreq = REEL_STOP_BASS[safeCol] || HARMONIC_SCALE.C3;
@@ -725,11 +717,12 @@ class SoundEngine {
    * EXPANDING GUARDIAN WILD HARMONIC BLOOM
    * Replaced harsh sawtooth brass with a warm, sacred C-Major9 / 528 Hz harp chord swell.
    */
-  playAnubisExpand() {
+  playAnubisExpand(colIndex = 2) {
     if (this.muted || !this._canPlay('anubisExpand', 450)) return;
     this.init();
     if (!this.ctx) return;
 
+    tactileImpact.onExpandingWildLock(colIndex);
     const now = this.ctx.currentTime;
     const chord = [
       HARMONIC_SCALE.C3,
@@ -796,7 +789,7 @@ class SoundEngine {
       attackSec: 0.015,
     });
 
-    this.triggerHaptics([30, 25, 60]);
+    tactileImpact.onThunderStrike();
   }
 
   /**
@@ -936,21 +929,7 @@ class SoundEngine {
     this.init();
     if (!this.ctx) return;
 
-    if (tier === 'ultra' || tier === 'colossal') {
-      this.triggerHaptics([80, 50, 100, 50, 140, 60, 200]);
-    } else if (tier === 'mega') {
-      this.triggerHaptics([60, 40, 90, 40, 130, 50, 180]);
-    } else if (tier === 'big') {
-      this.triggerHaptics([50, 35, 70, 35, 110]);
-    } else if (tier === 'nice' || tier === 'super') {
-      this.triggerHaptics([40, 30, 65]);
-    } else if (tier === 'mini') {
-      this.triggerHaptics([25, 30, 45]);
-    } else if (tier === 'micro') {
-      this.triggerHaptics([18, 25]);
-    } else {
-      this.triggerHaptics([30, 40]);
-    }
+    tactileImpact.onWinCelebration(tier);
 
     const now = this.ctx.currentTime;
     let frequencies;
@@ -1080,6 +1059,37 @@ class SoundEngine {
   }
 
   /**
+   * ETHICAL ANTI-LDW PARTIAL RETURN CHIME
+   * Soft, understated neutral acknowledgement when `0 < win < bet` (partial return),
+   * avoiding full triumphant win fanfare on net-loss spins (University of Waterloo / Dixon et al.).
+   */
+  playPartialReturnChime() {
+    if (this.muted || !this._canPlay('partialReturn', 260)) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    this._playWarmNote({
+      freq: HARMONIC_SCALE.G4,
+      startTime: now,
+      duration: 0.14,
+      peakGain: 0.04,
+      type: 'sine',
+      filterCutoff: 1100,
+      attackSec: 0.012,
+    });
+    this._playWarmNote({
+      freq: HARMONIC_SCALE.C5,
+      startTime: now + 0.08,
+      duration: 0.16,
+      peakGain: 0.035,
+      type: 'sine',
+      filterCutoff: 1150,
+      attackSec: 0.014,
+    });
+  }
+
+  /**
    * DOPAMINE ROLLUP COUNTER TICK
    * Steps smoothly along the C-Major Pentatonic scale as the win counter climbs,
    * creating a musical harp glissando rather than harsh high-pitched coin clicks.
@@ -1090,7 +1100,7 @@ class SoundEngine {
     if (!this.ctx) return;
 
     if (Math.random() < 0.18) {
-      this.triggerHaptics([6]);
+      tactileImpact.onCoinTick();
     }
 
     const now = this.ctx.currentTime;
@@ -1128,6 +1138,7 @@ class SoundEngine {
     this.init();
     if (!this.ctx) return;
 
+    tactileImpact.onBonusTrigger();
     const now = this.ctx.currentTime;
     const notes = [
       HARMONIC_SCALE.C4,
@@ -1313,7 +1324,7 @@ class SoundEngine {
     this.init();
     if (!this.ctx) return;
 
-    this.triggerHaptics([25, 35, 50]);
+    tactileImpact.onSolarFireball();
     const now = this.ctx.currentTime;
     this._playWarmNote({
       freq: HARMONIC_SCALE.G3 || 196,

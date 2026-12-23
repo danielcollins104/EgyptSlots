@@ -22,16 +22,19 @@ export default function BuyCryptoDrawer({
   options = null,
   initialAsset = 'usdc_base',
   initialAmountUsd = 20,
+  initialPaymentMethod = 'apple_pay',
+  initialOrder = null,
   shortfallContext = null, // { packageTitle, packageId, packagePriceUsd, shortfallUsd, symbol }
   onBack,
   onFunded,
 }) {
+  const minUsd = Number(options?.minUsd || 5);
   const [asset, setAsset] = useState(initialAsset);
-  const [amountUsd, setAmountUsd] = useState(() => String(Math.max(5, Math.ceil(Number(initialAmountUsd) || 20))));
-  const [paymentMethod, setPaymentMethod] = useState('apple_pay');
+  const [amountUsd, setAmountUsd] = useState(() => String(Math.max(minUsd, Math.ceil(Number(initialAmountUsd) || 20))));
+  const [paymentMethod, setPaymentMethod] = useState(initialPaymentMethod || 'apple_pay');
   const [provider, setProvider] = useState(() => options?.providers?.[0]?.id || '');
   const [quote, setQuote] = useState(null);
-  const [order, setOrder] = useState(null);
+  const [order, setOrder] = useState(initialOrder);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const pollRef = useRef(null);
@@ -70,12 +73,17 @@ export default function BuyCryptoDrawer({
     return () => { alive = false; };
   }, [asset, amountUsd, activeProv?.id, paymentMethod, options?.minUsd]);
 
-  // Poll active on-ramp order until webhook credits the embedded wallet
+  // Poll active on-ramp order until webhook or direct MoonPay API sync credits the embedded wallet
   useEffect(() => {
     if (!order || !['created', 'pending'].includes(order.status)) return;
+    let ticks = 0;
     pollRef.current = setInterval(async () => {
       try {
-        const d = await api.onRampOrder(order.id);
+        ticks += 1;
+        const d =
+          order.provider === 'moonpay' && ticks % 2 === 0
+            ? await api.syncOnRampOrder(order.id)
+            : await api.onRampOrder(order.id);
         if (d?.order) {
           setOrder(d.order);
           if (d.order.status === 'completed') {
@@ -86,7 +94,7 @@ export default function BuyCryptoDrawer({
           }
         }
       } catch { /* transient network */ }
-    }, 3500);
+    }, 4000);
     return () => clearInterval(pollRef.current);
   }, [order, onFunded]);
 
@@ -113,102 +121,147 @@ export default function BuyCryptoDrawer({
     }
   };
 
+  useEffect(() => {
+    const n = Number(amountUsd);
+    if (!Number.isFinite(n) || n < minUsd) {
+      setAmountUsd(String(Math.ceil(minUsd)));
+    }
+  }, [minUsd]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const presets = Array.from(
     new Set([
-      ...(shortfallContext?.shortfallUsd ? [Math.max(5, Math.ceil(shortfallContext.shortfallUsd))] : []),
-      10, 25, 50, 100,
-    ])
+      ...(shortfallContext?.shortfallUsd ? [Math.max(Math.ceil(minUsd), Math.ceil(shortfallContext.shortfallUsd))] : []),
+      Math.ceil(minUsd), 25, 50, 100, 250,
+    ].filter((v) => v >= minUsd))
   ).sort((a, b) => a - b).slice(0, 5);
 
   if (order) {
     const isIframe = order.embedType === 'moonpay_iframe' && order.sessionUrl;
+    const isCompleted = order.status === 'completed';
+    const isFailed = order.status === 'failed' || order.status === 'expired';
     return (
       <div className="cx-ramp-box">
         <div className="cx-row" style={{ justifyContent: 'space-between', marginTop: 0 }}>
-          <button type="button" className="cx-btn sec" style={{ minHeight: 44 }} onClick={() => setOrder(null)}>
-            <ArrowLeft size={16} /> Back
+          <button type="button" className="cx-link-back" onClick={() => (initialOrder && onBack ? onBack() : setOrder(null))}>
+            <ArrowLeft size={15} /> Change payment method
           </button>
           <span className={`cx-status ${order.status}`}>{order.status}</span>
         </div>
 
-        <h3 style={{ color: '#ffd978', margin: '8px 0 6px' }}>
-          {order.status === 'completed'
-            ? `${order.symbol} Added to Your Wallet!`
-            : `Complete Your $${order.fiatUsd.toFixed(2)} ${order.symbol} Purchase`}
-        </h3>
-        <p className="cx-note">
-          Order <span className="cx-mono">{order.id}</span> · Buying <b>{order.expectedCryptoDisplay} {order.symbol}</b>
-          {order.feeUsd > 0 ? ` (Provider fee: $${order.feeUsd.toFixed(2)})` : ' ($0.00 provider fee)'}.
-        </p>
-
-        {order.status === 'completed' && (
-          <div className="cx-ok">
-            <CheckCircle2 size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-            Funds have arrived in your casino wallet!
-            {shortfallContext?.packageTitle
-              ? ` You can now finish buying ${shortfallContext.packageTitle} in 1 click.`
-              : ''}
+        <div className={`cx-guide-box ${isCompleted ? 'done' : ''}`}>
+          <div className="cx-guide-badge">
+            {isCompleted ? 'PAYMENT COMPLETE · READY TO FINISH' : 'STEP 4 OF 4 · FINISH PAYMENT'}
           </div>
-        )}
+          <p className="cx-guide-text">
+            {isCompleted
+              ? `Your $${order.fiatUsd.toFixed(2)} ${order.symbol} top-up arrived in your Casino Wallet! Tap the glowing button below to claim your coins.`
+              : isIframe
+              ? `Complete your $${order.fiatUsd.toFixed(2)} payment inside the highlighted box below. Your balance updates automatically once finished.`
+              : order.sessionUrl
+              ? `Tap the gold button below to finish your $${order.fiatUsd.toFixed(2)} payment with ${activeProv?.label || 'our payment partner'}.`
+              : `This ${order.provider} order is waiting for verified payment confirmation. Tap the gold button below to check status once payment settles.`}
+          </p>
+        </div>
 
-        {isIframe && order.status === 'pending' && (
-          <div style={{ margin: '12px 0', borderRadius: 14, overflow: 'hidden', border: '1px solid rgba(212,169,74,.45)', background: '#0c0718' }}>
-            <iframe
-              title="Embedded Crypto Checkout"
-              src={order.sessionUrl}
-              style={{ width: '100%', height: 540, border: 0, display: 'block' }}
-              allow="accelerometer; autoplay; camera; gyroscope; payment"
-            />
-          </div>
-        )}
+        <div className="cx-focus-frame">
+          <h3 style={{ color: '#ffd978', margin: '0 0 6px', fontSize: '1.02rem' }}>
+            {isCompleted
+              ? `${order.symbol} Added to Your Wallet!`
+              : `Complete Your $${order.fiatUsd.toFixed(2)} ${order.symbol} Payment`}
+          </h3>
+          <p className="cx-note" style={{ margin: '0 0 10px' }}>
+            Order <span className="cx-mono">{order.id}</span> · <b>{order.expectedCryptoDisplay} {order.symbol}</b>
+            {order.feeUsd > 0 ? ` (Provider fee: $${order.feeUsd.toFixed(2)})` : ' ($0.00 provider fee)'}.
+          </p>
 
-        {!isIframe && order.sessionUrl && order.status === 'pending' && (
-          <div className="cx-row" style={{ marginTop: 14 }}>
+          {isCompleted && (
+            <div className="cx-ok" style={{ margin: '8px 0 0' }}>
+              <CheckCircle2 size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+              Funds have arrived in your casino wallet!
+              {shortfallContext?.packageTitle
+                ? ` Tap below to finish your ${shortfallContext.packageTitle} coin pack.`
+                : ''}
+            </div>
+          )}
+
+          {isIframe && order.status === 'pending' && (
+            <div style={{ margin: '10px 0 0' }}>
+              <div style={{ borderRadius: 14, overflow: 'hidden', border: '1.5px solid rgba(255,217,120,.7)', background: '#0c0718' }}>
+                <iframe
+                  title="Embedded Crypto Checkout"
+                  src={order.sessionUrl}
+                  style={{ width: '100%', height: 520, border: 0, display: 'block' }}
+                  allow="accelerometer; autoplay; camera; gyroscope; payment"
+                />
+              </div>
+              <div style={{ marginTop: 8, textAlign: 'center' }}>
+                <a
+                  className="cx-link-back"
+                  style={{ display: 'inline-flex', textDecoration: 'none' }}
+                  href={order.sessionUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Trouble loading or using Apple Pay? Open checkout in new tab <ExternalLink size={14} />
+                </a>
+              </div>
+            </div>
+          )}
+
+          {!order.sessionUrl && order.status === 'pending' && (
+            <div className="cx-note" style={{ padding: 12, borderRadius: 12, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(212,169,74,.28)' }}>
+              Waiting for verified payment confirmation from <b>{order.provider}</b>. Your wallet updates automatically as soon as settlement completes.
+            </div>
+          )}
+
+          {isFailed && (
+            <div className="cx-err" style={{ marginBottom: 0 }}>
+              This payment could not be completed. You were not charged by the casino. Tap back above to pick another payment method.
+            </div>
+          )}
+        </div>
+
+        {err && <div className="cx-err">{err}</div>}
+
+        <div className="cx-sticky-cta">
+          {isCompleted ? (
+            <button type="button" className="cx-btn cx-btn-glow" style={{ width: '100%' }} onClick={() => onFunded?.(order)}>
+              {shortfallContext?.packageTitle ? `Claim ${shortfallContext.packageTitle} Coins Now →` : 'Return to Wallet →'}
+            </button>
+          ) : !isIframe && order.sessionUrl && order.status === 'pending' ? (
             <a
-              className="cx-btn"
-              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, textDecoration: 'none', flex: 1 }}
+              className="cx-btn cx-btn-glow"
+              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, textDecoration: 'none', width: '100%' }}
               href={order.sessionUrl}
               target="_blank"
               rel="noopener noreferrer"
             >
               Continue with {activeProv?.label || 'Payment Partner'} <ExternalLink size={16} />
             </a>
-          </div>
-        )}
-
-        {!order.sessionUrl && order.status === 'pending' && (
-          <div className="cx-note" style={{ padding: 12, borderRadius: 12, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(212,169,74,.25)' }}>
-            Waiting for verified payment confirmation from <b>{order.provider}</b>. Your wallet balance updates automatically as soon as settlement completes.
-          </div>
-        )}
-
-        {order.status === 'failed' && (
-          <div className="cx-err">This purchase could not be completed. You were not charged by the casino. Please try another payment method.</div>
-        )}
-
-        <div className="cx-row" style={{ marginTop: 14 }}>
-          <button
-            type="button"
-            className="cx-btn sec"
-            onClick={async () => {
-              try {
-                const d = await api.onRampOrder(order.id);
-                if (d?.order) {
-                  setOrder(d.order);
-                  if (d.order.status === 'completed') onFunded?.(d.order);
-                }
-              } catch (e) { setErr(errMsg(e)); }
-            }}
-          >
-            Refresh status
-          </button>
-          {order.status === 'completed' && (
-            <button type="button" className="cx-btn" onClick={() => onFunded?.(order)}>
-              {shortfallContext?.packageTitle ? `Finish ${shortfallContext.packageTitle} Purchase` : 'Return to Wallet'}
+          ) : (
+            <button
+              type="button"
+              className="cx-btn cx-btn-glow"
+              style={{ width: '100%' }}
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setErr('');
+                try {
+                  const d = order.provider === 'moonpay'
+                    ? await api.syncOnRampOrder(order.id)
+                    : await api.onRampOrder(order.id);
+                  if (d?.order) {
+                    setOrder(d.order);
+                    if (d.order.status === 'completed') onFunded?.(d.order);
+                  }
+                } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+              }}
+            >
+              {busy ? 'Checking status…' : 'Check Payment Status'}
             </button>
           )}
         </div>
-        {err && <div className="cx-err">{err}</div>}
       </div>
     );
   }
@@ -231,8 +284,8 @@ export default function BuyCryptoDrawer({
       </h3>
       <p className="cx-note" style={{ marginBottom: 12 }}>
         {shortfallContext
-          ? `You need $${shortfallContext.shortfallUsd.toFixed(2)} more in ${assetObj?.symbol || 'crypto'} for the $${shortfallContext.packagePriceUsd.toFixed(2)} ${shortfallContext.packageTitle} bundle. Buy right here with Apple Pay, Google Pay, card, or bank — no external wallet needed.`
-          : 'Purchase cryptocurrency directly into your secure casino wallet using a familiar payment method. Use it anytime to buy Gold Coin packages.'}
+          ? `You need $${shortfallContext.shortfallUsd.toFixed(2)} more in ${assetObj?.symbol || 'crypto'} for the $${shortfallContext.packagePriceUsd.toFixed(2)} ${shortfallContext.packageTitle} bundle. Buy right here with Apple Pay, Google Pay, card, or bank — no external wallet needed.${shortfallContext.shortfallUsd < minUsd ? ` (Provider minimum is $${minUsd.toFixed(2)}; any extra balance stays in your casino wallet for instant 1-tap purchases.)` : ''}`
+          : 'Purchase cryptocurrency directly into your secure casino wallet using Apple Pay, Google Pay, debit card, or bank transfer. Use it anytime to buy Gold Coin packages in 1 click.'}
       </p>
 
       {!options?.onRampEnabled && (

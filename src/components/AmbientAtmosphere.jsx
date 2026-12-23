@@ -12,11 +12,13 @@ import { smoothPerformance } from '../plugins/smoothPerformancePlugin';
  */
 const AmbientAtmosphere = memo(function AmbientAtmosphere({
   isSpinning = false,
+  paused = false,
   hasWin = false,
   intensity = 1.0,
 }) {
   const canvasRef = useRef(null);
   const isSpinningRef = useRef(isSpinning);
+  const pausedRef = useRef(paused);
   const hasWinRef = useRef(hasWin);
   const intensityRef = useRef(intensity);
   const schedulerRef = useRef(null);
@@ -25,6 +27,11 @@ const AmbientAtmosphere = memo(function AmbientAtmosphere({
     isSpinningRef.current = isSpinning;
     schedulerRef.current?.syncLoopState?.();
   }, [isSpinning]);
+
+  useEffect(() => {
+    pausedRef.current = paused;
+    schedulerRef.current?.syncLoopState?.();
+  }, [paused]);
 
   useEffect(() => {
     hasWinRef.current = hasWin;
@@ -152,6 +159,7 @@ const AmbientAtmosphere = memo(function AmbientAtmosphere({
     const shouldRun = () =>
       isMounted &&
       !document.hidden &&
+      !pausedRef.current &&
       !isSpinningRef.current &&
       Boolean(currentProfile.enableAmbientCanvas);
 

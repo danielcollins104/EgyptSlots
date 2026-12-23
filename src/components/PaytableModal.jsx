@@ -367,28 +367,28 @@ export default function PaytableModal({ isOpen, onClose, level = 1, currencyMode
                   <span className="pf-audit-badge">10M-Spin Monte Carlo Verified</span>
                 </div>
                 <p className="pf-section-desc">
-                  All outcomes on <strong>{CASINO_BRAND.gameTitle}</strong> are governed by physical 60-stop weighted virtual reel strips (5×3 grid, up to 15 paylines) using cryptographic <strong>HMAC-SHA256</strong> entropy. Gold Coins (GC) and Sweeps Coins (SC) use the exact same mathematical reel weights.
+                  All outcomes on <strong>{CASINO_BRAND.gameTitle}</strong> are governed by physical 108-stop weighted virtual reel strips (5×3 grid, up to 15 paylines) using cryptographic <strong>HMAC-SHA256</strong> entropy. Gold Coins (GC) and Sweeps Coins (SC) use the exact same mathematical reel weights.
                 </p>
                 <div className="pf-math-metrics-grid">
                   <div className="pf-math-metric-box">
                     <span>Realized Theoretical RTP</span>
-                    <strong>90.00%</strong>
-                    <small>Base Game + 3× Free Spins</small>
+                    <strong>80.00%</strong>
+                    <small>Base + Cascades + 8 Bonuses</small>
                   </div>
                   <div className="pf-math-metric-box">
                     <span>Overall Hit Frequency</span>
-                    <strong>26.04%</strong>
-                    <small>~1 in 3.84 Spins Wins</small>
+                    <strong>23.0%</strong>
+                    <small>~1 in 4.3 Spins Wins Net-Positive</small>
                   </div>
                   <div className="pf-math-metric-box">
                     <span>Volatility Index</span>
-                    <strong>Medium-High</strong>
-                    <small>Max Line Exposure: 2,500×</small>
+                    <strong>Medium</strong>
+                    <small>Balanced Session &amp; Bonus Pacing</small>
                   </div>
                   <div className="pf-math-metric-box">
-                    <span>Scatter Bonus Trigger</span>
-                    <strong>1 in 195</strong>
-                    <small>3+ Lotus Scatters (10–25 FS @ 3×)</small>
+                    <span>Combined Bonus Trigger</span>
+                    <strong>~1 in 34</strong>
+                    <small>8 Distinct Interactive Bonus Games</small>
                   </div>
                   <div className="pf-math-metric-box">
                     <span>SC Rollover Requirement</span>

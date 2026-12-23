@@ -11,7 +11,7 @@ const errMsg = (e) => (e instanceof ApiError ? e.message : 'Something went wrong
  * Shows live crypto balances, 1-click Buy Crypto, 1-click Cash Out to Bank/Debit Card (Off-Ramp),
  * step-up-gated recovery metadata (never exposing private keys), and complete transaction history.
  */
-export default function MyWalletPanel({ user, flash, onWalletUpdated }) {
+export default function MyWalletPanel({ user, flash, onWalletUpdated, onGoToStore }) {
   const [wallet, setWallet] = useState(null);
   const [rampOpts, setRampOpts] = useState(null);
   const [onRampList, setOnRampList] = useState([]);
@@ -27,19 +27,35 @@ export default function MyWalletPanel({ user, flash, onWalletUpdated }) {
   const [copiedAddr, setCopiedAddr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ syncPending = true } = {}) => {
     const [w, opts, onr, off] = await Promise.all([
       api.cryptoWallet(),
       api.onRampOptions(),
       api.onRampOrders().catch(() => ({ orders: [] })),
       api.offRampOrders().catch(() => ({ orders: [] })),
     ]);
-    setWallet(w.wallet);
+    let orders = onr.orders || [];
+    let walletData = w.wallet;
+    if (syncPending) {
+      const pendingMp = orders.filter((o) => o.provider === 'moonpay' && o.status !== 'completed' && o.status !== 'failed').slice(0, 3);
+      if (pendingMp.length > 0) {
+        const synced = await Promise.all(pendingMp.map((o) => api.syncOnRampOrder(o.id).catch(() => null)));
+        if (synced.some((s) => s?.order?.status === 'completed')) {
+          const [w2, onr2] = await Promise.all([
+            api.cryptoWallet(),
+            api.onRampOrders().catch(() => ({ orders })),
+          ]);
+          walletData = w2.wallet;
+          orders = onr2.orders || orders;
+        }
+      }
+    }
+    setWallet(walletData);
     setRampOpts(opts.options);
-    setOnRampList(onr.orders || []);
+    setOnRampList(orders);
     setOffRampList(off.orders || []);
-    if (w.wallet?.preferredAsset) setSelectedAsset(w.wallet.preferredAsset);
-    onWalletUpdated?.(w.wallet);
+    if (walletData?.preferredAsset) setSelectedAsset(walletData.preferredAsset);
+    onWalletUpdated?.(walletData);
   }, [onWalletUpdated]);
 
   useEffect(() => {
@@ -209,17 +225,38 @@ export default function MyWalletPanel({ user, flash, onWalletUpdated }) {
           </div>
         </div>
         <div className="cx-row" style={{ margin: 0 }}>
-          <button type="button" className="cx-btn" onClick={() => setMode('buy')}>
-            <Plus size={16} style={{ verticalAlign: 'middle', marginRight: 4 }} /> Buy Crypto
-          </button>
-          <button type="button" className="cx-btn sec" onClick={() => setMode('cashout')} disabled={!rampOpts?.offRampEnabled}>
-            <ArrowUpRight size={16} style={{ verticalAlign: 'middle', marginRight: 4 }} /> Cash Out
-          </button>
+          {rampOpts?.onRampEnabled ? (
+            <button type="button" className="cx-btn" onClick={() => setMode('buy')}>
+              <Plus size={16} style={{ verticalAlign: 'middle', marginRight: 4 }} /> Buy Crypto
+            </button>
+          ) : (
+            <button type="button" className="cx-btn" onClick={() => onGoToStore?.()}>
+              <Plus size={16} style={{ verticalAlign: 'middle', marginRight: 4 }} /> Buy Gold Coins (Cash App / Crypto)
+            </button>
+          )}
+          {rampOpts?.offRampEnabled && (
+            <button type="button" className="cx-btn sec" onClick={() => setMode('cashout')}>
+              <ArrowUpRight size={16} style={{ verticalAlign: 'middle', marginRight: 4 }} /> Cash Out
+            </button>
+          )}
           <button type="button" className="cx-btn sec" style={{ minWidth: 52 }} onClick={() => load()} aria-label="Refresh wallet">
             <RefreshCw size={16} />
           </button>
         </div>
       </div>
+
+      {Number(wallet.totalUsd || 0) > 0 && (
+        <div className="cx-ok" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <span>
+            You have <b>${Number(wallet.totalUsd).toFixed(2)}</b> in your Casino Crypto Wallet! Convert it to Gold Coins &amp; bonus SC in 1 click in the Store.
+          </span>
+          {onGoToStore && (
+            <button type="button" className="cx-btn" style={{ minHeight: 42, padding: '0 14px' }} onClick={() => onGoToStore()}>
+              Buy Gold Coins Now →
+            </button>
+          )}
+        </div>
+      )}
 
       {wallet.status === 'frozen' && (
         <div className="cx-err">Your wallet is currently frozen ({wallet.freezeReason || 'security review'}). Please contact support.</div>
@@ -237,20 +274,31 @@ export default function MyWalletPanel({ user, flash, onWalletUpdated }) {
                 <div className="cx-method-sub"><b>{b.amountDisplay} {b.symbol}</b> · ${b.usdValue.toFixed(2)}</div>
               </div>
             </div>
-            <button
-              type="button"
-              className="cx-btn sec"
-              style={{ minHeight: 40, padding: '0 12px', fontSize: '.78rem' }}
-              onClick={() => { setSelectedAsset(b.id); setMode('buy'); }}
-            >
-              + Buy
-            </button>
+            {rampOpts?.onRampEnabled ? (
+              <button
+                type="button"
+                className="cx-btn sec"
+                style={{ minHeight: 40, padding: '0 12px', fontSize: '.78rem' }}
+                onClick={() => { setSelectedAsset(b.id); setMode('buy'); }}
+              >
+                + Buy
+              </button>
+            ) : b.address ? (
+              <button
+                type="button"
+                className="cx-btn sec"
+                style={{ minHeight: 40, padding: '0 12px', fontSize: '.78rem' }}
+                onClick={() => copyAddr(b.address, `coin_${b.id}`)}
+              >
+                <Copy size={13} /> {copiedAddr === `coin_${b.id}` ? 'Copied' : 'Address'}
+              </button>
+            ) : null}
           </div>
         ))}
       </div>
 
-      {/* Optional Receive Address & Recovery Details (collapsed so non-crypto users never see jargon) */}
-      <details style={{ marginTop: 16 }}>
+      {/* Optional Receive Address & Recovery Details (auto-open when on-ramp is off so users can still copy addresses) */}
+      <details open={!rampOpts?.onRampEnabled} style={{ marginTop: 16 }}>
         <summary style={{ cursor: 'pointer', color: '#ffd978', fontWeight: 700, minHeight: 44, display: 'flex', alignItems: 'center', gap: 6 }}>
           <Lock size={15} /> Deposit Addresses &amp; Wallet Recovery (Advanced)
         </summary>
@@ -301,7 +349,11 @@ export default function MyWalletPanel({ user, flash, onWalletUpdated }) {
       {/* Crypto Activity Timeline */}
       <h4 style={{ color: '#ffd978', margin: '18px 0 8px' }}>Wallet Activity</h4>
       {wallet.transactions?.length === 0 && onRampList.length === 0 && offRampList.length === 0 ? (
-        <p className="cx-note">No crypto wallet activity yet. Click <b>Buy Crypto</b> above to get started in seconds.</p>
+        <p className="cx-note">
+          {rampOpts?.onRampEnabled
+            ? <>No crypto wallet activity yet. Click <b>Buy Crypto</b> above to get started in seconds.</>
+            : <>No embedded wallet activity yet. Use <b>Buy Gold Coins (Cash App / Crypto)</b> above for instant checkout.</>}
+        </p>
       ) : (
         <table className="cx-table">
           <thead><tr><th>Date</th><th>Activity</th><th>Amount</th><th>Status</th></tr></thead>

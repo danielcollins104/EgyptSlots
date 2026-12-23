@@ -9,6 +9,7 @@ import { MissionsService } from './missionsService.js';
 import { AdminService } from './admin.js';
 import { createNowPaymentsPayouts } from './nowpayments.js';
 import { GoogleIdTokenVerifier } from './googleAuth.js';
+import { PasskeyAuthService } from './passkeyAuth.js';
 import { EmbeddedWalletService } from './embeddedWallet.js';
 import { OnOffRampService } from './onOffRamp.js';
 import { CryptoCheckoutService } from './cryptoCheckout.js';
@@ -38,8 +39,9 @@ export function createFinanceWithDb({ db, env = {}, config: configOverrides = {}
     iosClientId: config.google?.iosClientId || null,
     fetchImpl,
   });
+  const passkeys = new PasskeyAuthService({ db, accounts, audit, config });
   return {
     config, db, ledger, audit, accounts, payments, gateway, embeddedWallet, onOffRamp, cryptoCheckout,
-    redemptions, missions, spins, admin, nowpaymentsPayouts, google,
+    redemptions, missions, spins, admin, nowpaymentsPayouts, google, passkeys,
   };
 }

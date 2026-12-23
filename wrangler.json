@@ -15,7 +15,7 @@
     "DC_CORS_ORIGINS": "https://oopsiwon.com,https://www.oopsiwon.com",
     "DC_TRUST_PROXY": "true",
     "DC_STORE_MODE": "sweepstakes",
-    "DC_BLOCKED_STATES": "CA,CT,DE,ID,IN,LA,MD,ME,MI,MN,MT,NJ,NV,NY,OK,TN,WA,WV",
+    "DC_BLOCKED_STATES": "CA,CT,DE,ID,IN,LA,MD,ME,MI,MT,NJ,NV,NY,OK,TN,WA,WV",
     "DC_SC_PLAY_ENABLED": "true",
     "DC_REDEMPTION_METHODS": "",
     "DC_PAYMENT_PROVIDERS": "nowpayments",
@@ -23,6 +23,11 @@
     "DC_DEFAULT_CRYPTO_ASSET": "usdc_base",
     "DC_EMBEDDED_CRYPTO_ASSETS": "usdc_base,sol,btc,eth_base,usdt_polygon",
     "TURNKEY_API_BASE": "https://api.turnkey.com",
+    "DC_ONRAMP_PROVIDERS": "moonpay",
+    "DC_OFFRAMP_PROVIDERS": "moonpay",
+    "DC_ONRAMP_MIN_USD_CENTS": "2000",
+    "MOONPAY_ENVIRONMENT": "sandbox",
+    "MOONPAY_REDIRECT_URL": "https://oopsiwon.com/",
     "GOOGLE_CLIENT_IDS": "190214777128-09gd83ltvsgr3enc778ftlbfik498dld.apps.googleusercontent.com"
   },
   "durable_objects": {

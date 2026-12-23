@@ -34,17 +34,31 @@ export function buildCsp(cfg = config) {
   // Google Identity Services (Sign in with Google button + One Tap), only when a client ID is configured.
   const hasGoogle = Boolean(cfg.google?.clientIds?.length);
   const gsi = hasGoogle ? 'https://accounts.google.com/gsi/' : '';
-  // Crypto On-Ramp / Off-Ramp embedded widgets (Coinbase Onramp/Offramp & MoonPay), only when configured.
+  // Crypto On-Ramp / Off-Ramp embedded widgets (Coinbase Onramp/Offramp & MoonPay) + NMI Collect.js, only when configured.
   // Square and Stripe are permanently disabled and never whitelisted in CSP.
   const rampProviders = [...(cfg.onOffRamp?.enabledProviders || []), ...(cfg.onOffRamp?.enabledOffRampProviders || [])];
   const hasCoinbaseRamp = rampProviders.includes('coinbase') && Boolean(cfg.onOffRamp?.coinbase?.apiKeyName);
   const hasMoonPayRamp = rampProviders.includes('moonpay') && Boolean(cfg.onOffRamp?.moonpay?.publishableKey);
   const mpProd = cfg.onOffRamp?.moonpay?.environment === 'production';
+  const hasNmi = (cfg.providers?.enabled || []).includes('nmi') && Boolean(cfg.providers?.nmi?.securityKey && cfg.providers?.nmi?.tokenizationKey);
+  let nmiOrigin = '';
+  if (hasNmi) {
+    try { nmiOrigin = new URL(cfg.providers.nmi.apiBase || 'https://secure.nmi.com').origin; } catch { nmiOrigin = 'https://secure.nmi.com'; }
+  }
+  const nmiWalletHosts = hasNmi ? [nmiOrigin, 'https://pay.google.com', 'https://applepay.cdn-apple.com'] : [];
   const rampFrames = [
     ...(hasCoinbaseRamp ? ['https://pay.coinbase.com'] : []),
     ...(hasMoonPayRamp ? (mpProd ? ['https://buy.moonpay.com', 'https://sell.moonpay.com'] : ['https://buy-sandbox.moonpay.com', 'https://sell-sandbox.moonpay.com']) : []),
+    ...nmiWalletHosts,
   ].join(' ');
-  const scriptSrc = ["'self'", "'wasm-unsafe-eval'", ...(hasGoogle ? ['https://accounts.google.com/gsi/client'] : []), ...hashes, ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : [])].join(' ');
+  const scriptSrc = [
+    "'self'",
+    "'wasm-unsafe-eval'",
+    ...(hasGoogle ? ['https://accounts.google.com/gsi/client'] : []),
+    ...nmiWalletHosts,
+    ...hashes,
+    ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : []),
+  ].join(' ');
   const imgSrc = ["'self'", 'data:', 'blob:', ...(hasGoogle ? ['https://*.googleusercontent.com'] : [])].join(' ');
   return [
     "default-src 'self'", `script-src ${scriptSrc}`,
@@ -60,7 +74,8 @@ const STATIC_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'SAMEORIGIN',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(self)',
+  'Permissions-Policy':
+    'camera=(self "https://buy.moonpay.com" "https://buy-sandbox.moonpay.com" "https://sell.moonpay.com" "https://sell-sandbox.moonpay.com"), microphone=(), geolocation=(self), payment=(self "https://secure.nmi.com" "https://pay.google.com" "https://buy.moonpay.com" "https://buy-sandbox.moonpay.com")',
   'Content-Security-Policy': buildCsp(),
 };
 if (config.isProd) STATIC_HEADERS['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
@@ -101,9 +116,29 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Static assets (production SPA fallback). Path traversal guarded by resolve + prefix check.
-  let filePath = path.resolve(DIST_DIR, '.' + (pathname === '/' ? '/index.html' : pathname));
-  if (!filePath.startsWith(DIST_DIR) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+  // Static assets (production SPA fallback). Strict path traversal & sibling-prefix guard.
+  let decodedPath = '/';
+  try {
+    decodedPath = decodeURIComponent(pathname || '/');
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain', ...STATIC_HEADERS });
+    res.end('400 Bad Request');
+    return;
+  }
+  if (decodedPath.includes('\0')) {
+    res.writeHead(400, { 'Content-Type': 'text/plain', ...STATIC_HEADERS });
+    res.end('400 Bad Request');
+    return;
+  }
+  const relRequest = decodedPath === '/' ? 'index.html' : decodedPath.replace(/^\/+/, '');
+  let filePath = path.resolve(DIST_DIR, relRequest);
+  const relResolved = path.relative(DIST_DIR, filePath);
+  const isInsideDist = relResolved !== '' && !relResolved.startsWith('..') && !path.isAbsolute(relResolved);
+  if (isInsideDist && fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
+    const dirIndex = path.join(filePath, 'index.html');
+    if (fs.existsSync(dirIndex)) filePath = dirIndex;
+  }
+  if (!isInsideDist || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
     filePath = path.join(DIST_DIR, 'index.html');
   }
   if (fs.existsSync(filePath)) {

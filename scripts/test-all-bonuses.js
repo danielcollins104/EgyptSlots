@@ -387,6 +387,73 @@ checkFileExists('/assets/audio/sfx/clunk.ogg', 'Mechanical Wheel Peg Stop');
 checkFileExists('/assets/audio/sfx/coin.ogg', 'Tactile Coin Tick');
 checkFileExists('/assets/audio/sfx/stopLast.ogg', 'Ascension Storm Impact');
 
+// ============================================================================
+// 11. FULL HYBRID TACTICAL BONUS ENGINES (SERVER-AUTHORITATIVE)
+// ============================================================================
+console.log('\n--- 11. Testing Full Hybrid Tactical Bonus Engines (All 5 Upgrades) ---');
+const {
+  resolveBonusChamber,
+  initTacticalVault,
+  stepTacticalVault,
+  initTacticalAscension,
+  stepTacticalAscension,
+  initTacticalOverload,
+  stepTacticalOverload,
+} = await import('../server/finance/bonusEngine.js');
+
+// 11.1 3-Floor Push-Your-Luck Relic Vault (Harsher: 3 traps/floor + 100% unbanked floor wipeout on trap)
+const tv = initTacticalVault({ betUnits: 500, seed: 'vault-seed-1' });
+assert(tv.floors.length === 3 && tv.floors[0].tileCount === 12 && tv.floors[1].tileCount === 9 && tv.floors[2].tileCount === 6, 'Relic Vault generates 3 escalating floors (12 -> 9 -> 6 tiles)');
+assert(tv.floors[0].trapCount === 3 && tv.floors[1].trapCount === 3 && tv.floors[2].trapCount === 3, 'Each Vault floor places 3 harsh traps for high-stakes push-your-luck tension');
+const trapTile = tv.floors[0].tiles.find((t) => t.kind === 'trap');
+const safeTile = tv.floors[0].tiles.find((t) => t.kind === 'coins');
+stepTacticalVault(tv, { action: 'pick', tileIndex: safeTile.idx }, { hasAnkhShield: true });
+const preTrapUnbanked = tv.unbankedFloorUnits;
+assert(preTrapUnbanked > 0, 'Picking a safe relic builds unbanked floor loot');
+stepTacticalVault(tv, { action: 'pick', tileIndex: trapTile.idx }, { hasAnkhShield: true });
+assert(tv.trapPendingShield === true, 'Hitting a trap while holding an Ankh Shield pauses for player shield decision');
+const shRes = stepTacticalVault(tv, { action: 'use_shield' }, { hasAnkhShield: true });
+assert(shRes.consumedShield === true && tv.trapPendingShield === false && tv.unbankedFloorUnits === preTrapUnbanked, 'Using an Ankh Shield deflects curse and protects 100% of unbanked floor loot');
+
+// Verify harsh 100% unbanked wipeout on Floor 2 while keeping Floor 1 banked loot 100% safe
+const tvHarsh = initTacticalVault({ betUnits: 500, seed: 'vault-harsh-2' });
+const f1Key = tvHarsh.floors[0].tiles.find((t) => t.kind === 'key');
+stepTacticalVault(tvHarsh, { action: 'pick', tileIndex: f1Key.idx }, { hasAnkhShield: false });
+stepTacticalVault(tvHarsh, { action: 'descend' }, { hasAnkhShield: false });
+const f1Banked = tvHarsh.bankedUnits;
+const f2Safe = tvHarsh.floors[1].tiles.find((t) => t.kind === 'coins');
+const f2Trap = tvHarsh.floors[1].tiles.find((t) => t.kind === 'trap');
+stepTacticalVault(tvHarsh, { action: 'pick', tileIndex: f2Safe.idx }, { hasAnkhShield: false });
+assert(tvHarsh.unbankedFloorUnits > 0, 'Floor 2 safe relic builds unbanked Floor 2 loot');
+stepTacticalVault(tvHarsh, { action: 'pick', tileIndex: f2Trap.idx }, { hasAnkhShield: false });
+assert(tvHarsh.completed === true && tvHarsh.unbankedFloorUnits === 0 && tvHarsh.bankedUnits === f1Banked, 'Harsh Floor 2 trap wipes 100% of unbanked Floor 2 loot while preserving Floor 1 banked loot');
+
+// 11.2 Stone-Locked Hold & Win + 4 Modifier Orbs
+const hsChamber = resolveBonusChamber({ betUnits: 500, game: 'holdspin', seed: 'holdspin-stone-seed-7' });
+assert(hsChamber.holdspin.stoneRowInitiallySealed === true, 'Hold & Win initializes Row 0 sealed in ancient stone');
+assert(hsChamber.holdspin.initialLocked.every((orb) => orb.cellIndex >= 5), 'Initial Hold & Win orbs spawn strictly below sealed Row 0');
+
+// 11.3 3-Ring Concentric Crown Chakra Wheel
+const whChamber = resolveBonusChamber({ betUnits: 500, game: 'wheel', wheelSpins: 3, seed: 'wheel-ring-seed-4' });
+assert(whChamber.wheel.spins.every((sp) => sp.ring >= 1 && sp.ring <= 3 && Boolean(sp.ringName)), 'Concentric Crown Wheel tracks Rings 1-3 across every spin');
+
+// 11.4 Forked Ascension of Ra (Safe Nile vs Storm Duat + Solar Shield)
+const ta = initTacticalAscension({ betUnits: 500, seed: 'asc-seed-9' });
+stepTacticalAscension(ta, { action: 'climb', lane: 'duat', useShield: true });
+assert(!ta.crashed && ta.gateIndex === 0 && ta.shardBonus > 0, 'Storm Duat climb with Solar Shield survives Gate 1 and awards bonus Sacred Shards');
+stepTacticalAscension(ta, { action: 'cashout' });
+assert(ta.completed === true && ta.currentUnits > 0, 'Cash out locks server-verified Ascension payout cleanly');
+
+// 11.5 Elemental Boss-Wave Celestial Overload (Waves 1-3 + Wave 4 Overdrive)
+const to = initTacticalOverload({ betUnits: 500, seed: 'boss-seed-3' });
+assert(to.waves.length === 4 && to.waves[3].isOverdrive === true, 'Celestial Overload configures 3 Temple Bosses + Wave 4 Apex Overdrive');
+let guardBoss = 0;
+while (!to.completed && guardBoss++ < 16) {
+  const g = to.waves[to.waveIndex].weakness === 'solar' ? 'bastet' : 'anubis';
+  stepTacticalOverload(to, { action: 'strike', guardian: g });
+}
+assert(to.completed && to.wave4Unlocked && to.bossesDefeated >= 3, 'Matching boss elemental weaknesses unlocks and completes Wave 4 Apex Overdrive');
+
 console.log('\n================================================================');
 console.log(`TOTAL BONUS TESTS EXECUTED: ${totalTests}`);
 console.log(`PASSED: ${passedTests}`);

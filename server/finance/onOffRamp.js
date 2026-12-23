@@ -9,12 +9,29 @@ function safeEq(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-/** Official MoonPay widget URL HMAC-SHA256 signer (signs the query string starting with `?`). */
+/** Official MoonPay widget URL HMAC-SHA256 signer (signs new URL(url).search starting with `?`). */
 export function signMoonPayUrl(urlWithQuery, secretKey) {
-  const qIdx = urlWithQuery.indexOf('?');
-  const queryWithQuestion = qIdx >= 0 ? urlWithQuery.slice(qIdx) : '';
-  const sig = crypto.createHmac('sha256', String(secretKey)).update(queryWithQuestion, 'utf8').digest('base64');
+  const key = String(secretKey || '').trim().replace(/^['"]|['"]$/g, '');
+  let queryWithQuestion = '';
+  try {
+    queryWithQuestion = new URL(urlWithQuery).search;
+  } catch {
+    const qIdx = urlWithQuery.indexOf('?');
+    queryWithQuestion = qIdx >= 0 ? urlWithQuery.slice(qIdx) : '';
+  }
+  const sig = crypto.createHmac('sha256', key).update(queryWithQuestion, 'utf8').digest('base64');
   return `${urlWithQuery}&signature=${encodeURIComponent(sig)}`;
+}
+
+/** MoonPay `allowedIpAddress` HMAC-SHA256 base64 hash of the player's public IP (required by MoonPay IP matching). */
+export function hashMoonPayAllowedIp(clientIp, secretKey) {
+  const ip = String(clientIp || '').trim();
+  if (!ip || ip === 'unknown' || ip === '::1' || ip.startsWith('127.') || ip.startsWith('10.') || ip.startsWith('192.168.') || ip.startsWith('::ffff:127.')) {
+    return null;
+  }
+  const key = String(secretKey || '').trim().replace(/^['"]|['"]$/g, '');
+  if (!key) return null;
+  return crypto.createHmac('sha256', key).update(ip, 'utf8').digest('base64');
 }
 
 /** Official MoonPay webhook verification (`Moonpay-Signature-V2: t=<unix>,s=<hex>`). */
@@ -231,58 +248,119 @@ function coinbaseRampAdapter(config, fetchImpl = globalThis.fetch) {
   };
 }
 
+/** Exact string-to-BigInt decimal converter (zero IEEE-754 precision loss for webhook amounts). */
+function decimalToAtomic(val, decimals) {
+  const s = String(val ?? '').trim();
+  if (!/^\d+(?:\.\d+)?$/.test(s)) return null;
+  const [whole, frac = ''] = s.split('.');
+  const padded = (frac + '0'.repeat(decimals)).slice(0, decimals);
+  const atomic = BigInt(whole) * (10n ** BigInt(decimals)) + BigInt(padded || '0');
+  return atomic > 0n ? atomic.toString() : null;
+}
+
+const MOONPAY_PAYMENT_METHOD_MAP = {
+  apple_pay: 'apple_pay',
+  google_pay: 'google_pay',
+  debit_card: 'credit_debit_card',
+  bank_ach: 'ach_bank_transfer',
+};
+
+// MoonPay Sandbox only supports a subset of live currency codes (e.g. usdc_base, eth_base,
+// usdt_polygon have supportsTestMode=false on MoonPay's API). Map them to their same-address
+// sandbox-supported equivalents when MOONPAY_ENVIRONMENT=sandbox so test checkout works smoothly.
+const MOONPAY_SANDBOX_CODE_MAP = {
+  usdc_base: 'usdc',
+  eth_base: 'eth',
+  usdt_polygon: 'usdc',
+};
+
 function moonPayRampAdapter(config, fetchImpl = globalThis.fetch) {
   const c = config.onOffRamp?.moonpay || {};
   const isProd = c.environment === 'production';
+  const resolveCurrencyCode = (asset) => (isProd ? asset.moonpayCode : (MOONPAY_SANDBOX_CODE_MAP[asset.moonpayCode] || asset.moonpayCode));
   const buyBase = isProd ? 'https://buy.moonpay.com' : 'https://buy-sandbox.moonpay.com';
   const sellBase = isProd ? 'https://sell.moonpay.com' : 'https://sell-sandbox.moonpay.com';
   const apiBase = 'https://api.moonpay.com';
-  const configured = Boolean(c.publishableKey && c.secretKey && c.webhookSecret);
+  const pubKey = String(c.publishableKey || '').trim().replace(/^['"]|['"]$/g, '');
+  const secKey = String(c.secretKey || '').trim().replace(/^['"]|['"]$/g, '');
+  const whKey = String(c.webhookSecret || '').trim().replace(/^['"]|['"]$/g, '');
+  const configured = Boolean(pubKey && secKey && whKey);
+
+  const assertKeyPrefixes = () => {
+    const expectedPub = isProd ? 'pk_live_' : 'pk_test_';
+    const expectedSec = isProd ? 'sk_live_' : 'sk_test_';
+    if (!pubKey.startsWith(expectedPub)) {
+      throw new AppError(
+        502,
+        'MOONPAY_KEY_MISMATCH',
+        `MoonPay configuration mismatch: MOONPAY_PUBLISHABLE_KEY must start with ${expectedPub} for ${isProd ? 'production' : 'sandbox'} mode.`
+      );
+    }
+    if (!secKey.startsWith(expectedSec)) {
+      throw new AppError(
+        502,
+        'MOONPAY_KEY_MISMATCH',
+        `MoonPay configuration mismatch: MOONPAY_SECRET_KEY must start with ${expectedSec} for ${isProd ? 'production' : 'sandbox'} mode (do not use the webhook key or live/test key from the other environment).`
+      );
+    }
+  };
 
   return {
     id: 'moonpay',
-    label: 'MoonPay Embedded Checkout',
+    label: 'MoonPay (Apple Pay · Google Pay · Card)',
     embedMode: 'iframe',
     paymentMethods: ['apple_pay', 'google_pay', 'debit_card', 'bank_ach'],
     payoutMethods: ['bank_ach', 'instant_debit'],
     configured,
-    async createBuySession({ order, wallet, asset }) {
+    async createBuySession({ order, wallet, asset, user, clientIp }) {
+      assertKeyPrefixes();
+      const mpMethod = MOONPAY_PAYMENT_METHOD_MAP[order.payment_method] || null;
+      const allowedIpHash = hashMoonPayAllowedIp(clientIp, secKey);
       const qs = new URLSearchParams({
-        apiKey: c.publishableKey,
-        currencyCode: asset.moonpayCode,
+        apiKey: pubKey,
+        currencyCode: resolveCurrencyCode(asset),
         walletAddress: wallet[asset.addressField],
         baseCurrencyCode: 'usd',
         baseCurrencyAmount: (order.fiat_usd_cents / 100).toFixed(2),
+        lockAmount: 'true',
         externalTransactionId: order.id,
         theme: 'dark',
         colorCode: '#d4a94a',
-        ...(c.redirectUrl ? { redirectURL: `${c.redirectUrl}?onramp_order=${encodeURIComponent(order.id)}` } : {}),
+        ...(mpMethod ? { paymentMethod: mpMethod } : {}),
+        ...(user?.email ? { email: user.email } : {}),
+        ...(c.redirectUrl ? { redirectURL: `${c.redirectUrl}${c.redirectUrl.includes('?') ? '&' : '?'}onramp_order=${encodeURIComponent(order.id)}` } : {}),
+        ...(allowedIpHash ? { allowedIpAddress: allowedIpHash } : {}),
       });
       return {
         providerOrderId: order.id,
-        sessionUrl: signMoonPayUrl(`${buyBase}?${qs.toString()}`, c.secretKey),
+        sessionUrl: signMoonPayUrl(`${buyBase}?${qs.toString()}`, secKey),
         embedType: 'moonpay_iframe',
       };
     },
-    async createSellSession({ order, wallet, asset }) {
+    async createSellSession({ order, wallet, asset, user, clientIp }) {
+      assertKeyPrefixes();
+      const allowedIpHash = hashMoonPayAllowedIp(clientIp, secKey);
       const qs = new URLSearchParams({
-        apiKey: c.publishableKey,
-        baseCurrencyCode: asset.moonpayCode,
+        apiKey: pubKey,
+        baseCurrencyCode: resolveCurrencyCode(asset),
         refundWalletAddress: wallet[asset.addressField],
         quoteCurrencyCode: 'usd',
         quoteCurrencyAmount: (order.fiat_usd_cents / 100).toFixed(2),
         externalTransactionId: order.id,
         theme: 'dark',
-        ...(c.redirectUrl ? { redirectURL: `${c.redirectUrl}?offramp_order=${encodeURIComponent(order.id)}` } : {}),
+        colorCode: '#d4a94a',
+        ...(user?.email ? { email: user.email } : {}),
+        ...(c.redirectUrl ? { redirectURL: `${c.redirectUrl}${c.redirectUrl.includes('?') ? '&' : '?'}offramp_order=${encodeURIComponent(order.id)}` } : {}),
+        ...(allowedIpHash ? { allowedIpAddress: allowedIpHash } : {}),
       });
       return {
         providerOrderId: order.id,
-        sessionUrl: signMoonPayUrl(`${sellBase}?${qs.toString()}`, c.secretKey),
+        sessionUrl: signMoonPayUrl(`${sellBase}?${qs.toString()}`, secKey),
         embedType: 'moonpay_iframe',
       };
     },
     parseWebhook({ rawBody, headers }) {
-      const data = verifyMoonPayWebhook(rawBody, headers['moonpay-signature-v2'], c.webhookSecret);
+      const data = verifyMoonPayWebhook(rawBody, headers['moonpay-signature-v2'], whKey);
       const tx = data.data || data;
       const st = String(tx.status || '').toLowerCase();
       return {
@@ -291,16 +369,35 @@ function moonPayRampAdapter(config, fetchImpl = globalThis.fetch) {
         providerOrderId: String(tx.id || ''),
         status: st === 'completed' ? 'completed' : st === 'failed' ? 'failed' : 'pending',
         settledCryptoAtomic: tx.cryptoAmountAtomic ? String(tx.cryptoAmountAtomic) : null,
-        fiatUsdCents: tx.baseCurrencyAmount ? Math.round(Number(tx.baseCurrencyAmount) * 100) : null,
+        settledCryptoDecimal: tx.quoteCurrencyAmount != null ? String(tx.quoteCurrencyAmount) : null,
+        fiatUsdCents: tx.baseCurrencyAmount != null ? Math.round(Number(tx.baseCurrencyAmount) * 100) : null,
         txHash: tx.cryptoTransactionId ? String(tx.cryptoTransactionId) : null,
       };
     },
     async verifyTransaction(providerOrderId) {
       if (!configured || !providerOrderId) return { ok: true };
-      const res = await fetchImpl(`${apiBase}/v1/transactions/${encodeURIComponent(providerOrderId)}?apiKey=${encodeURIComponent(c.publishableKey)}`);
+      const res = await fetchImpl(`${apiBase}/v1/transactions/${encodeURIComponent(providerOrderId)}?apiKey=${encodeURIComponent(pubKey)}`);
       if (!res.ok) return { ok: false, reason: `MoonPay re-fetch HTTP ${res.status}` };
       const body = await res.json().catch(() => ({}));
       return { ok: String(body.status || '').toLowerCase() === 'completed', status: body.status };
+    },
+    async fetchTransactionByExternalId(externalTransactionId) {
+      if (!configured || !externalTransactionId) return null;
+      const res = await fetchImpl(`${apiBase}/v1/transactions/ext/${encodeURIComponent(externalTransactionId)}?apiKey=${encodeURIComponent(pubKey)}`);
+      if (!res.ok) return null;
+      const body = await res.json().catch(() => null);
+      const list = Array.isArray(body) ? body : (body && typeof body === 'object' ? [body] : []);
+      if (list.length === 0) return null;
+      const tx = list.find((t) => String(t?.status || '').toLowerCase() === 'completed') || list[0];
+      const st = String(tx?.status || '').toLowerCase();
+      return {
+        providerOrderId: tx?.id ? String(tx.id) : null,
+        status: st === 'completed' ? 'completed' : st === 'failed' ? 'failed' : 'pending',
+        rawStatus: st,
+        settledCryptoDecimal: tx?.quoteCurrencyAmount != null ? String(tx.quoteCurrencyAmount) : null,
+        fiatUsdCents: tx?.baseCurrencyAmount != null ? Math.round(Number(tx.baseCurrencyAmount) * 100) : null,
+        txHash: tx?.cryptoTransactionId ? String(tx.cryptoTransactionId) : null,
+      };
     },
   };
 }
@@ -485,7 +582,7 @@ export class OnOffRampService {
     if (created.replayed) return created;
 
     try {
-      const session = await prov.createBuySession({ order: created._row, wallet, asset: assetObj, clientIp: ip });
+      const session = await prov.createBuySession({ order: created._row, wallet, asset: assetObj, user, clientIp: ip });
       this.db.tx(() => {
         this.db.run(
           'UPDATE onramp_orders SET provider_order_id = ?, session_url = ?, metadata = ?, updated_at = ? WHERE id = ?',
@@ -564,7 +661,11 @@ export class OnOffRampService {
           this.db.run("UPDATE onramp_orders SET status = 'review', failure_reason = 'amount_mismatch', updated_at = ? WHERE id = ?", nowIso(), order.id);
           outcome = 'amount_mismatch';
         } else {
-          const settledAtomic = evt.settledCryptoAtomic || order.expected_crypto_atomic;
+          const orderAsset = getEmbeddedAsset(order.asset);
+          const settledAtomic =
+            evt.settledCryptoAtomic ||
+            (evt.settledCryptoDecimal && orderAsset ? decimalToAtomic(evt.settledCryptoDecimal, orderAsset.decimals) : null) ||
+            order.expected_crypto_atomic;
           this.embeddedWallet.postCryptoLedger({
             userId: order.user_id,
             asset: order.asset,
@@ -599,6 +700,72 @@ export class OnOffRampService {
       );
       return { received: true, outcome, orderId: order?.id || null };
     });
+  }
+
+  /**
+   * Owner-scoped direct provider sync for a pending/expired MoonPay on-ramp order.
+   * Queries MoonPay GET /v1/transactions/ext/:orderId directly on the server and atomically
+   * credits the player's embedded crypto wallet (idempotent with webhook via `onramp:<id>:credit`).
+   */
+  async syncOnRampOrder(user, orderId) {
+    const order = this.db.get('SELECT * FROM onramp_orders WHERE id = ? AND user_id = ?', orderId, user.id);
+    if (!order) throw notFound('NOT_FOUND', 'On-ramp order not found.');
+    if (order.status === 'completed') {
+      return { order: this.publicOnRampOrder(order), synced: true, alreadyCompleted: true, providerStatus: 'completed' };
+    }
+    const prov = this.buyProviders.get(String(order.provider || '').toLowerCase());
+    if (!prov?.fetchTransactionByExternalId) {
+      return { order: this.publicOnRampOrder(order), synced: false, providerStatus: order.status };
+    }
+    const remote = await prov.fetchTransactionByExternalId(order.id);
+    if (!remote) {
+      return { order: this.publicOnRampOrder(order), synced: true, providerStatus: 'waiting' };
+    }
+    if (remote.status === 'completed') {
+      const settled = this.db.tx(() => {
+        const cur = this.db.get('SELECT * FROM onramp_orders WHERE id = ? AND user_id = ?', order.id, user.id);
+        if (!cur) throw notFound('NOT_FOUND', 'On-ramp order not found.');
+        if (cur.status === 'completed') return { alreadyCompleted: true };
+        const orderAsset = getEmbeddedAsset(cur.asset);
+        const settledAtomic =
+          (remote.settledCryptoDecimal && orderAsset ? decimalToAtomic(remote.settledCryptoDecimal, orderAsset.decimals) : null) ||
+          cur.expected_crypto_atomic;
+        this.embeddedWallet.postCryptoLedger({
+          userId: cur.user_id,
+          asset: cur.asset,
+          type: 'ONRAMP_CREDIT',
+          deltaAtomic: settledAtomic,
+          usdCents: remote.fiatUsdCents || cur.fiat_usd_cents,
+          feeUsdCents: cur.fee_usd_cents,
+          exchangeRate: cur.exchange_rate,
+          refType: 'onramp_order',
+          refId: cur.id,
+          txHash: remote.txHash,
+          providerRef: remote.providerOrderId || cur.provider_order_id,
+          idempotencyKey: `onramp:${cur.id}:credit`,
+          metadata: { provider: prov.id, paymentMethod: cur.payment_method, source: 'api_sync' },
+        });
+        this.db.run(
+          "UPDATE onramp_orders SET status = 'completed', provider_order_id = COALESCE(?, provider_order_id), settled_crypto_atomic = ?, tx_hash = COALESCE(?, tx_hash), completed_at = ?, updated_at = ? WHERE id = ?",
+          remote.providerOrderId, settledAtomic, remote.txHash, nowIso(), nowIso(), cur.id
+        );
+        return { alreadyCompleted: false };
+      });
+      return {
+        order: this.publicOnRampOrder(this.db.get('SELECT * FROM onramp_orders WHERE id = ?', order.id)),
+        synced: true,
+        alreadyCompleted: settled.alreadyCompleted,
+        providerStatus: remote.rawStatus,
+      };
+    }
+    if (remote.status === 'failed' && ['created', 'pending'].includes(order.status)) {
+      this.db.run("UPDATE onramp_orders SET status = 'failed', failure_reason = 'provider_failed', updated_at = ? WHERE id = ?", nowIso(), order.id);
+    }
+    return {
+      order: this.publicOnRampOrder(this.db.get('SELECT * FROM onramp_orders WHERE id = ?', order.id)),
+      synced: true,
+      providerStatus: remote.rawStatus,
+    };
   }
 
   /**
@@ -667,7 +834,7 @@ export class OnOffRampService {
     if (created.replayed) return created;
 
     try {
-      const session = await prov.createSellSession({ order: created._row, wallet, asset: assetObj, clientIp: ip });
+      const session = await prov.createSellSession({ order: created._row, wallet, asset: assetObj, user, clientIp: ip });
       this.db.tx(() => {
         this.db.run(
           "UPDATE offramp_orders SET provider_order_id = ?, session_url = ?, status = 'processing', metadata = ?, updated_at = ? WHERE id = ?",

@@ -62,6 +62,20 @@ export async function getGoogleClientId() {
 }
 
 /**
+ * Prewarms provider config + GIS script in the background so Google Sign-In renders
+ * instantaneously with zero layout shift when the user opens sign-in or sees One Tap.
+ */
+export async function preloadGoogleIdentity() {
+  if (!isGoogleSignInSupported()) return null;
+  const cfg = await getGoogleProviderConfig();
+  if (!cfg?.clientId) return null;
+  if (isWebGoogleSignInSupported()) {
+    loadGoogleIdentity().catch(() => {});
+  }
+  return cfg;
+}
+
+/**
  * Native Android (Google Credential Manager) & iOS (GoogleSignIn SDK) one-tap login via @capgo/capacitor-social-login.
  * Binds a fresh single-use server nonce into Google's ID token and returns the signed `idToken`.
  */
@@ -91,8 +105,6 @@ export async function triggerNativeGoogleSignIn() {
   }
 
   const { nonce } = await api.googleNonce();
-  // Note: On stock Capacitor BridgeActivity on Android, passing custom `scopes` throws at runtime
-  // because `email` and `profile` are included automatically by Credential Manager.
   const res = await SocialLogin.login({
     provider: 'google',
     options: {
@@ -132,23 +144,50 @@ export function loadGoogleIdentity() {
 }
 
 /**
- * (Re)initialises Web GIS with a fresh single-use server nonce.
+ * (Re)initialises Web GIS with a fresh single-use server nonce and FedCM enabled.
+ * `autoSelect: true` enables effortless 1-tap returning-player login (safely disabled on logout via `disableAutoSelect()`).
  */
-export async function initGoogleIdentity({ clientId, nonce, onCredential }) {
+export async function initGoogleIdentity({ clientId, nonce, onCredential, autoSelect = true, context = 'signin' }) {
   const gsi = await loadGoogleIdentity();
   gsi.initialize({
     client_id: clientId,
     nonce,
     callback: (resp) => onCredential?.(resp?.credential || null, resp?.select_by || null),
-    auto_select: false,
+    auto_select: Boolean(autoSelect),
     cancel_on_tap_outside: true,
-    context: 'signin',
+    context,
     ux_mode: 'popup',
     itp_support: true,
     use_fedcm_for_prompt: true,
     use_fedcm_for_button: true,
   });
   return gsi;
+}
+
+/**
+ * Non-blocking lobby FedCM Google One Tap prompt for signed-out visitors.
+ * Automatically signs returning Google players back in without opening a modal.
+ */
+export async function triggerLobbyGoogleOneTap({ onCredential, autoSelect = true } = {}) {
+  if (!isWebGoogleSignInSupported()) return false;
+  try {
+    const cfg = await getGoogleProviderConfig();
+    if (!cfg?.clientId) return false;
+    const { nonce } = await api.googleNonce();
+    const gsi = await initGoogleIdentity({
+      clientId: cfg.clientId,
+      nonce,
+      autoSelect,
+      context: 'signin',
+      onCredential: (credential) => {
+        if (credential) onCredential?.(credential);
+      },
+    });
+    promptGoogleOneTap(gsi);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function renderGoogleButton(gsi, el, { width = 320, text = 'continue_with' } = {}) {

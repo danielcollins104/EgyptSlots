@@ -13,10 +13,12 @@ import React, { memo } from 'react';
  */
 const GuardianElementalFx = memo(function GuardianElementalFx({
   variant = 'electricity',
-  stage = 1,
+  stage = 0,
   compact = false,
 }) {
   const clampedStage = Math.max(0, Math.min(4, Number(stage) || 0));
+  // Stage 0 = Dormant Stone Statue: completely still stone with zero elemental fire/lightning
+  if (clampedStage === 0) return null;
   const isElectric = variant === 'electricity';
 
   if (compact) {

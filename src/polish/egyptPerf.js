@@ -6,13 +6,40 @@
 export function installEgyptPerf() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
+  // 0. Polyfill CanvasRenderingContext2D.prototype.roundRect for older Android WebView /
+  //    Chrome (<99) devices (e.g. Moto G Stylus) so reel & pillar canvases never crash on boot.
+  try {
+    const installRoundRect = (proto) => {
+      if (!proto || typeof proto.roundRect === 'function') return;
+      proto.roundRect = function roundRect(x, y, w, h, radii = 0) {
+        let r = Array.isArray(radii) ? Number(radii[0]) || 0 : Number(radii) || 0;
+        if (w < 0) { x += w; w = -w; }
+        if (h < 0) { y += h; h = -h; }
+        r = Math.max(0, Math.min(r, w / 2, h / 2));
+        this.moveTo(x + r, y);
+        this.arcTo(x + w, y, x + w, y + h, r);
+        this.arcTo(x + w, y + h, x, y + h, r);
+        this.arcTo(x, y + h, x, y, r);
+        this.arcTo(x, y, x + w, y, r);
+        this.closePath();
+        return this;
+      };
+    };
+    if (typeof CanvasRenderingContext2D !== 'undefined') {
+      installRoundRect(CanvasRenderingContext2D.prototype);
+    }
+    if (typeof OffscreenCanvasRenderingContext2D !== 'undefined') {
+      installRoundRect(OffscreenCanvasRenderingContext2D.prototype);
+    }
+  } catch { /* no-op */ }
+
   // 1. Async-decode every image (present + future) so big sprites never block
   //    the main thread during a spin.
   const optimizeImg = (img) => {
     try { img.decoding = 'async'; } catch { /* no-op */ }
   };
   document.querySelectorAll('img').forEach(optimizeImg);
-  if (typeof MutationObserver !== 'undefined') {
+  if (typeof MutationObserver !== 'undefined' && document.body) {
     new MutationObserver((mutations) => {
       for (const m of mutations) {
         m.addedNodes.forEach((n) => {

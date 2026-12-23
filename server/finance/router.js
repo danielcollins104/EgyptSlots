@@ -257,8 +257,14 @@ export class FinanceApiRouter {
       return c.deliverRefresh(refresh, { ...rest, geo: c.f.accounts.getJurisdictionStatus(out.user, c.geo) });
     });
 
-    // Sign in with Google (Google Identity Services button + One Tap). The browser only forwards Google's credential.
-    this._r('GET', '/api/auth/providers', {}, ({ f }) => ({ providers: { google: f.google.publicConfig() }, persistentSessions: true }));
+    // Sign in with Google (Google Identity Services button + One Tap) & WebAuthn Passkeys
+    this._r('GET', '/api/auth/providers', {}, ({ f }) => ({
+      providers: {
+        google: f.google.publicConfig(),
+        passkeys: { enabled: true },
+      },
+      persistentSessions: true,
+    }));
     this._r('POST', '/api/auth/google/nonce', { limit: 'refresh' }, ({ f }) => {
       if (!f.google.enabled) throw new AppError(503, 'GOOGLE_DISABLED', 'Google sign-in is not configured.');
       return f.accounts.issueAuthNonce('google');
@@ -270,6 +276,26 @@ export class FinanceApiRouter {
     });
     this._r('POST', '/api/auth/google/complete', { limit: 'auth' }, (c) => finishLogin(c, c.f.accounts.completeGoogleSignup(c.body, c.ip)));
     this._r('POST', '/api/auth/step-up/google', { ...P, limit: 'auth' }, async (c) => c.f.accounts.stepUpWithGoogle(c.session, c.user, await verifyGoogle(c)));
+
+    // WebAuthn Passkeys (Immediate Quick Sign-In, Conditional Autofill, Explicit Sign-In & Conditional Create)
+    this._r('POST', '/api/auth/passkey/login/options', { limit: 'refresh' }, ({ f, headers }) => ({
+      options: f.passkeys.createLoginOptions({ origin: headers.origin || null, host: headers.host || null }),
+    }));
+    this._r('POST', '/api/auth/passkey/login/verify', { limit: 'auth' }, async (c) =>
+      finishLogin(c, await c.f.passkeys.verifyLoginAssertion(c.body || {}, { ip: c.ip }))
+    );
+    this._r('POST', '/api/auth/passkey/register/options', P, ({ f, user, body, headers }) => ({
+      options: f.passkeys.createRegisterOptions(user, {
+        origin: headers.origin || null,
+        host: headers.host || null,
+        conditional: Boolean(body?.conditional),
+      }),
+    }));
+    this._r('POST', '/api/auth/passkey/register/verify', P, async ({ f, user, body, ip }) =>
+      f.passkeys.verifyRegisterAttestation(user, body || {}, { ip })
+    );
+    this._r('GET', '/api/auth/passkeys', P, ({ f, user }) => ({ passkeys: f.passkeys.listPasskeys(user.id) }));
+    this._r('DELETE', '/api/auth/passkeys/:id', P, ({ f, user, params }) => f.passkeys.deletePasskey(user, params.id));
     this._r('GET', '/api/me', P, ({ f, user, geo }) => {
       const geoStatus = f.accounts.getJurisdictionStatus(user, geo);
       return {
@@ -297,6 +323,7 @@ export class FinanceApiRouter {
       const geoStatus = f.accounts.getJurisdictionStatus(user || null, geo);
       return {
         packages: f.payments.listPackages(),
+        firstPurchaseOffer: f.payments.getFirstPurchaseOffer(user?.id || null),
         storeMode: f.config.store.mode,
         entertainmentOnly: f.config.store.entertainmentOnly,
         scPlayEnabled: Boolean(f.config.game.scPlayEnabled),
@@ -308,15 +335,38 @@ export class FinanceApiRouter {
     });
     this._r('GET', '/api/payments/methods', {}, ({ f }) => ({
       providers: f.payments.listMethods(),
+      expressCheckout: f.payments.getExpressConfig(),
       crypto: f.gateway.options(),
       storeMode: f.config.store.mode,
       entertainmentOnly: f.config.store.entertainmentOnly,
     }));
+    this._r('GET', '/api/payments/saved-cards', P, ({ f, user }) => ({
+      cards: f.payments.listSavedCards(user.id),
+    }));
+    this._r('POST', '/api/payments/saved-cards/:id/default', P, ({ f, user, params }) =>
+      f.payments.setDefaultSavedCard(user, params.id)
+    );
+    this._r('DELETE', '/api/payments/saved-cards/:id', P, async ({ f, user, params }) =>
+      f.payments.removeSavedCard(user, params.id)
+    );
     this._r('POST', '/api/payments/intents', P, ({ f, user, body, idem, geo }) => f.payments.createIntent(user, { ...body, idempotencyKey: idem }, { geo }));
     this._r('GET', '/api/payments/intents', P, ({ f, user }) => ({ payments: f.payments.listForUser(user.id) }));
     this._r('GET', '/api/payments/intents/:id', P, ({ f, user, params }) => ({ payment: f.payments.publicIntent(f.payments.getIntentForUser(user.id, params.id)) }));
     this._r('POST', '/api/payments/intents/:id/cancel', P, ({ f, user, params }) => f.payments.cancelIntent(user, params.id));
-    this._r('POST', '/api/payments/intents/:id/charge', P, async ({ f, user, params, body }) => f.payments.chargeWithSource(user, params.id, body.sourceId, body.verificationToken ?? null));
+    this._r('POST', '/api/payments/intents/:id/sync', { ...P, limit: 'refresh' }, async ({ f, user, params }) => f.payments.syncNowPaymentsIntentForUser(user, params.id));
+    this._r('POST', '/api/payments/intents/:id/charge', P, async ({ f, user, params, body, ip }) => {
+      if (body.paymentToken !== undefined || body.savedCardId !== undefined) {
+        return f.payments.chargeCardIntent(user, params.id, {
+          paymentToken: body.paymentToken ?? null,
+          savedCardId: body.savedCardId ?? null,
+          saveCard: Boolean(body.saveCard),
+          cardMeta: body.cardMeta && typeof body.cardMeta === 'object' ? body.cardMeta : {},
+          billing: body.billing && typeof body.billing === 'object' ? body.billing : {},
+          ip,
+        });
+      }
+      return f.payments.chargeWithSource(user, params.id, body.sourceId, body.verificationToken ?? null);
+    });
     this._r('POST', '/api/payments/webhook/:provider', { raw: true, limit: 'webhook' }, async ({ f, params, rawBody, headers }) => f.payments.handleWebhook(params.provider, rawBody, headers));
 
     // Embedded Crypto Wallet + Frictionless 2-Tap Checkout + On-Ramp / Off-Ramp
@@ -342,6 +392,7 @@ export class FinanceApiRouter {
     );
     this._r('GET', '/api/onramp/orders', P, ({ f, user }) => ({ orders: f.onOffRamp.listOnRampOrders(user.id) }));
     this._r('GET', '/api/onramp/orders/:id', P, ({ f, user, params }) => ({ order: f.onOffRamp.getOnRampOrderForUser(user.id, params.id) }));
+    this._r('POST', '/api/onramp/orders/:id/sync', { ...P, limit: 'refresh' }, async ({ f, user, params }) => f.onOffRamp.syncOnRampOrder(user, params.id));
     this._r('POST', '/api/onramp/webhook/:provider', { raw: true, limit: 'webhook' }, async ({ f, params, rawBody, headers }) =>
       f.onOffRamp.handleOnRampWebhook(params.provider, rawBody, headers)
     );
@@ -356,15 +407,19 @@ export class FinanceApiRouter {
     // Game (100% server-authoritative spins, progression, provably fair seeds & bonus sessions)
     this._r('GET', '/api/game/state', P, ({ f, user, geo }) => ({ state: f.spins.getGameState(user.id, { geo }) }));
     this._r('POST', '/api/game/spin', { ...P, limit: 'spin' }, ({ f, user, body, idem, geo }) => ({ spin: f.spins.spin(user, { ...body, idempotencyKey: idem }, { geo }) }));
+    this._r('POST', '/api/game/last50-boost', P, ({ f, user, geo }) => f.spins.claimLast50Boost(user, { geo }));
     this._r('POST', '/api/game/bonus/:id/resolve', P, ({ f, user, params, body, geo }) => ({ bonus: f.spins.resolveBonus(user, params.id, body || {}, { geo }) }));
+    this._r('POST', '/api/game/bonus/:id/step', P, ({ f, user, params, body, geo }) => ({ bonus: f.spins.stepBonus(user, params.id, body || {}, { geo }) }));
     this._r('GET', '/api/game/seed', P, ({ f, user }) => ({ commitment: f.spins.commitment(user.id) }));
     this._r('POST', '/api/game/seed/rotate', P, ({ f, user }) => f.spins.rotateSeed(user.id));
     this._r('GET', '/api/game/history', P, ({ f, user }) => ({ spins: f.spins.history(user.id) }));
     this._r('GET', '/api/game/verify/:id', P, ({ f, user, params }) => ({ verification: f.spins.verifySpin(user.id, params.id) }));
 
-    // Daily Missions (server-authoritative progress & ledger-backed claims)
+    // Daily Missions, Story Trials, Weekly Grand Decrees & Pharaoh's Royal Pass
     this._r('GET', '/api/missions', P, ({ f, user, geo }) => f.missions.getState(user, { geo }));
     this._r('POST', '/api/missions/claim', P, ({ f, user, body, geo }) => f.missions.claim(user, body || {}, { geo }));
+    this._r('POST', '/api/missions/royal-pass/upgrade', P, ({ f, user, geo }) => f.missions.upgradeRoyalPass(user, { geo }));
+    this._r('POST', '/api/missions/buy-shield', P, ({ f, user, geo }) => f.missions.buyAnkhShield(user, { geo }));
 
     // Redemption center
     this._r('GET', '/api/redemptions/methods', {}, ({ f }) => ({ methods: f.redemptions.methods() }));

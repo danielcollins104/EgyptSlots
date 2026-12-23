@@ -10,6 +10,7 @@ import { createFinance } from '../server/finance/index.js';
 import { ApiRouter } from '../server/apiRouter.js';
 import { signSandboxWebhook } from '../server/finance/providers.js';
 import { signNowPaymentsIpn, isValidNowPaymentsAddress } from '../server/finance/nowpayments.js';
+import { signNmiWebhook } from '../server/finance/nmi.js';
 import { keccak256, isValidEvmAddress } from '../server/finance/keccak.js';
 import { TRANSFER_TOPIC, formatUnits } from '../server/finance/crypto.js';
 import { CRYPTO_NETWORKS } from '../server/finance/config.js';
@@ -71,14 +72,14 @@ test('registration enforces age, password; restricted states register for GC pla
   assert.throws(() => f.accounts.register({ email: 'a@b.co', password: 'short', dob: '1990-01-01', state: 'TX' }), (e) => e.code === 'WEAK_PASSWORD');
   assert.throws(() => f.accounts.register({ email: 'a@b.co', password: PW, dob: '1990-02-31', state: 'TX' }), (e) => e.code === 'INVALID_DOB');
 
-  // Colorado (CO) is eligible for both GC & SC play; voluntarily excluded MN & restricted states (WA) play GC only
+  // Colorado (CO) and Minnesota (MN) are eligible for both GC & SC play; restricted states (WA) play GC only
   const coReg = f.accounts.register({ email: 'co-eligible@b.co', password: PW, dob: '1990-01-01', state: 'CO' });
   assert.equal(coReg.user.state, 'CO');
   assert.equal(f.accounts.getJurisdictionStatus(coReg.user, {}).scAllowed, true);
 
-  const mnReg = f.accounts.register({ email: 'mn-excluded@b.co', password: PW, dob: '1990-01-01', state: 'MN' });
+  const mnReg = f.accounts.register({ email: 'mn-eligible@b.co', password: PW, dob: '1990-01-01', state: 'MN' });
   assert.equal(mnReg.user.state, 'MN');
-  assert.equal(f.accounts.getJurisdictionStatus(mnReg.user, {}).scAllowed, false);
+  assert.equal(f.accounts.getJurisdictionStatus(mnReg.user, {}).scAllowed, true);
 
   const waReg = f.accounts.register({ email: 'wa-gc@b.co', password: PW, dob: '1990-01-01', state: 'WA' });
   assert.equal(waReg.user.state, 'WA');
@@ -637,6 +638,42 @@ test('spin: simultaneous wagers across connections cannot overdraw', async () =>
   }
   assert.ok(ok >= 4, 'initial funded spins succeed');
   assert.ok(f.accounts.balance(u.id).gc >= 0); assert.ok(rej > 0);
+  assert.ok(f.ledger.reconcile().ok);
+});
+test('spin: Last-50 Bonus Boost triggers atomically when GC drops to <= 50 and enforces eligibility & cooldown', () => {
+  const f = fresh({ compliance: { welcomeGc: 75 } }); const u = mkUser(f);
+  // Balance is 75 GC (> 50) -> manual claim rejected
+  assert.throws(
+    () => f.spins.claimLast50Boost(user(f, u.id)),
+    (e) => e.code === 'NOT_ELIGIBLE'
+  );
+  // Drop balance directly to 40 GC via ledger debit -> manual Last-50 Bonus Boost succeeds (+500 GC)
+  f.db.tx(() => f.ledger.post({ userId: u.id, type: 'T', currency: 'GC', amount: -35, idempotencyKey: 'drop-to-40' }));
+  assert.equal(f.accounts.balance(u.id).gc, 40);
+  const boostRes = f.spins.claimLast50Boost(user(f, u.id));
+  assert.equal(boostRes.boosted, true);
+  assert.equal(boostRes.boost.amountGc, 500);
+  assert.equal(boostRes.balance.gc, 540);
+  // Immediate second boost attempt after dropping again hits cooldown
+  f.db.tx(() => f.ledger.post({ userId: u.id, type: 'T', currency: 'GC', amount: -510, idempotencyKey: 'drop-to-30' }));
+  assert.throws(
+    () => f.spins.claimLast50Boost(user(f, u.id)),
+    (e) => e.code === 'BOOST_COOLDOWN'
+  );
+  assert.ok(f.ledger.reconcile().ok);
+});
+test('spin: Hot-Roll Win Streak (2+ wins in a row) posts atomic STREAK_BONUS_GC & extra VIP XP', () => {
+  const f = fresh({ compliance: { welcomeGc: 500000 } }); const u = mkUser(f);
+  let sawStreak2 = false;
+  let sawStreak3 = false;
+  for (let i = 0; i < 180 && (!sawStreak2 || !sawStreak3); i++) {
+    const s = f.spins.spin(user(f, u.id), { currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: `streak-${i}-abcdefgh` });
+    if (s.winStreak === 2 && s.streakBonus?.gcBonus > 0 && s.streakBonus?.cupBonusPoints === 75) sawStreak2 = true;
+    if (s.winStreak >= 3 && s.streakBonus?.gcBonus > 0 && s.streakBonus?.cupBonusPoints >= 150) sawStreak3 = true;
+  }
+  assert.ok(sawStreak2, '2 wins in a row triggers server STREAK_BONUS_GC + bonus points');
+  assert.ok(sawStreak3, '3+ wins in a row triggers escalated server STREAK_BONUS_GC + bonus points');
+  assert.ok(f.db.get("SELECT COUNT(*) n FROM ledger WHERE type = 'STREAK_BONUS_GC'").n >= 2);
   assert.ok(f.ledger.reconcile().ok);
 });
 
@@ -1230,6 +1267,74 @@ test('NOWPayments deposit sync reconciles pending payment directly from API, cre
   assert.equal(f.accounts.balance(u.id).gc, 20000);
 });
 
+test('Player-scoped NOWPayments /sync verifies owner only, credits once, and RG deposit limit blocks over-limit intents', async () => {
+  let orderId = null;
+  let payStatus = 'waiting';
+  const f = fresh({ providers: { enabled: ['nowpayments'], nowpayments: npCfg } }, {
+    fetchImpl: async (url, opts) => {
+      if (url.endsWith('/payment') && opts.method === 'POST') {
+        const b = JSON.parse(opts.body);
+        orderId = b.order_id;
+        return { ok: true, json: async () => ({ payment_id: '88002', payment_status: 'waiting', pay_address: '0x6258e488F97617cc103838746955CB81a1d3E3af', pay_amount: 19.99, pay_currency: 'usdcbase', price_amount: 19.99, price_currency: 'usd' }) };
+      }
+      if (url.endsWith('/payment/88002')) {
+        return { ok: true, json: async () => ({ payment_id: '88002', payment_status: payStatus, price_amount: 19.99, price_currency: 'usd', pay_amount: 19.99, actually_paid: payStatus === 'finished' ? 19.99 : 0, pay_currency: 'usdcbase', order_id: orderId }) };
+      }
+      throw new Error(`Unexpected ${url}`);
+    },
+  });
+  const router = new ApiRouter({ finance: f });
+  const u1 = mkUser(f, 'buyer1@casino.test');
+  const u2 = mkUser(f, 'other@casino.test');
+
+  // Set Responsible Gaming daily deposit limit to $10 -> $19.99 package MUST be rejected
+  f.accounts.setRgLimits(u1.id, { dailyDepositLimitUsd: 10 }, '127.0.0.1');
+  const blockedRes = await router.handleRequest(
+    'POST',
+    '/api/payments/intents',
+    { authorization: `Bearer ${u1.token}`, 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID() },
+    JSON.stringify({ packageId: 'pkg_silver', provider: 'nowpayments', method: 'usdcbase' })
+  );
+  assert.equal(blockedRes.status, 403);
+  assert.equal(blockedRes.body.error.code, 'RG_DAILY_DEPOSIT_LIMIT');
+
+  // Player 2 (no $10 cap) creates a $19.99 NOWPayments intent
+  const created = await router.handleRequest(
+    'POST',
+    '/api/payments/intents',
+    { authorization: `Bearer ${u2.token}`, 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID() },
+    JSON.stringify({ packageId: 'pkg_silver', provider: 'nowpayments', method: 'usdcbase' })
+  );
+  assert.equal(created.status, 200);
+  const intentId = created.body.intent.id;
+
+  // Another user cannot sync someone else's intent (404)
+  const crossUser = await router.handleRequest('POST', `/api/payments/intents/${intentId}/sync`, { authorization: `Bearer ${u1.token}`, 'content-type': 'application/json' }, '{}');
+  assert.equal(crossUser.status, 404);
+
+  // While provider status is 'waiting', player sync returns pending and credits nothing
+  const waiting = await router.handleRequest('POST', `/api/payments/intents/${intentId}/sync`, { authorization: `Bearer ${u2.token}`, 'content-type': 'application/json' }, '{}');
+  assert.equal(waiting.status, 200);
+  assert.equal(waiting.body.status, 'pending');
+  assert.equal(waiting.body.providerStatus, 'waiting');
+  assert.equal(f.accounts.balance(u2.id).gc, 10000);
+
+  // Once NOWPayments reports 'finished', player sync verifies & credits GC + 20 SC exactly once
+  payStatus = 'finished';
+  const done1 = await router.handleRequest('POST', `/api/payments/intents/${intentId}/sync`, { authorization: `Bearer ${u2.token}`, 'content-type': 'application/json' }, '{}');
+  assert.equal(done1.status, 200);
+  assert.equal(done1.body.status, 'succeeded');
+  assert.equal(done1.body.alreadyCredited, false);
+  assert.equal(f.accounts.balance(u2.id).gc, 70000);
+  assert.equal(f.accounts.balance(u2.id).sc, 20);
+
+  // Second sync is idempotent (no double credit)
+  const done2 = await router.handleRequest('POST', `/api/payments/intents/${intentId}/sync`, { authorization: `Bearer ${u2.token}`, 'content-type': 'application/json' }, '{}');
+  assert.equal(done2.status, 200);
+  assert.equal(done2.body.alreadyCredited, true);
+  assert.equal(f.accounts.balance(u2.id).gc, 70000);
+});
+
 console.log('\n--- 22. Cloudflare Durable Object SQLite adapter (DurableObjectDb + FinanceApiRouter) ---');
 test('DurableObjectDb + FinanceApiRouter run register, login, daily AMOE, NOWPayments, and reconciliation using storage.sql + transactionSync only', async () => {
   const { DatabaseSync } = await import('node:sqlite');
@@ -1658,8 +1763,8 @@ test('account state switcher: exposes blockedStates, blocks restricted/invalid s
   assert.equal(pkgRes.status, 200);
   assert.ok(
     Array.isArray(pkgRes.body.blockedStates) &&
-      pkgRes.body.blockedStates.length === 18 &&
-      pkgRes.body.blockedStates.includes('MN') &&
+      pkgRes.body.blockedStates.length === 17 &&
+      !pkgRes.body.blockedStates.includes('MN') &&
       pkgRes.body.blockedStates.includes('IN') &&
       pkgRes.body.blockedStates.includes('ME') &&
       pkgRes.body.blockedStates.includes('OK') &&
@@ -2932,6 +3037,597 @@ test('Native Capacitor Google Sign-In (iosClientId audience) and Keychain/Keysto
     refreshToken: rot.body.refreshToken,
   });
   assert.equal(afterOut.status, 401);
+});
+
+// ============================================================================
+// FULL HYBRID: 3-TIER MISSIONS, STORY TRIALS, WEEKLY GRAND DECREES, ROYAL PASS
+// & INTERACTIVE SERVER-AUTHORITATIVE TACTICAL BONUSES (/api/game/bonus/:id/step)
+// ============================================================================
+test('full hybrid progression: 3-tier decrees, story trials, weekly decrees, Royal Pass GC upgrade & Ankh Shields reconcile cleanly', async () => {
+  const f = fresh({ compliance: { welcomeGc: 60000 }, store: { entertainmentOnly: true } });
+  const router = new ApiRouter({ finance: f });
+  const reg = await router.handleRequest(
+    'POST',
+    '/api/auth/register',
+    { 'content-type': 'application/json' },
+    JSON.stringify({ email: 'royal-pass@example.com', password: PW, dob: '1990-01-01', state: 'TX' }),
+    {},
+    { ip: '5.5.5.1' }
+  );
+  const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
+  const u = user(f, reg.body.user.id);
+
+  // Spin 155 times to satisfy Tier I (50) & harsher Tier II (150) of Spin Master and earn Pass XP
+  for (let i = 0; i < 155; i++) {
+    f.spins.spin(u, { currency: 'GC', lines: 1, lineBet: 25, idempotencyKey: `rp-spin-${i}-abcdef01` });
+  }
+
+  // Attempting to claim Tier II before Tier I must be blocked (400 TIER_LOCKED)
+  const outOfOrder = await router.handleRequest('POST', '/api/missions/claim', auth, JSON.stringify({ missionId: 'spin_50_t2' }), {}, { ip: '5.5.5.1' });
+  assert.equal(outOfOrder.status, 400);
+  assert.equal(outOfOrder.body.error.code, 'TIER_LOCKED');
+
+  // Claim Tier I -> unlocks Tier II -> claim Tier II
+  const c1 = await router.handleRequest('POST', '/api/missions/claim', auth, JSON.stringify({ missionId: 'spin_50' }), {}, { ip: '5.5.5.1' });
+  assert.equal(c1.status, 200);
+  assert.equal(c1.body.reward.gc, 2000);
+  assert.equal(c1.body.reward.sc, 0);
+  const c2 = await router.handleRequest('POST', '/api/missions/claim', auth, JSON.stringify({ missionId: 'spin_50_t2' }), {}, { ip: '5.5.5.1' });
+  assert.equal(c2.status, 200);
+  assert.equal(c2.body.reward.gc, 5500);
+  assert.equal(c2.body.reward.sc, 0);
+
+  // Verify Royal Pass free tier 1 is claimable, while premium tier 1 is blocked before upgrade
+  const premBlocked = await router.handleRequest('POST', '/api/missions/claim', auth, JSON.stringify({ passTier: 1, track: 'premium' }), {}, { ip: '5.5.5.1' });
+  assert.equal(premBlocked.status, 403);
+  assert.equal(premBlocked.body.error.code, 'ROYAL_PASS_REQUIRED');
+
+  const freeT1 = await router.handleRequest('POST', '/api/missions/claim', auth, JSON.stringify({ passTier: 1, track: 'free' }), {}, { ip: '5.5.5.1' });
+  assert.equal(freeT1.status, 200);
+  assert.equal(freeT1.body.reward.gc, 1500);
+
+  // Upgrade Royal Pass strictly via Gold Coins (15,000 GC) -> never touches SC!
+  const scBeforeUpgrade = f.accounts.balance(u.id).sc;
+  const gcBeforeUpgrade = f.accounts.balance(u.id).gc;
+  const upg = await router.handleRequest('POST', '/api/missions/royal-pass/upgrade', auth, '{}', {}, { ip: '5.5.5.1' });
+  assert.equal(upg.status, 200);
+  assert.equal(upg.body.unlocked, true);
+  assert.equal(f.accounts.balance(u.id).gc, gcBeforeUpgrade - 15000);
+  assert.equal(f.accounts.balance(u.id).sc, scBeforeUpgrade, 'Royal Pass upgrade must never alter SC');
+  assert.equal(upg.body.view.royalPass.isPremium, true);
+  assert.equal(upg.body.view.royalPass.ankhShields, 4); // 2 starting + 2 welcome perk
+
+  // Premium Tier 1 now claimable!
+  const premT1 = await router.handleRequest('POST', '/api/missions/claim', auth, JSON.stringify({ passTier: 1, track: 'premium' }), {}, { ip: '5.5.5.1' });
+  assert.equal(premT1.status, 200);
+  assert.equal(premT1.body.reward.gc, 4000);
+  assert.equal(premT1.body.reward.shields, 1);
+
+  // Buy +1 Ankh Shield strictly via GC (2,500 GC)
+  const gcBeforeShield = f.accounts.balance(u.id).gc;
+  const buySh = await router.handleRequest('POST', '/api/missions/buy-shield', auth, '{}', {}, { ip: '5.5.5.1' });
+  assert.equal(buySh.status, 200);
+  assert.equal(f.accounts.balance(u.id).gc, gcBeforeShield - 2500);
+  assert.equal(buySh.body.ankhShields, 6);
+
+  assert.equal(f.admin.reconciliation().ok, true);
+  assert.equal(f.admin.reconciliation().trialBalance.balanced, true);
+});
+
+test('interactive tactical bonuses (/api/game/bonus/:id/step): 3-floor Vault, Forked Ascension, Boss-Wave Overload & Stone-Locked Hold&Win settle atomically', async () => {
+  const f = fresh({ compliance: { welcomeGc: 50000 } });
+  const router = new ApiRouter({ finance: f });
+  const reg = await router.handleRequest(
+    'POST',
+    '/api/auth/register',
+    { 'content-type': 'application/json' },
+    JSON.stringify({ email: 'tactical-bon@example.com', password: PW, dob: '1990-01-01', state: 'TX' }),
+    {},
+    { ip: '5.5.5.2' }
+  );
+  const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
+  const u = user(f, reg.body.user.id);
+
+  const seedBonus = (id, type, defaultGame, directMode = null) => {
+    f.db.run(
+      `INSERT INTO bonus_sessions (id,user_id,spin_id,currency,type,lines,line_bet,bet_units,status,payout_units,config_json,created_at)
+       VALUES (?,?,?,?,?,?,?,?,'open',0,?,?)`,
+      id, u.id, `sp_${id}`, 'GC', type, 15, '25', 375,
+      JSON.stringify({ defaultGame, ...(directMode ? { directMode } : {}) }),
+      new Date().toISOString()
+    );
+  };
+
+  // 1. Tactical 3-Floor Vault: hidden tiles never leak, trap/shield/bank settles ledger once
+  seedBonus('bon_tvault', 'bonus_chamber', 'vault');
+  const vInit = await router.handleRequest('POST', '/api/game/bonus/bon_tvault/step', auth, JSON.stringify({ game: 'vault', action: 'init' }), {}, { ip: '5.5.5.2' });
+  assert.equal(vInit.status, 200);
+  assert.equal(vInit.body.bonus.completed, false);
+  assert.equal(vInit.body.bonus.state.floor, 1);
+  assert.ok(vInit.body.bonus.state.tiles.every((t) => t.hidden === true && t.kind === undefined), 'hidden vault tiles must not leak kinds');
+
+  let vState = vInit.body.bonus.state;
+  let vDone = false;
+  for (let idx = 0; idx < 12 && !vDone; idx++) {
+    const step = await router.handleRequest('POST', '/api/game/bonus/bon_tvault/step', auth, JSON.stringify({ game: 'vault', action: 'pick', tileIndex: idx }), {}, { ip: '5.5.5.2' });
+    assert.equal(step.status, 200);
+    vState = step.body.bonus.state;
+    vDone = step.body.bonus.completed;
+    if (!vDone && vState.trapPendingShield) {
+      const sh = await router.handleRequest('POST', '/api/game/bonus/bon_tvault/step', auth, JSON.stringify({ game: 'vault', action: 'use_shield' }), {}, { ip: '5.5.5.2' });
+      assert.equal(sh.status, 200);
+      assert.equal(sh.body.bonus.state.shieldsUsed, 1);
+      vState = sh.body.bonus.state;
+    }
+    if (!vDone && vState.awaitingFloorDecision) {
+      const desc = await router.handleRequest('POST', '/api/game/bonus/bon_tvault/step', auth, JSON.stringify({ game: 'vault', action: 'descend' }), {}, { ip: '5.5.5.2' });
+      assert.equal(desc.status, 200);
+      assert.equal(desc.body.bonus.state.floor, 2);
+      const bank = await router.handleRequest('POST', '/api/game/bonus/bon_tvault/step', auth, JSON.stringify({ game: 'vault', action: 'bank' }), {}, { ip: '5.5.5.2' });
+      assert.equal(bank.status, 200);
+      assert.equal(bank.body.bonus.completed, true);
+      vDone = true;
+    }
+  }
+  if (!vDone) {
+    const bank = await router.handleRequest('POST', '/api/game/bonus/bon_tvault/step', auth, JSON.stringify({ game: 'vault', action: 'bank' }), {}, { ip: '5.5.5.2' });
+    assert.equal(bank.body.bonus.completed, true);
+  }
+  // Replaying completed session must not double-credit
+  const balAfterVault = f.accounts.balance(u.id).gc;
+  const vReplay = await router.handleRequest('POST', '/api/game/bonus/bon_tvault/step', auth, JSON.stringify({ game: 'vault', action: 'bank' }), {}, { ip: '5.5.5.2' });
+  assert.equal(vReplay.body.bonus.replayed, true);
+  assert.equal(f.accounts.balance(u.id).gc, balAfterVault);
+
+  // 2. Tactical Forked Ascension of Ra (Safe Nile / Storm Duat + Solar Shield + Cashout)
+  seedBonus('bon_tasc', 'bonus_chamber', 'ascension');
+  const aInit = await router.handleRequest('POST', '/api/game/bonus/bon_tasc/step', auth, JSON.stringify({ game: 'ascension', action: 'init' }), {}, { ip: '5.5.5.2' });
+  assert.equal(aInit.status, 200);
+  const aStep1 = await router.handleRequest('POST', '/api/game/bonus/bon_tasc/step', auth, JSON.stringify({ game: 'ascension', action: 'climb', lane: 'duat', useShield: true }), {}, { ip: '5.5.5.2' });
+  assert.equal(aStep1.status, 200);
+  assert.equal(aStep1.body.bonus.state.crashed, false, 'Solar Shield must protect Gate 1 Duat climb');
+  const aCash = await router.handleRequest('POST', '/api/game/bonus/bon_tasc/step', auth, JSON.stringify({ game: 'ascension', action: 'cashout' }), {}, { ip: '5.5.5.2' });
+  assert.equal(aCash.status, 200);
+  assert.equal(aCash.body.bonus.completed, true);
+  assert.ok(aCash.body.bonus.totalWin > 0);
+
+  // 3. Tactical Boss-Wave Celestial Overload (Anubis Lightning vs Bastet Solar Fire + Wave 4 Overdrive)
+  seedBonus('bon_tboss', 'guardian_climax', 'celestial_overload', 'celestial_overload');
+  const oInit = await router.handleRequest('POST', '/api/game/bonus/bon_tboss/step', auth, JSON.stringify({ game: 'celestial_overload', action: 'init' }), {}, { ip: '5.5.5.2' });
+  assert.equal(oInit.status, 200);
+  let oState = oInit.body.bonus.state;
+  let guard = 0;
+  while (!oState.completed && guard++ < 15) {
+    const best = oState.activeWave.weakness === 'solar' ? 'bastet' : 'anubis';
+    const hit = await router.handleRequest('POST', '/api/game/bonus/bon_tboss/step', auth, JSON.stringify({ game: 'celestial_overload', action: 'strike', guardian: best }), {}, { ip: '5.5.5.2' });
+    assert.equal(hit.status, 200);
+    oState = hit.body.bonus.state;
+  }
+  assert.equal(oState.completed, true);
+  assert.ok(oState.bossesDefeated >= 3, 'matching boss weaknesses must shatter Waves 1-3');
+  assert.equal(oState.wave4Unlocked, true, 'defeating Waves 1-3 must unlock Wave 4 Overdrive');
+  assert.ok(oState.totalWinUnits > 0);
+
+  assert.equal(f.admin.reconciliation().ok, true);
+  assert.equal(f.admin.reconciliation().trialBalance.balanced, true);
+});
+
+test('WebAuthn Passkeys: register (conditional & explicit), ES256 login assertion, 404 unknown credential signal, challenge replay blocked', async () => {
+  const f = fresh({ compliance: { welcomeGc: 10000 } });
+  const router = new ApiRouter({ finance: f });
+  const origin = 'https://oopsiwon.com';
+  const hdrs = { 'content-type': 'application/json', origin, host: 'oopsiwon.com' };
+
+  const b64u = (buf) =>
+    Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+  // Register player & sign in
+  const reg = await router.handleRequest(
+    'POST',
+    '/api/auth/register',
+    hdrs,
+    JSON.stringify({ email: 'passkey-player@example.com', password: PW, dob: '1990-01-01', state: 'TX' }),
+    {},
+    { ip: '6.6.6.1' }
+  );
+  assert.equal(reg.status, 200);
+  const auth = { ...hdrs, authorization: `Bearer ${reg.body.token}` };
+
+  // Providers endpoint advertises passkeys alongside Google
+  const prov = await router.handleRequest('GET', '/api/auth/providers', hdrs, '', {}, { ip: '6.6.6.1' });
+  assert.equal(prov.status, 200);
+  assert.equal(prov.body.providers.passkeys.enabled, true);
+
+  // 1. Conditional-create registration options (rp.id populated, challenge stored)
+  const regOpt = await router.handleRequest(
+    'POST',
+    '/api/auth/passkey/register/options',
+    auth,
+    JSON.stringify({ conditional: true }),
+    {},
+    { ip: '6.6.6.1' }
+  );
+  assert.equal(regOpt.status, 200);
+  assert.equal(regOpt.body.options.rp.id, 'oopsiwon.com');
+  const regChallenge = regOpt.body.options.challenge;
+
+  // Generate real WebCrypto ECDSA P-256 passkey pair
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const spkiBuf = await crypto.subtle.exportKey('spki', kp.publicKey);
+  const rpIdHash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('oopsiwon.com')));
+  const credId = b64u(crypto.randomBytes(24));
+
+  // Conditional create allows UP=0 (flags = 0x00)
+  const regAuthData = new Uint8Array(37);
+  regAuthData.set(rpIdHash, 0);
+  regAuthData[32] = 0x00; // UP=0 (only allowed for conditional: true)
+  const regClientData = b64u(JSON.stringify({ type: 'webauthn.create', challenge: regChallenge, origin }));
+
+  const regVer = await router.handleRequest(
+    'POST',
+    '/api/auth/passkey/register/verify',
+    auth,
+    JSON.stringify({
+      id: credId,
+      response: {
+        clientDataJSON: regClientData,
+        authenticatorData: b64u(regAuthData),
+        publicKey: b64u(spkiBuf),
+        publicKeyAlgorithm: -7,
+        transports: ['internal', 'hybrid'],
+      },
+    }),
+    {},
+    { ip: '6.6.6.1' }
+  );
+  assert.equal(regVer.status, 200);
+  assert.equal(regVer.body.registered, true);
+  assert.equal(regVer.body.conditional, true);
+
+  // 2. Discoverable login options (no allowCredentials -> supports uiMode:'immediate' & mediation:'conditional')
+  const loginOpt = await router.handleRequest('POST', '/api/auth/passkey/login/options', hdrs, '{}', {}, { ip: '6.6.6.1' });
+  assert.equal(loginOpt.status, 200);
+  assert.equal(loginOpt.body.options.rpId, 'oopsiwon.com');
+  assert.equal(loginOpt.body.options.allowCredentials, undefined);
+  const loginChallenge = loginOpt.body.options.challenge;
+
+  // Sign real WebAuthn assertion (authenticatorData || SHA-256(clientDataJSON))
+  const loginAuthData = new Uint8Array(37);
+  loginAuthData.set(rpIdHash, 0);
+  loginAuthData[32] = 0x05; // UP=1, UV=1
+  loginAuthData[36] = 1; // signCount = 1
+  const loginClientDataJson = JSON.stringify({ type: 'webauthn.get', challenge: loginChallenge, origin });
+  const loginClientDataBytes = new TextEncoder().encode(loginClientDataJson);
+  const clientDataHash = new Uint8Array(await crypto.subtle.digest('SHA-256', loginClientDataBytes));
+  const signedPayload = new Uint8Array(loginAuthData.length + clientDataHash.length);
+  signedPayload.set(loginAuthData, 0);
+  signedPayload.set(clientDataHash, loginAuthData.length);
+  const sigBuf = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, kp.privateKey, signedPayload);
+
+  const loginVer = await router.handleRequest(
+    'POST',
+    '/api/auth/passkey/login/verify',
+    hdrs,
+    JSON.stringify({
+      id: credId,
+      response: {
+        clientDataJSON: b64u(loginClientDataBytes),
+        authenticatorData: b64u(loginAuthData),
+        signature: b64u(sigBuf),
+      },
+    }),
+    {},
+    { ip: '6.6.6.1' }
+  );
+  assert.equal(loginVer.status, 200);
+  assert.ok(loginVer.body.token);
+  assert.equal(loginVer.body.user.email, 'passkey-player@example.com');
+  assert.ok(loginVer.headers['Set-Cookie'], 'passkey login issues persistent HttpOnly refresh cookie');
+
+  // 3. Replaying the same challenge must fail (401)
+  const replay = await router.handleRequest(
+    'POST',
+    '/api/auth/passkey/login/verify',
+    hdrs,
+    JSON.stringify({
+      id: credId,
+      response: {
+        clientDataJSON: b64u(loginClientDataBytes),
+        authenticatorData: b64u(loginAuthData),
+        signature: b64u(sigBuf),
+      },
+    }),
+    {},
+    { ip: '6.6.6.1' }
+  );
+  assert.equal(replay.status, 401);
+
+  // 4. Unknown credential ID must return explicit HTTP 404 (so client triggers signalUnknownCredential)
+  const loginOpt2 = await router.handleRequest('POST', '/api/auth/passkey/login/options', hdrs, '{}', {}, { ip: '6.6.6.1' });
+  const unknownClientData = b64u(JSON.stringify({ type: 'webauthn.get', challenge: loginOpt2.body.options.challenge, origin }));
+  const unknownRes = await router.handleRequest(
+    'POST',
+    '/api/auth/passkey/login/verify',
+    hdrs,
+    JSON.stringify({
+      id: b64u(crypto.randomBytes(24)),
+      response: {
+        clientDataJSON: unknownClientData,
+        authenticatorData: b64u(loginAuthData),
+        signature: b64u(sigBuf),
+      },
+    }),
+    {},
+    { ip: '6.6.6.1' }
+  );
+  assert.equal(unknownRes.status, 404);
+  assert.equal(unknownRes.body.error.code, 'PASSKEY_NOT_FOUND');
+
+  // 5. List & delete passkey
+  const listRes = await router.handleRequest('GET', '/api/auth/passkeys', auth, '', {}, { ip: '6.6.6.1' });
+  assert.equal(listRes.status, 200);
+  assert.equal(listRes.body.passkeys.length, 1);
+  const delRes = await router.handleRequest('DELETE', `/api/auth/passkeys/${encodeURIComponent(credId)}`, auth, '', {}, { ip: '6.6.6.1' });
+  assert.equal(delRes.status, 200);
+  assert.equal(delRes.body.deleted, true);
+});
+
+// ============================================================================
+// NMI EXPRESS WALLETS (APPLE PAY / GOOGLE PAY) + SAVED CARD-ON-FILE VAULT
+// ============================================================================
+test('NMI Express Wallets (Apple Pay / Google Pay) + Tokenized Saved Card-on-File vault lifecycle, PCI guard, decline recovery, reconciliation & CSP', async () => {
+  const nmiCalls = [];
+  let nextMode = 'approve_apple';
+  const mockNmiFetch = async (url, opts = {}) => {
+    const bodyStr = String(opts.body || '');
+    const params = Object.fromEntries(new URLSearchParams(bodyStr));
+    nmiCalls.push({ url: String(url), params });
+    if (String(url).includes('/api/query.php')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          `<nm_response><transaction><transaction_id>nmi_tx_reconciled_1</transaction_id><condition>complete</condition><amount>4.99</amount><action><action_type>sale</action_type><success>1</success></action></transaction></nm_response>`,
+      };
+    }
+    if (params.customer_vault === 'delete_customer') {
+      return { ok: true, status: 200, text: async () => 'response=1&responsetext=Customer+Deleted' };
+    }
+    if (nextMode === 'approve_apple') {
+      return { ok: true, status: 200, text: async () => 'response=1&responsetext=SUCCESS&transactionid=nmi_ap_1&authcode=A111' };
+    }
+    if (nextMode === 'approve_vault_visa') {
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          'response=1&responsetext=SUCCESS&transactionid=nmi_visa_1&authcode=V222&customer_vault_id=vault_998877&cc_type=Visa&cc_number=4xxxxxxxxxxx4242&cc_exp=0829',
+      };
+    }
+    if (nextMode === 'approve_saved_repeat') {
+      return { ok: true, status: 200, text: async () => 'response=1&responsetext=SUCCESS&transactionid=nmi_repeat_1&authcode=R333' };
+    }
+    if (nextMode === 'decline') {
+      return { ok: true, status: 200, text: async () => 'response=2&responsetext=Insufficient+Funds&response_code=201' };
+    }
+    if (nextMode === 'timeout') {
+      throw new Error('socket hang up');
+    }
+    return { ok: false, status: 500, text: async () => 'err' };
+  };
+
+  const nmiSecret = 'nmi_sec_live_super_secret';
+  const nmiWebhookSecret = 'nmi_wh_secret_12345';
+  const f = fresh(
+    {
+      providers: {
+        enabled: ['nmi', 'sandbox'],
+        nmi: {
+          apiBase: 'https://secure.nmi.com',
+          securityKey: nmiSecret,
+          tokenizationKey: 'pub_tok_test_123456',
+          webhookSecret: nmiWebhookSecret,
+          applePayEnabled: true,
+          googlePayEnabled: true,
+          allowSavedCards: true,
+        },
+      },
+    },
+    { fetchImpl: mockNmiFetch }
+  );
+  const router = new ApiRouter({ finance: f });
+
+  // 1. Public methods config exposes Collect.js tokenization key & wallet flags, NEVER secrets
+  const meth = await router.handleRequest('GET', '/api/payments/methods', {}, '', {}, { ip: '7.7.7.1' });
+  assert.equal(meth.status, 200);
+  assert.equal(meth.body.expressCheckout.enabled, true);
+  assert.equal(meth.body.expressCheckout.tokenizationKey, 'pub_tok_test_123456');
+  assert.equal(meth.body.expressCheckout.applePayEnabled, true);
+  assert.equal(meth.body.expressCheckout.googlePayEnabled, true);
+  assert.equal(meth.body.expressCheckout.allowSavedCards, true);
+  assert.ok(!JSON.stringify(meth.body).includes(nmiSecret), 'NMI securityKey must never leak');
+  assert.ok(!JSON.stringify(meth.body).includes(nmiWebhookSecret), 'NMI webhookSecret must never leak');
+
+  const regA = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json' }, JSON.stringify({ email: 'nmi-a@example.com', password: PW, dob: '1990-01-01', state: 'TX' }), {}, { ip: '7.7.7.1' });
+  const regB = await router.handleRequest('POST', '/api/auth/register', { 'content-type': 'application/json' }, JSON.stringify({ email: 'nmi-b@example.com', password: PW, dob: '1990-01-01', state: 'TX' }), {}, { ip: '7.7.7.2' });
+  const authA = { authorization: `Bearer ${regA.body.token}`, 'content-type': 'application/json' };
+  const authB = { authorization: `Bearer ${regB.body.token}`, 'content-type': 'application/json' };
+
+  // 2. Express 1-Tap Apple Pay purchase at exact $4.99 pack price
+  const apIntent = await router.handleRequest('POST', '/api/payments/intents', { ...authA, 'idempotency-key': 'nmi-ap-intent-001' }, JSON.stringify({ packageId: 'pkg_starter', provider: 'nmi', method: 'apple_pay' }), {}, { ip: '7.7.7.1' });
+  assert.equal(apIntent.status, 200);
+  assert.equal(apIntent.body.clientAction.type, 'nmi_collect');
+
+  // PCI SAQ-A guard: raw 16-digit PAN MUST be rejected
+  const panReject = await router.handleRequest('POST', `/api/payments/intents/${apIntent.body.intent.id}/charge`, authA, JSON.stringify({ paymentToken: '4111111111111111' }), {}, { ip: '7.7.7.1' });
+  assert.equal(panReject.status, 400);
+  assert.equal(panReject.body.error.code, 'INVALID_PAYMENT_TOKEN');
+
+  const apCharge = await router.handleRequest('POST', `/api/payments/intents/${apIntent.body.intent.id}/charge`, authA, JSON.stringify({ paymentToken: 'tok_applepay_opaque_999' }), {}, { ip: '7.7.7.1' });
+  assert.equal(apCharge.status, 200);
+  assert.equal(apCharge.body.status, 'succeeded');
+  assert.equal(apCharge.body.intent.status, 'succeeded');
+  assert.equal(f.accounts.balance(regA.body.user.id).sc, 5, 'Apple Pay $4.99 pack credits 5.00 SC');
+
+  // 3. Visa card purchase with saveCard=true -> vaults tokenized card in NMI Customer Vault
+  nextMode = 'approve_vault_visa';
+  const visaIntent = await router.handleRequest('POST', '/api/payments/intents', { ...authA, 'idempotency-key': 'nmi-visa-intent-002' }, JSON.stringify({ packageId: 'pkg_starter', provider: 'nmi', method: 'card' }), {}, { ip: '7.7.7.1' });
+  const visaCharge = await router.handleRequest('POST', `/api/payments/intents/${visaIntent.body.intent.id}/charge`, authA, JSON.stringify({ paymentToken: 'tok_visa_opaque_1234', saveCard: true, billing: { zip: '75001' } }), {}, { ip: '7.7.7.1' });
+  assert.equal(visaCharge.status, 200);
+  assert.equal(visaCharge.body.savedCard.brand, 'visa');
+  assert.equal(visaCharge.body.savedCard.last4, '4242');
+  assert.equal(visaCharge.body.savedCard.expMonth, 8);
+  assert.equal(visaCharge.body.savedCard.expYear, 2029);
+  assert.equal(visaCharge.body.savedCard.isDefault, true);
+  assert.equal(visaCharge.body.savedCard.vault_id, undefined, 'vault_id must never be returned to browser');
+  const lastSale = nmiCalls[nmiCalls.length - 1].params;
+  assert.equal(lastSale.customer_vault, 'add_customer');
+  assert.equal(lastSale.stored_credential_indicator, 'stored');
+  assert.equal(lastSale.amount, '4.99');
+
+  const savedCardId = visaCharge.body.savedCard.id;
+  const listA = await router.handleRequest('GET', '/api/payments/saved-cards', authA, '', {}, { ip: '7.7.7.1' });
+  assert.equal(listA.status, 200);
+  assert.equal(listA.body.cards.length, 1);
+  assert.ok(!JSON.stringify(listA.body).includes('vault_998877'), 'raw vault_id never leaks');
+
+  // 4. Cross-user isolation: User B cannot charge or delete User A's saved card
+  const bIntent = await router.handleRequest('POST', '/api/payments/intents', { ...authB, 'idempotency-key': 'nmi-cross-003' }, JSON.stringify({ packageId: 'pkg_starter', provider: 'nmi', method: 'card' }), {}, { ip: '7.7.7.2' });
+  const crossCharge = await router.handleRequest('POST', `/api/payments/intents/${bIntent.body.intent.id}/charge`, authB, JSON.stringify({ savedCardId }), {}, { ip: '7.7.7.2' });
+  assert.equal(crossCharge.status, 404);
+  const crossDel = await router.handleRequest('DELETE', `/api/payments/saved-cards/${savedCardId}`, authB, '', {}, { ip: '7.7.7.2' });
+  assert.equal(crossDel.status, 404);
+
+  // 5. Repeat 1-tap microtransaction using savedCardId -> charges customer_vault_id with stored_credential_indicator=used
+  nextMode = 'approve_saved_repeat';
+  const repIntent = await router.handleRequest('POST', '/api/payments/intents', { ...authA, 'idempotency-key': 'nmi-repeat-004' }, JSON.stringify({ packageId: 'pkg_starter', provider: 'nmi', method: 'card' }), {}, { ip: '7.7.7.1' });
+  const repCharge = await router.handleRequest('POST', `/api/payments/intents/${repIntent.body.intent.id}/charge`, authA, JSON.stringify({ savedCardId }), {}, { ip: '7.7.7.1' });
+  assert.equal(repCharge.status, 200);
+  assert.equal(repCharge.body.status, 'succeeded');
+  const repCall = nmiCalls[nmiCalls.length - 1].params;
+  assert.equal(repCall.customer_vault_id, 'vault_998877');
+  assert.equal(repCall.stored_credential_indicator, 'used');
+  assert.equal(f.accounts.balance(regA.body.user.id).sc, 15, '3 approved $4.99 packs = 15.00 SC');
+
+  // 6. Card decline -> 402 PAYMENT_DECLINED with declineRecovery, zero coins credited
+  nextMode = 'decline';
+  const decIntent = await router.handleRequest('POST', '/api/payments/intents', { ...authA, 'idempotency-key': 'nmi-dec-005' }, JSON.stringify({ packageId: 'pkg_starter', provider: 'nmi', method: 'card' }), {}, { ip: '7.7.7.1' });
+  const decCharge = await router.handleRequest('POST', `/api/payments/intents/${decIntent.body.intent.id}/charge`, authA, JSON.stringify({ savedCardId }), {}, { ip: '7.7.7.1' });
+  assert.equal(decCharge.status, 402);
+  assert.equal(decCharge.body.error.code, 'PAYMENT_DECLINED');
+  assert.equal(decCharge.body.error.details.declineRecovery, true);
+  assert.equal(f.accounts.balance(regA.body.user.id).sc, 15);
+
+  // 7. Ambiguous network timeout -> 504 PAYMENT_STATUS_UNKNOWN (parked in review, zero credit), reconciled via /sync
+  nextMode = 'timeout';
+  const unkIntent = await router.handleRequest('POST', '/api/payments/intents', { ...authA, 'idempotency-key': 'nmi-unk-006' }, JSON.stringify({ packageId: 'pkg_starter', provider: 'nmi', method: 'card' }), {}, { ip: '7.7.7.1' });
+  const unkCharge = await router.handleRequest('POST', `/api/payments/intents/${unkIntent.body.intent.id}/charge`, authA, JSON.stringify({ savedCardId }), {}, { ip: '7.7.7.1' });
+  assert.equal(unkCharge.status, 504);
+  assert.equal(unkCharge.body.error.code, 'PAYMENT_STATUS_UNKNOWN');
+  assert.equal(f.accounts.balance(regA.body.user.id).sc, 15, 'timeout must not credit before reconciliation');
+
+  const synced = await router.handleRequest('POST', `/api/payments/intents/${unkIntent.body.intent.id}/sync`, authA, '{}', {}, { ip: '7.7.7.1' });
+  assert.equal(synced.status, 200);
+  assert.equal(synced.body.status, 'succeeded');
+  assert.equal(f.accounts.balance(regA.body.user.id).sc, 20, 'reconciled order credits once');
+
+  // 8. Signed NMI refund webhook triggers clawback
+  const refundRaw = JSON.stringify({
+    event_id: 'nmi_evt_ref_1',
+    event_type: 'transaction.refund.success',
+    event_body: { transaction_id: 'nmi_repeat_1', order_id: repIntent.body.intent.id, amount: '4.99', currency: 'USD' },
+  });
+  const whRes = await router.handleRequest(
+    'POST',
+    '/api/payments/webhook/nmi',
+    { 'webhook-signature': signNmiWebhook(nmiWebhookSecret, refundRaw) },
+    refundRaw,
+    {},
+    { ip: '7.7.7.9' }
+  );
+  assert.equal(whRes.status, 200);
+  assert.equal(whRes.body.status, 'clawback');
+  assert.equal(f.accounts.balance(regA.body.user.id).sc, 15);
+
+  // 9. Remove saved card revokes in DB & calls NMI delete_customer
+  const delCard = await router.handleRequest('DELETE', `/api/payments/saved-cards/${savedCardId}`, authA, '', {}, { ip: '7.7.7.1' });
+  assert.equal(delCard.status, 200);
+  assert.equal(delCard.body.cards.length, 0);
+  assert.equal(nmiCalls[nmiCalls.length - 1].params.customer_vault, 'delete_customer');
+
+  // 10. Ledger & payment reconciliation remain 100% consistent
+  assert.equal(f.ledger.reconcile().ok, true);
+  assert.equal(f.payments.reconciliationReport().consistent, true);
+
+  // 11. CSP whitelists NMI + Google Pay ONLY when NMI is enabled, and NEVER Stripe/Square
+  const { buildCsp } = await import('../server/server.js');
+  const cspOff = buildCsp(fresh().config);
+  assert.ok(!cspOff.includes('secure.nmi.com'));
+  const cspOn = buildCsp(f.config);
+  assert.ok(cspOn.includes('https://secure.nmi.com'));
+  assert.ok(cspOn.includes('https://pay.google.com'));
+  for (const forbidden of ['stripe.com', 'squareup.com', 'squarecdn.com']) {
+    assert.ok(!cspOn.includes(forbidden), `CSP must never whitelist ${forbidden}`);
+  }
+});
+
+test('First-Purchase Welcome Offer (pkg_welcome) is server-authoritative, 2x GC + nearest-dollar SC, and strictly one-time per player', async () => {
+  const f = fresh({ providers: { enabled: ['sandbox'] } });
+  const router = new ApiRouter({ finance: f });
+  const reg = await router.handleRequest(
+    'POST',
+    '/api/auth/register',
+    { 'content-type': 'application/json' },
+    JSON.stringify({ email: 'welcome-offer@example.com', password: PW, dob: '1990-01-01', state: 'TX' }),
+    {},
+    { ip: '8.8.8.1' }
+  );
+  const auth = { authorization: `Bearer ${reg.body.token}`, 'content-type': 'application/json' };
+  const startGc = f.accounts.balance(reg.body.user.id).gc;
+
+  // 1. New player sees eligible First-Purchase Welcome Offer ($9.99 -> 50,000 GC + 10 SC)
+  const before = await router.handleRequest('GET', '/api/payments/packages', auth, '', {}, { ip: '8.8.8.1' });
+  assert.equal(before.status, 200);
+  assert.equal(before.body.firstPurchaseOffer.eligible, true);
+  assert.equal(before.body.firstPurchaseOffer.id, 'pkg_welcome');
+  assert.equal(before.body.firstPurchaseOffer.gc, 50000);
+  assert.equal(before.body.firstPurchaseOffer.sc, 10);
+
+  // 2. Claim once via sandbox intent + signed webhook
+  const create = await router.handleRequest(
+    'POST',
+    '/api/payments/intents',
+    { ...auth, 'idempotency-key': 'welcome-claim-1' },
+    JSON.stringify({ packageId: 'pkg_welcome', provider: 'sandbox', method: 'sandbox' }),
+    {},
+    { ip: '8.8.8.1' }
+  );
+  assert.equal(create.status, 200);
+  assert.equal(create.body.intent.amountUsd, 9.99);
+  assert.equal(create.body.intent.gc, 50000);
+  assert.equal(create.body.intent.sc, 10);
+
+  const ref = f.db.get('SELECT provider_ref FROM payment_intents WHERE id = ?', create.body.intent.id).provider_ref;
+  const [raw, hdrs] = sandboxEvent(f, { id: 'ev_welcome_1', type: 'payment.succeeded', providerRef: ref, amountUsdCents: 999 });
+  const wh = await router.handleRequest('POST', '/api/payments/webhook/sandbox', hdrs, raw, {}, { ip: '8.8.8.1' });
+  assert.equal(wh.status, 200);
+  assert.equal(f.accounts.balance(reg.body.user.id).gc, startGc + 50000);
+  assert.equal(f.accounts.balance(reg.body.user.id).sc, 10);
+
+  // 3. Offer is immediately ineligible and a second claim is blocked with 409 WELCOME_OFFER_CLAIMED
+  const after = await router.handleRequest('GET', '/api/payments/packages', auth, '', {}, { ip: '8.8.8.1' });
+  assert.equal(after.body.firstPurchaseOffer.eligible, false);
+  const second = await router.handleRequest(
+    'POST',
+    '/api/payments/intents',
+    { ...auth, 'idempotency-key': 'welcome-claim-2' },
+    JSON.stringify({ packageId: 'pkg_welcome', provider: 'sandbox', method: 'sandbox' }),
+    {},
+    { ip: '8.8.8.1' }
+  );
+  assert.equal(second.status, 409);
+  assert.equal(second.body.error.code, 'WELCOME_OFFER_CLAIMED');
+  assert.equal(f.ledger.reconcile().ok, true);
 });
 
 await runAll();
