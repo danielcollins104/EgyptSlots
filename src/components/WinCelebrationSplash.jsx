@@ -19,6 +19,9 @@ const WinCelebrationSplash = memo(function WinCelebrationSplash({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const lastProcessedSpinRef = useRef(-1);
+  const countCompleteRef = useRef(false);
+  const animIdRef = useRef(null);
+  const finalAmountRef = useRef(0);
 
   const isSC = currencyMode === 'SC';
   const ratio = betAmount > 0 ? winAmount / betAmount : 1;
@@ -72,12 +75,15 @@ const WinCelebrationSplash = memo(function WinCelebrationSplash({
     // Outcome audio is fired once by audioManager.rewards.playOutcome() on spin completion
     // so we avoid double-triggering clashing fanfares when the plaque mounts.
     setVisible(true);
+    countCompleteRef.current = false;
+    finalAmountRef.current = isSC ? Number(winAmount.toFixed(2)) : winAmount;
 
     let animId = null;
 
     // Respect Reduced Motion: show exact payout immediately without rapid counter flashing
     if (reducedMotion || tier === 'return') {
-      setDisplayAmount(isSC ? Number(winAmount.toFixed(2)) : winAmount);
+      setDisplayAmount(finalAmountRef.current);
+      countCompleteRef.current = true;
     } else {
       // Roll up counter animation (tuned for flow state: snappier on micro/mini hits, grand on mega/ultra hits)
       const startTime = performance.now();
@@ -109,12 +115,15 @@ const WinCelebrationSplash = memo(function WinCelebrationSplash({
 
         if (progress < 1) {
           animId = requestAnimationFrame(animateRoll);
+          animIdRef.current = animId;
         } else {
-          setDisplayAmount(isSC ? Number(winAmount.toFixed(2)) : winAmount);
+          setDisplayAmount(finalAmountRef.current);
+          countCompleteRef.current = true;
         }
       };
 
       animId = requestAnimationFrame(animateRoll);
+      animIdRef.current = animId;
     }
 
     // Auto dismiss after duration + hold: brief on micro/mini wins to maintain flow rhythm
@@ -134,6 +143,7 @@ const WinCelebrationSplash = memo(function WinCelebrationSplash({
 
     return () => {
       if (animId !== null) cancelAnimationFrame(animId);
+      animIdRef.current = null;
       clearTimeout(timer);
     };
   }, [winAmount, spinId, isSC, ratio, tier, reducedMotion]);
@@ -159,10 +169,19 @@ const WinCelebrationSplash = memo(function WinCelebrationSplash({
     <div
       className={`win-splash-overlay tier-${tier}`}
       onClick={() => {
+        if (!countCompleteRef.current) {
+          if (animIdRef.current !== null) {
+            cancelAnimationFrame(animIdRef.current);
+            animIdRef.current = null;
+          }
+          setDisplayAmount(finalAmountRef.current);
+          countCompleteRef.current = true;
+          return;
+        }
         setVisible(false);
         if (onCloseRef.current) onCloseRef.current();
       }}
-      title="Click to collect and continue"
+      title="Tap to finish the count-up, then tap again to collect"
     >
       {/* Radiant rotating sunburst rays (scaled according to tier; disabled on return / reduced motion) */}
       {!reducedMotion && tier !== 'micro' && tier !== 'return' && (
@@ -196,7 +215,7 @@ const WinCelebrationSplash = memo(function WinCelebrationSplash({
       )}
 
       {/* Center 3D Celebration Plaque */}
-      <div className="win-splash-plaque" onClick={(e) => e.stopPropagation()}>
+      <div className="win-splash-plaque">
         {/* Ornate Gold Frame Image Asset */}
         <img
           src="/assets/psd/logo_short_frame.png"
