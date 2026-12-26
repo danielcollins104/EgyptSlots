@@ -50,12 +50,15 @@ class ExperienceEventManager {
 
       slotEventBus.on('exp:spin_start', () => {
         visualFeedbackEngine.setState('spinning');
-        hapticFeedbackEngine.trigger('spin:start', 80);
+        // Native press haptic is fired immediately by tactileImpact.onSpinStart()
+        // so this coordinator only records telemetry and visual state.
         experienceAnalytics.markSpinRequested();
       }),
 
       slotEventBus.on('exp:reel_stop', ({ isSpecial = false } = {}) => {
-        hapticFeedbackEngine.trigger(isSpecial ? 'reel:special' : 'reel:stop', 35);
+        // Column-lock haptics are synchronized by tactileImpact.onReelStop /
+        // onSpecialTileSlam in the reel engine; skip a second pulse here.
+        void isSpecial;
       }),
 
       slotEventBus.on('exp:anticipation_start', () => {

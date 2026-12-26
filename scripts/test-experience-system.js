@@ -7,6 +7,12 @@ import { playerPreferenceManager, DEFAULT_EXPERIENCE_PREFS } from '../src/experi
 import { sessionExperienceManager } from '../src/experience/SessionExperienceManager.js';
 import { visualFeedbackEngine } from '../src/experience/VisualFeedbackEngine.js';
 import { experienceAnalytics } from '../src/experience/ExperienceAnalytics.js';
+import {
+  computeCommitCruiseDurations,
+  shouldCelebrateNetWin,
+  honestNoWinStatus,
+  applyReducedMotionSpinCurve,
+} from '../src/engine/spinLifecycle.js';
 
 let passed = 0;
 function test(name, fn) {
@@ -98,6 +104,34 @@ test('ExperienceEventManager orchestrates spin lifecycle events through EventBus
   assert.equal(sess.partialReturns, 1);
   assert.equal(ana.eventCounts.outcome_partial_return >= 1, true);
   assert.equal(ana.sampleCount >= 1, true);
+});
+
+test('Spin lifecycle commit keeps strict left-to-right stop order', () => {
+  const standard = computeCommitCruiseDurations({ isTurbo: false, elapsedSec: 0.4, cols: 5 });
+  const turbo = computeCommitCruiseDurations({ isTurbo: true, elapsedSec: 0.2, cols: 5 });
+  assert.equal(standard.length, 5);
+  for (let i = 1; i < standard.length; i++) {
+    assert.ok(standard[i] > standard[i - 1], 'standard cruise stays left-to-right');
+    assert.ok(turbo[i] > turbo[i - 1], 'turbo cruise stays left-to-right');
+  }
+  assert.ok(turbo[4] < standard[4], 'turbo shortens presentation without changing outcomes');
+});
+
+test('Honest celebration gate never treats partial returns as net wins', () => {
+  assert.equal(shouldCelebrateNetWin(0, 100), false);
+  assert.equal(shouldCelebrateNetWin(40, 100), false);
+  assert.equal(shouldCelebrateNetWin(100, 100), true);
+  assert.equal(shouldCelebrateNetWin(250, 100), true);
+  assert.equal(honestNoWinStatus().includes('RANDOMLY DETERMINED'), true);
+});
+
+test('Reduced-motion spin curve removes pull-back without touching outcomes', () => {
+  const full = applyReducedMotionSpinCurve({ windupDur: 0.065, pullbackPx: 11, overshootPx: 12, settleDur: 0.11 }, false);
+  const reduced = applyReducedMotionSpinCurve({ windupDur: 0.065, pullbackPx: 11, overshootPx: 12, settleDur: 0.11 }, true);
+  assert.equal(full.pullbackPx, 11);
+  assert.equal(reduced.pullbackPx, 0);
+  assert.equal(reduced.windupDur, 0);
+  assert.ok(reduced.overshootPx <= 3);
 });
 
 console.log(`\n🎉 ALL ${passed} EXPERIENCE SYSTEM TESTS PASSED!\n`);

@@ -2,8 +2,9 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import { installEgyptPerf } from './polish/egyptPerf.js';
-import './polish/egyptPolish.css';
 import './styles/design-system.css';
+// Load last so spin-lifecycle polish wins over App.css / design-system compact clamps.
+import './polish/egyptPolish.css';
 
 function hidePrebootSplashOnError() {
   try {

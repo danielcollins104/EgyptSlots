@@ -93,6 +93,8 @@ import { useStreakCalendar } from './retention/useStreakCalendar';
 import { classifySpinOutcome, formatNetOutcomeLabel } from './retention/netWinClassifier';
 import { useGamepadControls } from './hooks/useGamepadControls';
 import PhaserReelEngine from './engine/PhaserReelEngine';
+import PixiSpinFxOverlay from './engine/PixiSpinFxOverlay';
+import { honestNoWinStatus } from './engine/spinLifecycle';
 import { assetPreloader } from './services/assetPreloader';
 import { smoothPerformance } from './plugins/smoothPerformancePlugin';
 import {
@@ -2151,7 +2153,6 @@ export default function App() {
     const meterTriggeredBonus = Boolean(s.meterTriggered);
     const spinBet = Number(s.bet ?? pending.spinBet ?? 0);
     const lineBet = Number(s.lineBet ?? pending.lineBet ?? 0);
-    const nearMiss = s.nearMiss || null;
     const cascade = s.cascade || null;
     const bonusTrigger = s.bonusTrigger || null;
     const serverBalance = s.balance || null;
@@ -2501,11 +2502,7 @@ export default function App() {
         isBig: false,
         bonusTriggered: Boolean(bonusTrigger),
       });
-      if (nearMiss?.isNearMiss) {
-        setStatusMessage(`CLOSE REVEAL • ${nearMiss.description}`);
-      } else {
-        setStatusMessage(`${CASINO_BRAND.casinoFullTitle} • ${CASINO_BRAND.edition}`);
-      }
+      setStatusMessage(honestNoWinStatus());
     }
 
     // Server-Authoritative Guardian Power-Up + Board Zap + Candy-Crush Cascade Animation
@@ -3055,7 +3052,10 @@ export default function App() {
       ) {
         return;
       }
-      if (isSpinRequestInFlightRef.current) return;
+      if (isSpinRequestInFlightRef.current) {
+        phaserEngineRef.current?.instantStop?.();
+        return;
+      }
 
       // SERVER-AUTHORITATIVE AUTH GATE: Spins always execute on the backend against an authenticated account
       if (!api.hasSession() || !currentUser) {
@@ -3175,6 +3175,16 @@ export default function App() {
       isSpinRequestInFlightRef.current = true;
       setStatusMessage('VERIFYING SPIN WITH SERVER LEDGER...');
 
+      // Zero dead-input window: press click, haptic, and reel pull-back start immediately.
+      // Authoritative symbols still arrive only from the server ledger.
+      audioManager.unlock();
+      audioManager.spin.onSpinPressed();
+      tactileImpact.onSpinStart();
+      experienceEventManager.emit('exp:spin_start', { currency: effectiveCurrency, bet: activeSpinBet });
+      isSpinningRef.current = true;
+      setIsSpinning(true);
+      phaserEngineRef.current?.beginPendingSpin?.(turboFlow);
+
       let spin;
       try {
         const res = await api.spin(
@@ -3192,6 +3202,10 @@ export default function App() {
         }
       } catch (err) {
         isSpinRequestInFlightRef.current = false;
+        isSpinningRef.current = false;
+        setIsSpinning(false);
+        phaserEngineRef.current?.abortPendingSpin?.();
+        audioManager.spin.stopAll();
         if (err instanceof ApiError) {
           if (err.code === 'INSUFFICIENT_FUNDS' || err.status === 402) {
             setAutoPlayCount(0);
@@ -3276,10 +3290,6 @@ export default function App() {
       setIsSpinning(true);
       setStatusMessage(THEME_COPY.spinningTicker);
       ambientMusicEngine.clearSuspense?.();
-      audioManager.unlock();
-      audioManager.spin.onSpinPressed();
-      tactileImpact.onSpinStart();
-      experienceEventManager.emit('exp:spin_start', { currency: currencyMode, bet: currentBet });
 
       // Occasional crisp spin-start martial flourish (only for awakened Stage 1+ guardians!)
       if (!turboFlow && Math.random() < 0.45) {
@@ -5487,6 +5497,10 @@ export default function App() {
                 selectedLines={selectedLines}
                 linesPreviewTrigger={linesPreviewTrigger}
                 isSplashActive={showSplash}
+              />
+              <PixiSpinFxOverlay
+                isSpinning={isSpinning}
+                winningCells={winningCells}
               />
 
               {/* 2026 Curved OLED Glass Overlay, Perimeter LEDs & 24K Micro-Filigree Corners */}
