@@ -6653,13 +6653,31 @@ export default function App() {
                     alt={guardianCfg.name}
                     className="guardian-showcase-media"
                     fallback={
-                      <img
-                        src={staticSrc}
-                        alt={guardianCfg.name}
-                        className="guardian-showcase-media"
-                        draggable={false}
-                      />
+                      guardianCfg.keyedBackground ? (
+                        <NeonKeyedImage
+                          src={staticSrc}
+                          alt={guardianCfg.name}
+                          className="guardian-showcase-media"
+                          threshold={26}
+                          feather={44}
+                        />
+                      ) : (
+                        <img
+                          src={staticSrc}
+                          alt={guardianCfg.name}
+                          className="guardian-showcase-media"
+                          draggable={false}
+                        />
+                      )
                     }
+                  />
+                ) : guardianCfg.keyedBackground ? (
+                  <NeonKeyedImage
+                    src={staticSrc}
+                    alt={guardianCfg.name}
+                    className="guardian-showcase-media is-stone"
+                    threshold={26}
+                    feather={44}
                   />
                 ) : (
                   <img

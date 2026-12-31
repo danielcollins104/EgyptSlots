@@ -2,9 +2,11 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import { installEgyptPerf } from './polish/egyptPerf.js';
+import { installVisualClarityPlugin } from './plugins/visualClarityPlugin.js';
 import { isChunkLoadError, triggerChunkRecoveryReload } from './utils/lazyWithRetry.js';
 import './polish/egyptPolish.css';
 import './styles/design-system.css';
+import './polish/visualClarity.css';
 
 function hidePrebootSplashOnError() {
   try {
@@ -143,6 +145,7 @@ class ErrorBoundary extends React.Component {
 }
 
 installEgyptPerf();
+installVisualClarityPlugin();
 
 // Auto-recover cleanly if a Vite preloaded/dynamic chunk fails (e.g. stale tab across a deploy)
 if (typeof window !== 'undefined') {

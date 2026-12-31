@@ -13,6 +13,7 @@ import {
   keyImageToCanvasAsync,
 } from '../plugins/smoothPerformancePlugin';
 import { tactileImpact } from '../plugins/tactileImpactPlugin';
+import { visualClarity } from '../plugins/visualClarityPlugin';
 import { getCachedImage } from '../services/assetPreloader';
 import { experienceEventManager } from '../experience/ExperienceEventManager';
 import { visualFeedbackEngine } from '../experience/VisualFeedbackEngine';
@@ -446,6 +447,8 @@ function create3DPopOutRoyalSprites(sym, size) {
   const nCtx = normalCan.getContext('2d');
   nCtx.drawImage(frameCan, 0, 0);
   nCtx.drawImage(artCan, 0, 0);
+  visualClarity.applySpecularSheen(normalCan, 0.16);
+  visualClarity.sharpenCanvasInPlace(normalCan);
 
   // 4. Pre-bake Glowing Win Frame & Glowing Win Pop-Out Artifact
   const winFrameCan = createBakedSprite(frameCan, size, size, '', sym.accentColor);
@@ -642,6 +645,8 @@ function create3DPopOutBonusSprites(sym, size, scarabNoFrameImg) {
   const nCtx = normalCan.getContext('2d');
   nCtx.drawImage(frameCan, 0, 0);
   nCtx.drawImage(artCan, 0, 0);
+  visualClarity.applySpecularSheen(normalCan, 0.18);
+  visualClarity.sharpenCanvasInPlace(normalCan);
 
   const winFrameCan = createBakedSprite(frameCan, size, size, '', '#fbbf24');
   const winArtCan = createBakedSprite(artCan, size, size, '', '#00e5ff');
@@ -696,6 +701,8 @@ function createBakedSprite(sourceImgOrCanvas, targetW, targetH, filterStr = '', 
     ctx.shadowBlur = 14;
   }
   ctx.drawImage(sourceImgOrCanvas, pad, pad, targetW, targetH);
+  visualClarity.applySpecularSheen(canvas, glowColor ? 0.14 : undefined);
+  visualClarity.sharpenCanvasInPlace(canvas);
   return canvas;
 }
 
@@ -767,6 +774,8 @@ function createBakedTallColumnSprite(bgImg, charImg, fireImg, isRightGuardian, b
   ctx.textBaseline = 'middle';
   ctx.fillText(bannerText || '1×3 EXPANDING WILD', cx, by + bh / 2);
 
+  visualClarity.applySpecularSheen(canvas, 0.14);
+  visualClarity.sharpenCanvasInPlace(canvas);
   return canvas;
 }
 
@@ -1098,15 +1107,15 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           const cy = r * ROW_H;
           const pad = 2;
 
-          // Tablet background (expanded to reduce space between tiles)
-          bCtx.fillStyle = 'rgba(3, 4, 10, 0.82)';
+          // Tablet background (deepened obsidian contrast so sharpened symbols pop)
+          bCtx.fillStyle = 'rgba(2, 3, 9, 0.88)';
           bCtx.beginPath();
           bCtx.roundRect(cx + pad, cy + pad, COL_W - pad * 2, ROW_H - pad * 2, 8);
           bCtx.fill();
 
-          // Beveled border
-          bCtx.strokeStyle = 'rgba(251, 191, 36, 0.18)';
-          bCtx.lineWidth = 1;
+          // Crisp gilded beveled border
+          bCtx.strokeStyle = 'rgba(255, 215, 96, 0.28)';
+          bCtx.lineWidth = 1.15;
           bCtx.stroke();
 
           // Inner carved hieroglyphic disc
@@ -1183,6 +1192,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           drawCabochonGem(pCtx, px, nodeY, 6, 6, '#0284c7', '#38bdf8');
         });
       }
+      visualClarity.sharpenCanvasInPlace(pillarCan, { strength: 0.36, threshold: 4 });
       sprites.reelDividerPillars = pillarCan;
 
       // Cylindrical drum roll-off shadows (top/bottom curvature into cabinet bezel) + subtle crown glass highlight

@@ -1,0 +1,313 @@
+/* ============================================================================
+   VISUAL CLARITY, SPECULAR HIGHLIGHT & POP LAYER
+   Powered by `src/plugins/visualClarityPlugin.js` & Modern Web Guidance
+   (layered depth shadows, oklab/oklch gradient interpolation with fallback,
+   WCAG high-contrast numerals, and Forced Colors Mode resilience).
+   ============================================================================ */
+
+:root {
+  --in-oklab: ;
+  --in-oklch: ;
+  --clarity-gold-rim: rgba(255, 236, 153, 0.72);
+  --clarity-gold-sheen: rgba(255, 248, 212, 0.34);
+  --clarity-cyan-rim: rgba(56, 229, 255, 0.68);
+  --clarity-emerald-rim: rgba(52, 211, 153, 0.72);
+  --clarity-obsidian-top: #1c1138;
+  --clarity-obsidian-bot: #090517;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+    --in-oklch: in oklch;
+  }
+}
+
+/* ---- 1. Atmospheric Depth Separation (Foreground Pops Off Temple BG) ---- */
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .neon-temple-bg {
+  filter: contrast(1.07) saturate(1.14) brightness(0.95);
+}
+
+html[data-visual-clarity="ultra"] .casino-app-root::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(
+    ellipse 78% 72% at 50% 48%,
+    rgba(255, 218, 102, 0.04) 0%,
+    rgba(6, 3, 16, 0.08) 62%,
+    rgba(3, 1, 10, 0.42) 100%
+  );
+}
+
+/* ---- 2. Topbar & Sovereign Currency Controls — Crisp Metallic Pop ------- */
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .dc-casino-topbar {
+  background: linear-gradient(
+    180deg var(--in-oklab),
+    rgba(24, 14, 48, 0.96) 0%,
+    rgba(10, 6, 24, 0.97) 100%
+  );
+  border-bottom: 1px solid rgba(255, 215, 90, 0.46);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 196, 0.16),
+    0 4px 18px rgba(2, 1, 10, 0.72),
+    0 1px 0 rgba(0, 229, 255, 0.14);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .dc-crest-badge {
+  box-shadow:
+    inset 0 1px 1px rgba(255, 252, 230, 0.75),
+    0 0 12px rgba(251, 191, 36, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.8);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .mode-switch-btn .mode-bal-val,
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .jackpot-tier-amount,
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .psd-stat-value {
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .mode-switch-btn.active {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 206, 0.42),
+    0 0 14px rgba(251, 191, 36, 0.46),
+    0 2px 8px rgba(0, 0, 0, 0.75) !important;
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .mode-switch-btn.sc-mode.active {
+  box-shadow:
+    inset 0 1px 0 rgba(167, 243, 208, 0.45),
+    0 0 15px rgba(16, 185, 129, 0.52),
+    0 2px 8px rgba(0, 0, 0, 0.75) !important;
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .landscape-quick-buy-btn,
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .dc-pay-btn.buy-gc-btn {
+  background: linear-gradient(
+    135deg var(--in-oklch),
+    #fff3b0 0%,
+    #fbbf24 38%,
+    #d97706 100%
+  ) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 240, 0.78),
+    inset 0 -1px 0 rgba(120, 53, 15, 0.55),
+    0 0 14px rgba(251, 191, 36, 0.55),
+    0 3px 10px rgba(0, 0, 0, 0.65) !important;
+}
+
+/* ---- 3. Progressive Jackpot Marquee — Faceted Jewel Contrast ------------ */
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .jackpot-marquee-bar {
+  border-color: rgba(255, 215, 96, 0.58);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 214, 0.24),
+    0 4px 16px rgba(0, 0, 0, 0.72),
+    0 0 18px rgba(251, 191, 36, 0.18);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .jackpot-tier-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.5);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .jackpot-tier-amount {
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.95),
+    0 0 10px rgba(255, 232, 140, 0.45);
+}
+
+/* ---- 4. Pharaoh Momentum Strip — Crisp Obsidian & Gold Bevel ------------ */
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .pharaoh-momentum-strip {
+  background: linear-gradient(
+    135deg var(--in-oklab),
+    rgba(22, 12, 46, 0.95) 0%,
+    rgba(11, 6, 26, 0.96) 100%
+  );
+  border-color: rgba(255, 216, 98, 0.52);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 200, 0.24),
+    0 6px 18px rgba(2, 1, 12, 0.62);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .pms-goal-btn.claimable {
+  box-shadow:
+    inset 0 1px 0 rgba(167, 243, 208, 0.36),
+    0 0 12px rgba(16, 185, 129, 0.3);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .pms-goal-cta {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 240, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+/* ---- 5. Main Slot Cabinet & 5x3 Reel Viewport — Centerpiece Pop --------- */
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .reel-cabinet-stage-slot > .reel-cabinet-box {
+  border-color: #ffe066;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 224, 0.42),
+    inset 0 0 18px rgba(255, 215, 0, 0.24),
+    0 0 0 1px rgba(255, 232, 130, 0.38),
+    0 0 28px rgba(0, 229, 255, 0.38),
+    0 12px 38px rgba(0, 0, 0, 0.92),
+    0 4px 14px rgba(0, 0, 0, 0.85);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .reel-cabinet-box .reel-window-viewport {
+  border-color: rgba(255, 222, 102, 0.72);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 246, 200, 0.24),
+    inset 0 0 24px rgba(0, 229, 255, 0.26),
+    0 0 14px rgba(251, 191, 36, 0.24);
+}
+
+/* Studio clarity grade on the 5x3 reel canvas (GPU composited, ultra crisp!) */
+html[data-visual-clarity="ultra"] .reel-window-viewport canvas {
+  filter: contrast(1.05) saturate(1.09) brightness(1.03);
+}
+
+html[data-visual-clarity="balanced"] .reel-window-viewport canvas {
+  filter: contrast(1.04) saturate(1.07) brightness(1.02);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .cabinet-dc-neon-logo {
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.92))
+    drop-shadow(0 0 12px rgba(255, 215, 64, 0.52))
+    contrast(1.08)
+    saturate(1.12);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .cabinet-arch-engraving {
+  border-color: rgba(255, 222, 110, 0.52);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 212, 0.26),
+    0 2px 8px rgba(0, 0, 0, 0.75);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+}
+
+/* ---- 6. Spin Orb & Control Deck — Tactile Jewel Highlights -------------- */
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .psd-spin-button {
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.85))
+    drop-shadow(0 0 14px rgba(52, 211, 153, 0.62))
+    contrast(1.07)
+    saturate(1.12);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .psd-spin-button:hover {
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.9))
+    drop-shadow(0 0 20px rgba(110, 231, 183, 0.82))
+    brightness(1.06)
+    contrast(1.08)
+    saturate(1.16);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .psd-auto-btn,
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .psd-max-btn,
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .mobile-dock-spin-btn {
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.82)) contrast(1.06) saturate(1.1);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .psd-stat-label {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .psd-stat-value {
+  text-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.95),
+    0 0 10px rgba(255, 224, 120, 0.32);
+}
+
+/* ---- 7. Guardians (Anubis & Bastet), Plaques & Portrait Companion Pills - */
+html[data-visual-clarity="ultra"] .anubis-guardian-column .guardian-body-img:not(.is-loading):not(.is-standby-slot) {
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.92))
+    drop-shadow(0 0 16px rgba(0, 240, 255, 0.48))
+    contrast(1.07)
+    saturate(1.12);
+}
+
+html[data-visual-clarity="ultra"] .anubis-guardian-column.right-col .guardian-body-img:not(.is-loading):not(.is-standby-slot) {
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.92))
+    drop-shadow(0 0 16px rgba(251, 191, 36, 0.52))
+    contrast(1.07)
+    saturate(1.14);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .guardian-pedestal-plaque {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 204, 0.28),
+    0 4px 14px rgba(0, 0, 0, 0.85),
+    0 0 12px rgba(251, 191, 36, 0.24);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .mpg-companion-pill {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 4px 14px rgba(0, 0, 0, 0.78),
+    0 0 12px rgba(56, 189, 248, 0.28);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .mpg-companion-pill.mpg-bastet {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 214, 0.26),
+    0 4px 14px rgba(0, 0, 0, 0.78),
+    0 0 12px rgba(251, 191, 36, 0.3);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .mpg-avatar-img {
+  filter: contrast(1.08) saturate(1.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 0 8px rgba(253, 224, 71, 0.38);
+}
+
+/* ---- 8. Guardian Showcase & Modals — Studio Rim Highlight --------------- */
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .guardian-showcase-card,
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .paytable-modal,
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .store-modal-card,
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .bonus-modal-content,
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .streak-modal-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 214, 0.32),
+    0 20px 56px rgba(0, 0, 0, 0.9),
+    0 0 32px rgba(251, 191, 36, 0.22);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .guardian-showcase-media:not(.is-stone) {
+  filter: drop-shadow(0 12px 26px rgba(0, 0, 0, 0.92))
+    drop-shadow(0 0 22px rgba(0, 240, 255, 0.58))
+    contrast(1.07)
+    saturate(1.13);
+}
+
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .guardian-showcase-overlay.is-bastet .guardian-showcase-media:not(.is-stone) {
+  filter: drop-shadow(0 12px 26px rgba(0, 0, 0, 0.92))
+    drop-shadow(0 0 22px rgba(251, 191, 36, 0.62))
+    contrast(1.07)
+    saturate(1.15);
+}
+
+/* ---- 9. Lite Tier & Forced-Colors Accessibility Safeguards -------------- */
+html[data-perf-tier="lite"] .reel-window-viewport canvas,
+html[data-perf-tier="lite"] .cabinet-dc-neon-logo,
+html[data-perf-tier="lite"] .psd-spin-button {
+  filter: none !important;
+}
+
+@media (forced-colors: active) {
+  .dc-casino-topbar,
+  .jackpot-marquee-bar,
+  .pharaoh-momentum-strip,
+  .reel-cabinet-box,
+  .reel-window-viewport,
+  .guardian-pedestal-plaque,
+  .mpg-companion-pill,
+  .guardian-showcase-card {
+    border: 2px solid CanvasText !important;
+    box-shadow: none !important;
+    filter: none !important;
+  }
+}
