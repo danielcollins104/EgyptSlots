@@ -103,6 +103,8 @@ import { useStreakCalendar } from './retention/useStreakCalendar';
 import { classifySpinOutcome, formatNetOutcomeLabel } from './retention/netWinClassifier';
 import { useGamepadControls } from './hooks/useGamepadControls';
 import PhaserReelEngine from './engine/PhaserReelEngine';
+import PixiSpinFxOverlay from './engine/PixiSpinFxOverlay';
+import { honestNoWinStatus } from './engine/spinLifecycle';
 import { assetPreloader } from './services/assetPreloader';
 import { smoothPerformance } from './plugins/smoothPerformancePlugin';
 import {
@@ -2464,7 +2466,6 @@ export default function App() {
     const meterTriggeredBonus = Boolean(s.meterTriggered);
     const spinBet = Number(s.bet ?? pending.spinBet ?? 0);
     const lineBet = Number(s.lineBet ?? pending.lineBet ?? 0);
-    const nearMiss = s.nearMiss || null;
     const cascade = s.cascade || null;
     const bonusTrigger = s.bonusTrigger || null;
     const serverBalance = s.balance || null;
@@ -2845,11 +2846,7 @@ export default function App() {
         bonusTriggered: Boolean(bonusTrigger),
       });
       if (!hasConfirmedJackpot) {
-        if (nearMiss?.isNearMiss) {
-          setStatusMessage(`CLOSE REVEAL • ${nearMiss.description}`);
-        } else {
-          setStatusMessage(`${CASINO_BRAND.casinoFullTitle} • ${CASINO_BRAND.edition}`);
-        }
+        setStatusMessage(honestNoWinStatus());
       }
     }
 
@@ -3449,7 +3446,11 @@ export default function App() {
         if (spinRequestStartedAtRef.current > 0 && Date.now() - spinRequestStartedAtRef.current > 18000) {
           isSpinRequestInFlightRef.current = false;
           spinRequestStartedAtRef.current = 0;
+          isSpinningRef.current = false;
+          setIsSpinning(false);
+          phaserEngineRef.current?.abortPendingSpin?.();
         } else {
+          phaserEngineRef.current?.instantStop?.();
           return;
         }
       }
@@ -3573,6 +3574,16 @@ export default function App() {
       spinRequestStartedAtRef.current = Date.now();
       setStatusMessage('VERIFYING SPIN WITH SERVER LEDGER...');
 
+      // Zero dead-input window: press click, haptic, and reel pull-back start immediately.
+      // Authoritative symbols still arrive only from the server ledger.
+      audioManager.unlock();
+      audioManager.spin.onSpinPressed();
+      tactileImpact.onSpinStart();
+      experienceEventManager.emit('exp:spin_start', { currency: effectiveCurrency, bet: activeSpinBet });
+      isSpinningRef.current = true;
+      setIsSpinning(true);
+      phaserEngineRef.current?.beginPendingSpin?.(turboFlow);
+
       let spin;
       try {
         const res = await api.spin(
@@ -3591,6 +3602,10 @@ export default function App() {
       } catch (err) {
         isSpinRequestInFlightRef.current = false;
         spinRequestStartedAtRef.current = 0;
+        isSpinningRef.current = false;
+        setIsSpinning(false);
+        phaserEngineRef.current?.abortPendingSpin?.();
+        audioManager.spin.stopAll();
         if (err instanceof ApiError) {
           if (err.code === 'INSUFFICIENT_FUNDS' || err.status === 402) {
             setAutoPlayCount(0);
@@ -3692,13 +3707,9 @@ export default function App() {
       setIsSpinning(true);
       setStatusMessage(THEME_COPY.spinningTicker);
       setSpinAlertToast(null);
-      try {
-        ambientMusicEngine.clearSuspense?.();
-        audioManager.unlock();
-        audioManager.spin.onSpinPressed();
-        tactileImpact.onSpinStart();
-        experienceEventManager.emit('exp:spin_start', { currency: currencyMode, bet: currentBet });
+      ambientMusicEngine.clearSuspense?.();
 
+      try {
         // Occasional crisp spin-start martial flourish (only for awakened Stage 1+ guardians!)
         if (!turboFlow && Math.random() < 0.45) {
           const spinSide = spinAcroTurnRef.current;
@@ -6149,6 +6160,10 @@ export default function App() {
                 selectedLines={selectedLines}
                 linesPreviewTrigger={linesPreviewTrigger}
                 isSplashActive={showSplash}
+              />
+              <PixiSpinFxOverlay
+                isSpinning={isSpinning}
+                winningCells={winningCells}
               />
 
               {/* 2026 Curved OLED Glass Overlay, Perimeter LEDs & 24K Micro-Filigree Corners */}

@@ -51,12 +51,12 @@ export function installEgyptPerf() {
     }).observe(document.body, { childList: true, subtree: true });
   }
 
-  // 2. Cap devicePixelRatio for the reel canvas at 2 — beyond 2x (retina 3x
-  //    phones, 4K laptops at 200% zoom) the pixel cost dwarfs the visual gain.
+  // 2. Cap devicePixelRatio at 3 so 4x/5x outliers cannot explode canvas memory,
+  //    while 2x/3x phones and Retina desktops keep a native-sharp backing store.
   try {
     const dpr = window.devicePixelRatio || 1;
-    if (dpr > 2) {
-      Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
+    if (dpr > 3) {
+      Object.defineProperty(window, 'devicePixelRatio', { value: 3, configurable: true });
     }
   } catch { /* never break rendering over a DPR tweak */ }
 

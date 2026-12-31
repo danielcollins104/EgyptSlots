@@ -17,6 +17,8 @@ import { visualClarity } from '../plugins/visualClarityPlugin';
 import { getCachedImage } from '../services/assetPreloader';
 import { experienceEventManager } from '../experience/ExperienceEventManager';
 import { visualFeedbackEngine } from '../experience/VisualFeedbackEngine';
+import { playerPreferenceManager } from '../experience/PlayerPreferenceManager';
+import { applyReducedMotionSpinCurve } from './spinLifecycle';
 
 // Native internal resolution (exact 5:3 aspect ratio matching 1315x789 PSD reel_net)
 const GAME_W = 850;
@@ -35,17 +37,14 @@ const COLUMN_STRIPS = REEL_STRIPS.map((stripIds) =>
 );
 
 /**
- * Returns the target HiDPI / Retina backing-store scale factor capped by performance tier:
- * - high (Retina MacBooks, 4K desktops, iPads, modern phones): up to 2x native pixels
- * - balanced (mid-tier laptops/Chromebooks): up to 1.5x
- * - lite (low-end mobile/thermal constrained): 1x
+ * Returns the target HiDPI / Retina backing-store scale factor.
+ * Sharpness follows the display's devicePixelRatio, capped by the active
+ * performance profile so 2x/3x phones and Retina desktops stay crisp.
  */
 function getCanvasDpr() {
-  const tier = smoothPerformance.getTier();
   const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-  if (tier === 'high') return Math.min(2, Math.max(1, rawDpr));
-  if (tier === 'balanced') return Math.min(1.5, Math.max(1, rawDpr));
-  return 1;
+  const cap = smoothPerformance.getProfile()?.maxCanvasDpr || 2;
+  return Math.min(cap, Math.max(1, rawDpr));
 }
 
 /**
@@ -714,10 +713,16 @@ function createBakedTallColumnSprite(bgImg, charImg, fireImg, isRightGuardian, b
   // Allow canvas width to accommodate full natural guardian shoulder/staff/aura width
   const spriteW = Math.round(COL_W * 1.55);
   const spriteH = GAME_H;
+  const dpr = getCanvasDpr();
   const canvas = document.createElement('canvas');
-  canvas.width = spriteW;
-  canvas.height = spriteH;
+  canvas.width = Math.round(spriteW * dpr);
+  canvas.height = Math.round(spriteH * dpr);
+  canvas.__lw = spriteW;
+  canvas.__lh = spriteH;
   const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   const cx = spriteW / 2;
   const cy = spriteH / 2;
 
@@ -838,6 +843,12 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     },
     startSpin: (targetGrid, targetExpanded, isTurbo = false, spinMeta = null) => {
       engineRef.current?.startSpin?.(targetGrid, targetExpanded, isTurbo, spinMeta);
+    },
+    beginPendingSpin: (isTurbo = false) => {
+      engineRef.current?.beginPendingSpin?.(isTurbo);
+    },
+    abortPendingSpin: () => {
+      engineRef.current?.abortPendingSpin?.();
     },
     triggerTileCascade: (cellsToExplode, newGrid, rowDropFromByCol, onCascadeComplete) => {
       engineRef.current?.triggerTileCascade?.(
@@ -1022,7 +1033,15 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     });
 
     const particles = [];
+    const particlePool = [];
     const illuminatedTiles = [];
+    const pendingSpin = {
+      active: false,
+      slamQueued: false,
+      startedAt: 0,
+      originalGrid: null,
+      originalExpanded: null,
+    };
     let plannedRareCellsByCol = [null, null, null, null, null];
     let totalPlannedRareCount = 0;
     let activeCascade = null;
@@ -1052,6 +1071,14 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       activeAnticipation.reason = null;
     };
 
+    const acquireParticle = () => particlePool.pop() || {
+      x: 0, y: 0, vx: 0, vy: 0, radius: 3, alpha: 1, color: '#ffd700', decay: 1.4,
+    };
+    const releaseParticle = (p) => {
+      if (!p) return;
+      if (particlePool.length < 96) particlePool.push(p);
+    };
+
     const spawnParticles = (x, y, count = 18, colorHex = '#ffd700') => {
       const mult = visualFeedbackEngine.getParticleMultiplier();
       const scaledCount = Math.round(count * mult);
@@ -1064,16 +1091,16 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         if (particles.length >= hardPoolCap) break;
         const angle = Math.random() * Math.PI * 2;
         const speed = 90 + Math.random() * 230;
-        particles.push({
-          x,
-          y,
-          vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - 30,
-          radius: 3 + Math.random() * 4.5,
-          alpha: 1,
-          color: palette[i % palette.length],
-          decay: 1.35 + Math.random() * 0.8,
-        });
+        const p = acquireParticle();
+        p.x = x;
+        p.y = y;
+        p.vx = Math.cos(angle) * speed;
+        p.vy = Math.sin(angle) * speed - 30;
+        p.radius = 3 + Math.random() * 4.5;
+        p.alpha = 1;
+        p.color = palette[i % palette.length];
+        p.decay = 1.35 + Math.random() * 0.8;
+        particles.push(p);
       }
     };
 
@@ -1450,8 +1477,9 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         if (isDisposed) return;
 
         const isLiteBake = smoothPerformance.getTier() === 'lite';
-        const fxMaxDim = isLiteBake ? 170 : 260;
-        const tallMaxDim = isLiteBake ? 260 : 400;
+        const bakeDpr = getCanvasDpr();
+        const fxMaxDim = Math.round((isLiteBake ? 256 : 384) * bakeDpr);
+        const tallMaxDim = Math.round((isLiteBake ? 400 : 640) * bakeDpr);
 
         const leftNeedsKey =
           GUARDIANS.left.keyedBackground && !/\.png(\?|$)/i.test(GUARDIANS.left.tallColumnImage || '');
@@ -1827,32 +1855,9 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       }
     };
 
-    // Spin Controller with Turbo Flow Mode & Strictly Causal Anticipation Director
-    const startSpin = (targetGrid, targetExpanded, isTurbo = false, spinMeta = null) => {
-      isDirty = true;
-      lastTime = performance.now();
-      linesPreviewRef.current.bornAt = 0;
-      illuminatedTiles.length = 0;
-      soundEngine.stopAnticipationRiser({ resolve: 'abort' });
-      audioManager.spin.onSpinInitiated({ isTurbo });
-      clearActiveAnticipation();
-      activeAnticipation.currentBreathScale = 1.0;
-      anticipationDirector.beginSpin({
-        isTurbo,
-        activeLinesCount: linesPreviewRef.current.selectedLines || 15,
-        metaContext: spinMeta || {},
-      });
-      if (activeCascade) {
-        activeCascade.tweens?.forEach((t) => t.kill());
-        activeCascade.timers?.forEach((id) => clearTimeout(id));
-        activeCascade = null;
-      }
+    const planRareIllumination = (targetGrid) => {
       plannedRareCellsByCol = [null, null, null, null, null];
       totalPlannedRareCount = 0;
-
-      // Identify Rare Illumination Trigger Cells across the 5 columns:
-      // Priority 1: Bonus Scatters (2+ scatters build intense suspense for the 3rd scatter!)
-      // Priority 2: 2+ Sacred Guardian Awakener Relics (bastet_lotus / anubis_scepter)
       const scatterCols = [];
       const awakenerCols = [];
 
@@ -1881,6 +1886,114 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         plannedRareCellsByCol[item.col] = item;
       });
       totalPlannedRareCount = chosenRareList.length;
+    };
+
+    const applyReelLaunchTiming = (reel, c, isTurbo, hasSpecialSlam) => {
+      const reducedMotion = playerPreferenceManager.isReducedMotion();
+      const curve = applyReducedMotionSpinCurve({
+        delayDur: isTurbo ? c * 0.015 : c * 0.032,
+        windupDur: isTurbo ? 0.035 : 0.065,
+        pullbackPx: isTurbo ? 6 : 11,
+        accelDur: isTurbo ? 0.055 : 0.095,
+        cruiseVel: isTurbo ? 4100 : 3150,
+        overshootPx: hasSpecialSlam ? (isTurbo ? 14 : 22) : (isTurbo ? 7 : 12),
+        settleDur: hasSpecialSlam ? (isTurbo ? 0.11 : 0.16) : (isTurbo ? 0.08 : 0.11),
+      }, reducedMotion);
+
+      reel.delayDur = curve.delayDur;
+      reel.windupDur = curve.windupDur;
+      reel.pullbackPx = curve.pullbackPx;
+      reel.accelDur = curve.accelDur;
+      reel.cruiseVel = curve.cruiseVel;
+      reel.overshootPx = curve.overshootPx;
+      reel.settleDur = curve.settleDur;
+      reel.suspensePeakVel = reel.cruiseVel;
+      reel.decelSymbols = 3;
+      reel.brakePow = isTurbo ? 1.25 : (hasSpecialSlam ? 1.28 : 1.32);
+      reel.suspenseDur = 0;
+    };
+
+    const assignAuthoritativeTargets = (reel, c, targetGrid, targetExpanded) => {
+      const targetCol = targetGrid[c] || [randomSymbol(), randomSymbol(), randomSymbol()];
+      const plannedRare = plannedRareCellsByCol[c];
+      const willExpand = Boolean(targetExpanded?.[c]);
+      const hasSpecialSlam =
+        Boolean(plannedRare) ||
+        willExpand ||
+        targetCol.some((s) => s?.isBonus || s?.isGuardianAwakener || s?.isExpanding);
+      const hasSpecial = hasSpecialSlam || targetCol.some((s) => s?.isWild);
+
+      reel.targetSymbols = targetCol;
+      reel.willExpand = willExpand;
+      reel.hasSpecialSlam = hasSpecialSlam;
+      reel.hasSpecial = hasSpecial;
+      reel.holdUntilCommit = false;
+      return { targetCol, hasSpecialSlam };
+    };
+
+    // Immediate presentation spin used while the server ledger is still verifying.
+    // Visual cycling only — authoritative symbols are applied later by startSpin().
+    const beginPendingSpin = (isTurbo = false) => {
+      pendingSpin.active = true;
+      pendingSpin.slamQueued = false;
+      pendingSpin.startedAt = performance.now();
+      pendingSpin.originalGrid = reels.map((reel) => [reel.strip[4], reel.strip[5], reel.strip[6]]);
+      pendingSpin.originalExpanded = reels.map((reel) => Boolean(reel.expandedVisible));
+      startSpin(pendingSpin.originalGrid, pendingSpin.originalExpanded, isTurbo, null, { holdUntilCommit: true });
+    };
+
+    const abortPendingSpin = () => {
+      if (!pendingSpin.active) return;
+      pendingSpin.active = false;
+      pendingSpin.slamQueued = false;
+      audioManager.spin.stopAll();
+      soundEngine.stopAnticipationRiser({ resolve: 'abort' });
+      ambientMusicEngine.clearSuspense?.();
+      clearActiveAnticipation();
+      reels.forEach((reel, c) => {
+        reel.tweens.forEach((t) => t.kill());
+        reel.tweens = [];
+        reel.holdUntilCommit = false;
+        reel.state = 'IDLE';
+        reel.velocity = 0;
+        reel.phaseTime = 0;
+        reel.didNotifyStop = true;
+        const restoreCol = pendingSpin.originalGrid?.[c] || [reel.strip[4], reel.strip[5], reel.strip[6]];
+        syncRestingTape(reel, restoreCol);
+        reel.expandedVisible = Boolean(pendingSpin.originalExpanded?.[c]);
+        reel.tallAlpha = reel.expandedVisible ? 1 : 0;
+      });
+      pendingSpin.originalGrid = null;
+      pendingSpin.originalExpanded = null;
+      isDirty = true;
+    };
+
+    // Spin Controller with Turbo Flow Mode & Strictly Causal Anticipation Director
+    const startSpin = (targetGrid, targetExpanded, isTurbo = false, spinMeta = null, opts = {}) => {
+      const holdUntilCommit = Boolean(opts.holdUntilCommit);
+      const committingPending = pendingSpin.active && !holdUntilCommit;
+      isDirty = true;
+      lastTime = performance.now();
+      linesPreviewRef.current.bornAt = 0;
+      illuminatedTiles.length = 0;
+      soundEngine.stopAnticipationRiser({ resolve: 'abort' });
+      if (!committingPending) {
+        audioManager.spin.onSpinInitiated({ isTurbo });
+      }
+      clearActiveAnticipation();
+      activeAnticipation.currentBreathScale = 1.0;
+      anticipationDirector.beginSpin({
+        isTurbo,
+        activeLinesCount: linesPreviewRef.current.selectedLines || 15,
+        metaContext: spinMeta || {},
+      });
+      if (activeCascade) {
+        activeCascade.tweens?.forEach((t) => t.kill());
+        activeCascade.timers?.forEach((id) => clearTimeout(id));
+        activeCascade = null;
+      }
+
+      planRareIllumination(targetGrid);
 
       reels.forEach((reel) => {
         reel.tweens.forEach((t) => t.kill());
@@ -1888,76 +2001,82 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       });
 
       let prevPlannedStopSec = 0;
+      const elapsedPendingSec = committingPending
+        ? Math.max(0, (performance.now() - pendingSpin.startedAt) / 1000)
+        : 0;
 
       reels.forEach((reel, c) => {
-        // If a previous spin was still in motion, lock its current symbols cleanly at pos = 0 first
-        if (reel.state !== 'IDLE' || reel.pos !== 0) {
+        if (!committingPending && (reel.state !== 'IDLE' || reel.pos !== 0)) {
           syncRestingTape(reel, [reel.strip[4], reel.strip[5], reel.strip[6]]);
         }
 
-        const targetCol = targetGrid[c] || [randomSymbol(), randomSymbol(), randomSymbol()];
-        const plannedRare = plannedRareCellsByCol[c];
-        const willExpand = Boolean(targetExpanded[c]);
-        const hasSpecialSlam =
-          Boolean(plannedRare) ||
-          willExpand ||
-          targetCol.some((s) => s?.isBonus || s?.isGuardianAwakener || s?.isExpanding);
-        const hasSpecial = hasSpecialSlam || targetCol.some((s) => s?.isWild);
-
-        reel.targetSymbols = targetCol;
-        reel.willExpand = willExpand;
-        reel.expandedVisible = false;
-        reel.tallAlpha = 0;
-        reel.velocity = 0;
+        const { hasSpecialSlam } = assignAuthoritativeTargets(reel, c, targetGrid, targetExpanded);
+        reel.expandedVisible = committingPending ? reel.expandedVisible : false;
+        reel.tallAlpha = committingPending ? reel.tallAlpha : 0;
         reel.slamCell = null;
         reel.isTurbo = isTurbo;
-        reel.hasSpecialSlam = hasSpecialSlam;
-        reel.hasSpecial = hasSpecial;
         reel.didNotifyStop = false;
         reel.suspenseTickStep = 0;
         reel.suspenseRiserPlayed = false;
-        // Strictly causal: anticipation starts FALSE and is armed dynamically ONLY after left columns land!
         reel.anticipation = false;
+        reel.holdUntilCommit = holdUntilCommit;
 
-        // Light, airy, effortless Vegas drum timing:
-        // - Fast, nimble launch (65ms pullback + 95ms ramp) with brisk 3150 px/s cruise (~18.5 sym/s)
-        // - Generous multi-revolution spin (~1.03s..1.96s across reels 1..5, crisp ~230ms left-to-right stop wave)
-        // - Crisp ~0.25s landing deceleration + light 12px mechanical cushion (zero heavy/sluggish drag!)
-        reel.delayDur = isTurbo ? c * 0.015 : c * 0.032;
-        reel.windupDur = isTurbo ? 0.035 : 0.065;
-        reel.pullbackPx = isTurbo ? 6 : 11;
-        reel.accelDur = isTurbo ? 0.055 : 0.095;
-        reel.cruiseVel = isTurbo ? 4100 : 3150;
-        reel.overshootPx = hasSpecialSlam ? (isTurbo ? 14 : 22) : (isTurbo ? 7 : 12);
-        reel.settleDur = hasSpecialSlam ? (isTurbo ? 0.11 : 0.16) : (isTurbo ? 0.08 : 0.11);
-
-        reel.suspensePeakVel = reel.cruiseVel;
-        reel.decelSymbols = 3;
-        reel.brakePow = isTurbo ? 1.25 : (hasSpecialSlam ? 1.28 : 1.32);
-        reel.suspenseDur = 0;
+        applyReelLaunchTiming(reel, c, isTurbo, hasSpecialSlam);
 
         const baseCruiseDur = isTurbo ? 0.22 + c * 0.065 : 0.62 + c * 0.20;
         const estBrakeDur =
           (reel.brakePow * ((reel.decelSymbols + 0.5) * ROW_H + reel.overshootPx)) /
           Math.max(800, reel.cruiseVel);
 
-        // Guarantee strict left-to-right stop ordering across columns
         const minImpactSec =
           c === 0 ? 0 : prevPlannedStopSec + (isTurbo ? 0.08 : 0.21);
         const baseImpactSec =
           reel.delayDur + reel.windupDur + reel.accelDur + baseCruiseDur + estBrakeDur;
         const extraToKeepOrder = Math.max(0, minImpactSec - baseImpactSec);
 
-        reel.cruiseDur = baseCruiseDur + extraToKeepOrder;
-        prevPlannedStopSec = baseImpactSec + extraToKeepOrder;
+        if (holdUntilCommit) {
+          reel.cruiseDur = 45;
+        } else if (committingPending) {
+          const remaining = Math.max(0.05, (isTurbo ? 0.08 : 0.18) + c * (isTurbo ? 0.07 : 0.20));
+          reel.cruiseDur = (reel.state === 'CRUISE' || reel.state === 'ACCEL' || reel.state === 'SUSPENSE_CRUISE')
+            ? reel.phaseTime + remaining
+            : Math.max(baseCruiseDur + extraToKeepOrder, remaining);
+        } else {
+          reel.cruiseDur = baseCruiseDur + extraToKeepOrder;
+        }
+        prevPlannedStopSec = committingPending
+          ? elapsedPendingSec + (reel.cruiseDur - (reel.phaseTime || 0)) + estBrakeDur
+          : baseImpactSec + extraToKeepOrder;
 
-        reel.phaseTime = 0;
-        reel.state = reel.delayDur > 0 ? 'DELAY' : 'WINDUP';
+        if (!committingPending) {
+          reel.velocity = 0;
+          reel.phaseTime = 0;
+          reel.state = reel.delayDur > 0 ? 'DELAY' : 'WINDUP';
+        } else if (reel.state === 'IDLE') {
+          reel.velocity = reel.cruiseVel;
+          reel.state = 'CRUISE';
+          reel.phaseTime = 0;
+        }
       });
+
+      if (committingPending) {
+        const slamQueued = pendingSpin.slamQueued;
+        pendingSpin.active = false;
+        pendingSpin.slamQueued = false;
+        pendingSpin.originalGrid = null;
+        pendingSpin.originalExpanded = null;
+        if (slamQueued) {
+          instantStop();
+        }
+      }
     };
 
     // Instant Slam Stop: immediately stops all spinning reels with zero delay
     const instantStop = () => {
+      if (pendingSpin.active) {
+        pendingSpin.slamQueued = true;
+        return true;
+      }
       const isAnySpinning = reels.some((r) => r.state !== 'IDLE');
       if (!isAnySpinning) return false;
       anticipationDirector.onSlamStop();
@@ -2355,7 +2474,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           } else if (reel.state === 'CRUISE') {
             reel.velocity = reel.cruiseVel;
             reel.pos += reel.velocity * dt;
-            if (reel.phaseTime >= reel.cruiseDur) {
+            if (!reel.holdUntilCommit && reel.phaseTime >= reel.cruiseDur) {
               if (reel.anticipation && reel.suspenseDur > 0) {
                 const carry = reel.phaseTime - reel.cruiseDur;
                 reel.state = 'SUSPENSE_CRUISE';
@@ -2466,7 +2585,9 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
             ctx.translate(reel.centerX, GAME_H / 2);
             ctx.scale(reel.tallScaleX, reel.tallScaleY);
             ctx.globalAlpha = reel.tallAlpha;
-            ctx.drawImage(tallSprite, -tallSprite.width / 2, -tallSprite.height / 2);
+            const tallW = tallSprite.__lw || tallSprite.width;
+            const tallH = tallSprite.__lh || tallSprite.height;
+            ctx.drawImage(tallSprite, -tallW / 2, -tallH / 2, tallW, tallH);
             ctx.restore();
           }
         } else {
@@ -3151,6 +3272,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           if (p.alpha <= 0) {
             particles[i] = particles[particles.length - 1];
             particles.pop();
+            releaseParticle(p);
             continue;
           }
         }
@@ -3186,6 +3308,8 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     gsap.ticker.add(tick);
     engineRef.current = {
       startSpin,
+      beginPendingSpin,
+      abortPendingSpin,
       instantStop,
       isSpinning: () => reels.some((r) => r.state !== 'IDLE'),
       markDirty,

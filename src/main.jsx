@@ -4,8 +4,9 @@ import App from './App.jsx';
 import { installEgyptPerf } from './polish/egyptPerf.js';
 import { installVisualClarityPlugin } from './plugins/visualClarityPlugin.js';
 import { isChunkLoadError, triggerChunkRecoveryReload } from './utils/lazyWithRetry.js';
-import './polish/egyptPolish.css';
 import './styles/design-system.css';
+// Load last so spin-lifecycle and sharpness polish win over App.css compact clamps.
+import './polish/egyptPolish.css';
 import './polish/visualClarity.css';
 
 function hidePrebootSplashOnError() {

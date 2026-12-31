@@ -4,9 +4,11 @@
 // Context-sensitive tactile language scaled by user preference
 // ('off' | 'subtle' | 'balanced' | 'strong') with per-cue cooldowns and
 // strict honesty: partial returns (LDWs) never trigger celebratory vibrations.
+// Native iOS / Android pulses route through @capacitor/haptics via tactileImpact.
 // ============================================================================
 
 import { playerPreferenceManager } from './PlayerPreferenceManager.js';
+import { tactileImpact } from '../plugins/tactileImpactPlugin.js';
 
 const INTENSITY_SCALE = Object.freeze({
   off: 0,
@@ -47,6 +49,14 @@ class HapticFeedbackEngine {
     this.lastCueMs.set(cueId, now);
 
     const scaled = basePattern.map((ms) => Math.max(5, Math.round(ms * scale)));
+
+    try {
+      if (tactileImpact?.triggerPattern) {
+        return Boolean(tactileImpact.triggerPattern(scaled));
+      }
+    } catch {
+      // Fall through to web vibrate
+    }
 
     try {
       if (
