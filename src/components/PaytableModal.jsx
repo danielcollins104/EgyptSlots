@@ -20,6 +20,14 @@ function loadClientSeed() {
   }
 }
 
+const VALID_PAYTABLE_TABS = new Set(['symbols', 'paylines', 'psd', 'jackpots', 'fairness']);
+function normalizePaytableTab(raw) {
+  const t = String(raw || '').trim().toLowerCase();
+  if (VALID_PAYTABLE_TABS.has(t)) return t;
+  // 'bonuses' guide is featured at the top of the 'symbols' tab
+  return 'symbols';
+}
+
 export default function PaytableModal({
   isOpen,
   onClose,
@@ -29,7 +37,7 @@ export default function PaytableModal({
   livePools = null,
   initialTab = 'symbols',
 }) {
-  const [tab, setTab] = useState(initialTab);
+  const [tab, setTab] = useState(() => normalizePaytableTab(initialTab));
   const [jackpotHistory, setJackpotHistory] = useState({ announcements: [], myWins: [] });
   const [pfState, setPfState] = useState({
     serverSeedHash: 'Sign in to view your committed server seed SHA-256 hash',
@@ -47,7 +55,7 @@ export default function PaytableModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    setTab(initialTab || 'symbols');
+    setTab(normalizePaytableTab(initialTab));
     const cSeed = loadClientSeed();
     setClientSeedInput(cSeed);
     setSeedFeedback('');

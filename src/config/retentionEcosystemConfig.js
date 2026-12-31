@@ -467,14 +467,14 @@ export const DEFAULT_EVENTS_SEED = [
   {
     id: 'evt_seasonal_dynasty_festival',
     type: 'seasonal',
-    title: 'Season I: Rolling with the Dough Festival',
+    title: 'Season I: Pharaoh’s Dynasty Festival',
     subtitle: 'Multi-week seasonal showcase with free & cosmetic milestones',
     description: 'Earn Festival Points via spins, achievements, and Relic discoveries across the entire season at your own pace.',
     themeId: 'theme_amethyst_velvet',
     status: 'active',
     communityGoal: 0,
     config: {
-      seasonKey: 'S1_ROLLING_DYNASTY',
+      seasonKey: 'S1_PHARAOH_DYNASTY',
       milestones: [
         { id: 's1', label: 'Festival Arrival', target: 100, rewardGc: 800, rewardXp: 120, rewardShards: 25 },
         { id: 's2', label: 'Golden Caravan', target: 500, rewardGc: 2000, rewardXp: 300, rewardShards: 60 },
@@ -539,8 +539,8 @@ export const DEFAULT_PROMO_CAMPAIGNS = [
     active: 1,
   },
   {
-    code: 'ROLLINGDOUGH',
-    title: 'Rolling with the Dough Launch Pack',
+    code: 'EGYPTSLOTS',
+    title: 'Egypt Slots Launch Pack',
     description: 'Celebratory Gold Coins + Emerald Nile Oasis preview bonus. Transparent 1× per account.',
     gcAmount: 2500,
     scCents: 0,
@@ -671,7 +671,7 @@ export const ONBOARDING_MODULES = [
     id: 'welcome',
     step: 1,
     icon: '🏛️',
-    title: 'Welcome to Rolling with the Dough',
+    title: 'Welcome to Egypt Slots',
     subtitle: 'Pharaoh’s Chakra Dynasty • Fair, Transparent Entertainment',
     body: 'Play on mobile, tablet, or desktop with synchronized server progress. Every outcome is driven by a single provably-fair server RNG — never altered per player.',
     actionLabel: 'Continue',

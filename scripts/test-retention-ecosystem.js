@@ -48,7 +48,7 @@ async function registerPlayer(req, email, name, ip = '127.0.0.1') {
 }
 
 console.log('\n=======================================================================');
-console.log('🌟 ROLLING WITH THE DOUGH — UNIFIED RETENTION & ENGAGEMENT TEST SUITE');
+console.log('🌟 EGYPT SLOTS — UNIFIED RETENTION & ENGAGEMENT TEST SUITE');
 console.log('=======================================================================\n');
 
 const { finance, req } = makeHarness();
@@ -57,14 +57,14 @@ const bob = await registerPlayer(req, 'bob@example.com', 'BobSpinner', '10.0.0.2
 
 // Create an ADMIN staff account directly via accounts service for RBAC tests
 const adminUser = finance.accounts.createStaff({
-  email: 'admin@rollingdough.test',
+  email: 'admin@egyptslots.test',
   password: 'AdminStrongPassword!2026',
   name: 'Lead Operator',
   role: 'ADMIN',
 });
 const adminLogin = await req('POST', '/api/auth/login', {
   ip: '10.0.0.9',
-  body: { email: 'admin@rollingdough.test', password: 'AdminStrongPassword!2026' },
+  body: { email: 'admin@egyptslots.test', password: 'AdminStrongPassword!2026' },
 });
 assert.equal(adminLogin.status, 200);
 const adminToken = adminLogin.body.token;
@@ -72,7 +72,7 @@ const adminToken = adminLogin.body.token;
 await test('1. Unified Progression & Onboarding: non-wagering XP + zero reward duplication', async () => {
   const p1 = await req('GET', '/api/progression/profile', { token: alice.token });
   assert.equal(p1.status, 200);
-  assert.ok(p1.body.profile.friendCode.startsWith('RWD-'));
+  assert.ok(p1.body.profile.friendCode.startsWith('EGY-'));
 
   const balBefore = (await req('GET', '/api/balance', { token: alice.token })).body.balance.gc;
 

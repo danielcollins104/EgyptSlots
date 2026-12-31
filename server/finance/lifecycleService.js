@@ -95,7 +95,7 @@ export class LifecycleService {
           welcomeBackEligible = 1;
           this.enqueueNotificationInTx(userId, {
             category: 'milestoneRecaps',
-            title: 'Welcome back to Rolling with the Dough',
+            title: 'Welcome back to Egypt Slots',
             body: 'Your earned levels, Sacred Relics, and cosmetics stayed right where you left them. Claim your complimentary Welcome Back gift whenever you like.',
             actionTab: 'rewards',
           });

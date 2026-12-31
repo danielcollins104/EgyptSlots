@@ -215,14 +215,14 @@ export default function DestinationHubModal({
   );
 
   return (
-    <div className="dh-overlay" role="dialog" aria-modal="true" aria-label="Rolling with the Dough Retention Hub" onClick={onClose}>
+    <div className="dh-overlay" role="dialog" aria-modal="true" aria-label="Egypt Slots Player Hub" onClick={onClose}>
       <style>{CSS}</style>
       <div className="dh-panel" onClick={(e) => e.stopPropagation()}>
         <div className="dh-head">
           <div>
             <h2 className="dh-title">
               <Sparkles size={18} />
-              ROLLING WITH THE DOUGH • PLAYER HUB
+              EGYPT SLOTS • PLAYER HUB
             </h2>
             <div className="dh-sub">
               {lifecycleData?.stageMeta
@@ -355,7 +355,7 @@ export default function DestinationHubModal({
                 {/* Promo Code Redemption */}
                 <div className="dh-card">
                   <strong>🎟️ Redeem Promotional Code</strong>
-                  <div className="dh-muted">Try <code>WELCOME2026</code> or <code>ROLLINGDOUGH</code> (1× per account, server-validated).</div>
+                  <div className="dh-muted">Try <code>WELCOME2026</code> or <code>EGYPTSLOTS</code> (1× per account, server-validated).</div>
                   <div className="dh-row">
                     <input
                       className="dh-in"
@@ -648,7 +648,7 @@ export default function DestinationHubModal({
                         <input
                           className="dh-in"
                           style={{ flex: 1 }}
-                          placeholder="Search alias or friend code (RWD-...)"
+                          placeholder="Search alias or friend code (EGY-...)"
                           value={friendSearch}
                           onChange={(e) => setFriendSearch(e.target.value)}
                         />

@@ -29,7 +29,7 @@ function safeJson(raw, fallback) {
 
 function makeFriendCode(userId) {
   const hash = crypto.createHash('sha256').update(`friend:${userId}`).digest('hex').slice(0, 6).toUpperCase();
-  return `RWD-${hash}`;
+  return `EGY-${hash}`;
 }
 
 function sanitizeAlias(raw, fallback = 'TempleGuest') {

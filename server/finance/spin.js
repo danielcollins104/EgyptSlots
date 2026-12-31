@@ -669,29 +669,37 @@ export class SpinService {
         for (let lv = prevLevel + 1; lv <= newLevel; lv++) {
           const lvReward = calculateLevelUpReward(lv, { scEligible });
           if (lvReward.gc > 0) {
-            vipRewardGc += lvReward.gc;
-            this.ledger.post({
-              userId: user.id,
-              type: 'VIP_GC',
-              currency: 'GC',
-              amount: lvReward.gc,
-              idempotencyKey: `vip:${user.id}:lv${lv}:GC`,
-              refType: 'vip',
-              refId: `lv${lv}`,
-            });
+            const gcKey = `vip:${user.id}:lv${lv}:GC`;
+            const alreadyPaidGc = this.db.get('SELECT 1 x FROM ledger WHERE idempotency_key = ? LIMIT 1', gcKey);
+            if (!alreadyPaidGc) {
+              vipRewardGc += lvReward.gc;
+              this.ledger.post({
+                userId: user.id,
+                type: 'VIP_GC',
+                currency: 'GC',
+                amount: lvReward.gc,
+                idempotencyKey: gcKey,
+                refType: 'vip',
+                refId: `lv${lv}`,
+              });
+            }
           }
           if (lvReward.scCents > 0) {
-            vipRewardScCents += lvReward.scCents;
-            this.ledger.post({
-              userId: user.id,
-              type: 'VIP_SC',
-              currency: 'SC',
-              amount: lvReward.scCents,
-              unplayedDelta: lvReward.scCents,
-              idempotencyKey: `vip:${user.id}:lv${lv}:SC`,
-              refType: 'vip',
-              refId: `lv${lv}`,
-            });
+            const scKey = `vip:${user.id}:lv${lv}:SC`;
+            const alreadyPaidSc = this.db.get('SELECT 1 x FROM ledger WHERE idempotency_key = ? LIMIT 1', scKey);
+            if (!alreadyPaidSc) {
+              vipRewardScCents += lvReward.scCents;
+              this.ledger.post({
+                userId: user.id,
+                type: 'VIP_SC',
+                currency: 'SC',
+                amount: lvReward.scCents,
+                unplayedDelta: lvReward.scCents,
+                idempotencyKey: scKey,
+                refType: 'vip',
+                refId: `lv${lv}`,
+              });
+            }
           }
         }
       }

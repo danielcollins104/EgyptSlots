@@ -1616,7 +1616,7 @@ export default function App() {
           setSolarCupOpen(true);
           break;
         case 'paytable':
-          setPaytableInitialTab('bonuses');
+          setPaytableInitialTab('symbols');
           setPaytableOpen(true);
           break;
         case 'vip_cashout':
@@ -5012,7 +5012,7 @@ export default function App() {
               </div>
             </button>
 
-            {/* Unified Rolling with the Dough Player Hub Card */}
+            {/* Unified Egypt Slots Player Hub Card */}
             <button
               type="button"
               className="mobile-drawer-card"
@@ -6817,12 +6817,17 @@ export default function App() {
           <Suspense fallback={null}>
             <StreakCalendarModal
               streak={streakCalendar}
+              totalShards={relicAlbum.view.shards}
+              onOpenRelicAlbum={() => {
+                setStreakCalendarOpen(false);
+                setRelicAlbumOpen(true);
+              }}
               onClose={() => setStreakCalendarOpen(false)}
             />
           </Suspense>
         )}
 
-        {/* Unified Rolling with the Dough Retention, Progression, Events & Social Hub */}
+        {/* Unified Egypt Slots Retention, Progression, Events & Social Hub */}
         {destinationHubOpen && (
           <Suspense fallback={null}>
             <DestinationHubModal

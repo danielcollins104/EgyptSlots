@@ -951,6 +951,28 @@ test('spin: Hot-Roll Win Streak (2+ wins in a row) posts atomic STREAK_BONUS_GC 
   assert.ok(f.db.get("SELECT COUNT(*) n FROM ledger WHERE type = 'STREAK_BONUS_GC'").n >= 2);
   assert.ok(f.ledger.reconcile().ok);
 });
+test('spin: legacy VIP level-up ledger row with different historical amount never causes IDEMPOTENCY_MISMATCH', () => {
+  const f = fresh({ compliance: { welcomeGc: 500000 } }); const u = mkUser(f);
+  // Seed a historical VIP lv2 reward with a legacy amount different from the current formula
+  f.db.tx(() => {
+    f.ledger.post({
+      userId: u.id,
+      type: 'VIP_GC',
+      currency: 'GC',
+      amount: 1234,
+      idempotencyKey: `vip:${u.id}:lv2:GC`,
+      refType: 'vip',
+      refId: 'lv2',
+    });
+    f.spins._ensureGameState(u.id);
+    f.db.run('UPDATE player_game_state SET vip_xp = 355, vip_level = 1 WHERE user_id = ?', u.id);
+  });
+  const s = f.spins.spin(user(f, u.id), { currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: 'legacy-vip-lv2-spin-1' });
+  assert.equal(s.vip.level, 2, 'VIP level advances past lv2 without crashing');
+  assert.equal(s.vip.rewardGc, 0, 'Already-paid lv2 reward is not double-credited');
+  assert.equal(f.db.get("SELECT COUNT(*) n FROM ledger WHERE idempotency_key = ?", `vip:${u.id}:lv2:GC`).n, 1);
+  assert.ok(f.ledger.reconcile().ok);
+});
 
 console.log('\n--- 7. HTTP API, authz & admin ---');
 const call = (api, method, p, { token, body, headers = {}, ip = '9.9.9.9', idem } = {}) =>

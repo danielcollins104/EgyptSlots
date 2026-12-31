@@ -52,7 +52,7 @@ export class SocialService {
 
   findPlayerByCodeOrAlias(viewer, query) {
     const q = String(query || '').trim();
-    if (q.length < 2) throw bad('QUERY_TOO_SHORT', 'Enter a friend code (e.g. RWD-XXXXXX) or alias.');
+    if (q.length < 2) throw bad('QUERY_TOO_SHORT', 'Enter a friend code (e.g. EGY-XXXXXX) or alias.');
     this.progression.ensureProfile(viewer);
     const upper = q.toUpperCase();
     const rows = this.db.all(
