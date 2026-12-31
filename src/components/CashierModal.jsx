@@ -399,9 +399,13 @@ export default function CashierModal({
 
   if (!isOpen) return null;
 
-  const tabs = canRedeemTab
-    ? [['store', 'Buy Coins'], ['wallet', 'Wallet'], ['redeem', 'Redeem'], ['history', 'History'], ['account', 'Account']]
-    : [['store', 'Buy Coins'], ['wallet', 'Wallet'], ['history', 'History'], ['account', 'Account']];
+  const tabs = user
+    ? canRedeemTab
+      ? [['store', 'Buy Coins'], ['wallet', 'Wallet'], ['redeem', 'Cash Out'], ['history', 'History'], ['account', 'Account']]
+      : [['store', 'Buy Coins'], ['wallet', 'Wallet'], ['history', 'History'], ['account', 'Account']]
+    : canRedeemTab
+    ? [['store', 'Buy Coins'], ['redeem', 'Cash Out'], ['account', 'Sign In']]
+    : [['store', 'Buy Coins'], ['account', 'Sign In']];
 
   const effectiveInitialPackage = pendingGuestPkg || initialPackage;
 
@@ -465,7 +469,7 @@ export default function CashierModal({
           </div>
         )}
 
-        {user && !checkoutFocused && (
+        {!checkoutFocused && (
           <div className="cx-tabs" role="tablist">
             {tabs.map(([k, label]) => (
               <button
@@ -474,7 +478,12 @@ export default function CashierModal({
                 role="tab"
                 aria-selected={tab === k}
                 className={`cx-tab ${tab === k ? 'on' : ''}`}
-                onClick={() => { setTab(k); setMsg({ type: '', text: '' }); scrollBodyTop(); }}
+                onClick={() => {
+                  setTab(k);
+                  if (k !== 'store') setPendingGuestPkg(null);
+                  setMsg({ type: '', text: '' });
+                  scrollBodyTop();
+                }}
               >
                 {label}
               </button>
@@ -503,7 +512,7 @@ export default function CashierModal({
               />
             ) : (
               <>
-                {initialTab === 'redeem' && canRedeemTab && (
+                {tab === 'redeem' && canRedeemTab && (
                   <div
                     style={{
                       padding: '14px 16px',
@@ -529,7 +538,7 @@ export default function CashierModal({
                 <AuthPanel
                   onAuthed={async () => {
                     await refresh();
-                    setTab(initialTab === 'redeem' && canRedeemTab ? 'redeem' : 'store');
+                    setTab((tab === 'redeem' || initialTab === 'redeem') && canRedeemTab ? 'redeem' : 'store');
                     scrollBodyTop();
                   }}
                   flash={flash}

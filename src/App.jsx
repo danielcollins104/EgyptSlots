@@ -379,6 +379,7 @@ export default function App() {
   const [quickAuthBusy, setQuickAuthBusy] = useState(false);
   const lobbyOneTapTriedRef = useRef(false);
   const [entertainmentOnly, setEntertainmentOnly] = useState(true);
+  const [storeModeResolved, setStoreModeResolved] = useState(false);
   const [scPlayEnabled, setScPlayEnabled] = useState(false);
   const [geoStatus, setGeoStatus] = useState({
     scAllowed: true,
@@ -1892,7 +1893,10 @@ export default function App() {
           : typeof st?.scPlayEnabled === 'boolean'
           ? st.scPlayEnabled
           : null;
-      if (resolvedEntertainmentOnly !== null) setEntertainmentOnly(resolvedEntertainmentOnly);
+      if (resolvedEntertainmentOnly !== null) {
+        setEntertainmentOnly(resolvedEntertainmentOnly);
+        setStoreModeResolved(true);
+      }
       if (resolvedScPlayEnabled !== null) {
         setScPlayEnabled(resolvedScPlayEnabled);
         if (!resolvedScPlayEnabled) setCurrencyMode('GC');
@@ -1987,7 +1991,10 @@ export default function App() {
       if (data.balance) applyServerBalance(data.balance);
       if (typeof data.canClaimDaily === 'boolean') setCanClaimDaily(data.canClaimDaily);
       if (data.dailyReward) setDailyReward(data.dailyReward);
-      if (typeof data.entertainmentOnly === 'boolean') setEntertainmentOnly(data.entertainmentOnly);
+      if (typeof data.entertainmentOnly === 'boolean') {
+        setEntertainmentOnly(data.entertainmentOnly);
+        setStoreModeResolved(true);
+      }
       if (typeof data.scPlayEnabled === 'boolean') {
         setScPlayEnabled(data.scPlayEnabled);
         if (!data.scPlayEnabled) setCurrencyMode('GC');
@@ -2125,6 +2132,7 @@ export default function App() {
       .then((d) => {
         if (typeof d?.entertainmentOnly === 'boolean') {
           setEntertainmentOnly(d.entertainmentOnly);
+          setStoreModeResolved(true);
           if (d.entertainmentOnly) setCurrencyMode('GC');
         }
         if (typeof d?.scPlayEnabled === 'boolean') {
@@ -4348,7 +4356,7 @@ export default function App() {
                 <kbd>Ctrl+1</kbd>
               </div>
               <div className="shortcut-item">
-                <span>Redeem Sweeps Prizes</span>
+                <span>Cash Out / Redeem Sweeps Prizes</span>
                 <kbd>Ctrl+2</kbd>
               </div>
               <div className="shortcut-item">
@@ -4464,20 +4472,44 @@ export default function App() {
             </button>
           </div>
 
-          {/* Quick Buy Button for Landscape Mobile Screens */}
-          <button
-            type="button"
-            className={`landscape-quick-buy-btn ${currencyMode === 'SC' && sweepsCoins < 0.15 ? 'urgent-refill-pulse' : ''}`}
-            onClick={() => {
-              soundEngine.playButtonClick(700);
-              setPaymentModalTab('store');
-              setPaymentModalOpen(true);
-            }}
-            title="Buy Gold Coins bundles & claim Free Bonus Sweeps Coins"
-          >
-            <ShoppingCart size={13} />
-            <span>+ BUY</span>
-          </button>
+          {/* Compact Quick Buy & Cash Out Buttons for Landscape, Tablet & Narrow Desktop Topbars */}
+          <div className="compact-topbar-cashier-pair">
+            <button
+              type="button"
+              className={`landscape-quick-buy-btn ${currencyMode === 'SC' && sweepsCoins < 0.15 ? 'urgent-refill-pulse' : ''}`}
+              onClick={() => {
+                soundEngine.playButtonClick(700);
+                setRewardsHubOpen(false);
+                setPaymentModalTab('store');
+                setPaymentModalOpen(true);
+              }}
+              title="Buy Gold Coins bundles & claim Free Bonus Sweeps Coins"
+              aria-label="Buy Gold Coins"
+            >
+              <ShoppingCart size={13} />
+              <span>+ BUY</span>
+            </button>
+
+            {geoStatus?.scAllowed !== false && !(storeModeResolved && entertainmentOnly) && (
+              <button
+                type="button"
+                className={`landscape-quick-cashout-btn ${sweepsCoins >= Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50) ? 'cashout-ready' : ''}`}
+                onClick={() => {
+                  soundEngine.playButtonClick(800);
+                  setRewardsHubOpen(false);
+                  setPaymentModalTab('redeem');
+                  setPaymentModalOpen(true);
+                }}
+                title={`Cash Out Sweeps Coins for Real Cash Prizes (1 SC = $1 USD · Min $${Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50)} SC)`}
+                aria-label="Cash Out Sweeps Coins"
+              >
+                <DollarSign size={13} />
+                <span>
+                  {sweepsCoins >= Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50) ? 'CASH OUT ★' : 'CASH OUT'}
+                </span>
+              </button>
+            )}
+          </div>
 
           <div className="sweepstakes-action-btns">
             {(() => {
@@ -4729,22 +4761,28 @@ export default function App() {
               </div>
             </button>
 
-            <button
-              className="dc-pay-btn redeem-sc-btn"
-              onClick={() => {
-                soundEngine.playButtonClick(800);
-                setRewardsHubOpen(false);
-                setPaymentModalTab('redeem');
-                setPaymentModalOpen(true);
-              }}
-              title="Redeem Sweeps Coins for Real Cash Prizes — Issued by Mail During Launch (1 SC = $1 USD)"
-            >
-              <DollarSign size={15} className="pay-btn-icon" />
-              <div className="pay-btn-labels">
-                <span className="pay-btn-primary">REDEEM</span>
-                <span className="pay-btn-secondary">PRIZES</span>
-              </div>
-            </button>
+            {geoStatus?.scAllowed !== false && !(storeModeResolved && entertainmentOnly) && (
+              <button
+                type="button"
+                className={`dc-pay-btn redeem-sc-btn ${sweepsCoins >= Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50) ? 'cashout-ready' : ''}`}
+                onClick={() => {
+                  soundEngine.playButtonClick(800);
+                  setRewardsHubOpen(false);
+                  setPaymentModalTab('redeem');
+                  setPaymentModalOpen(true);
+                }}
+                title={`Cash Out Sweeps Coins for Real Cash Prizes — Issued by Mail During Launch (1 SC = $1 USD · Min $${Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50)} SC)`}
+                aria-label="Cash Out Sweeps Coins"
+              >
+                <DollarSign size={15} className="pay-btn-icon" />
+                <div className="pay-btn-labels">
+                  <span className="pay-btn-primary">CASH OUT</span>
+                  <span className="pay-btn-secondary">
+                    {sweepsCoins >= Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50) ? 'READY!' : 'REDEEM SC'}
+                  </span>
+                </div>
+              </button>
+            )}
           </div>
         </div>
 
@@ -5005,6 +5043,47 @@ export default function App() {
                 <div className="card-txt">
                   <strong style={{ color: '#ffd700' }}>👑 VIP PLAYER LOGIN / SIGN UP</strong>
                   <small style={{ color: '#00e5ff' }}>Unlock Sweeps Coins &amp; Real Cash Redemptions</small>
+                </div>
+              </button>
+            )}
+
+            {/* Primary Cashier Actions pinned at top of VIP Drawer (immediately accessible on all devices) */}
+            <button
+              type="button"
+              className="mobile-drawer-card store-card"
+              onClick={() => {
+                soundEngine.playButtonClick(700);
+                setMobileMenuOpen(false);
+                setPaymentModalTab('store');
+                setPaymentModalOpen(true);
+              }}
+            >
+              <ShoppingCart size={20} className="card-icon" color="#ffd700" />
+              <div className="card-txt">
+                <strong style={{ color: '#ffd700' }}>Get Coins (+Free SC)</strong>
+                <small>Buy Gold Coins Packages</small>
+              </div>
+            </button>
+
+            {geoStatus?.scAllowed !== false && !(storeModeResolved && entertainmentOnly) && (
+              <button
+                type="button"
+                className={`mobile-drawer-card redeem-card ${sweepsCoins >= Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50) ? 'cashout-ready' : ''}`}
+                onClick={() => {
+                  soundEngine.playButtonClick(800);
+                  setMobileMenuOpen(false);
+                  setPaymentModalTab('redeem');
+                  setPaymentModalOpen(true);
+                }}
+              >
+                <DollarSign size={20} className="card-icon" color="#34D399" />
+                <div className="card-txt">
+                  <strong style={{ color: '#6EE7B7' }}>
+                    {sweepsCoins >= Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50)
+                      ? 'Cash Out Prizes (READY!)'
+                      : 'Cash Out / Redeem Prizes'}
+                  </strong>
+                  <small>Cash Out SC · 1 SC = $1 USD (Min ${Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50)} SC)</small>
                 </div>
               </button>
             )}
@@ -5392,34 +5471,23 @@ export default function App() {
             </div>
 
             <button
-              className="mobile-drawer-card store-card"
+              type="button"
+              className="mobile-drawer-card"
+              style={{
+                borderColor: 'rgba(245, 158, 11, 0.55)',
+                background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(147, 51, 234, 0.16))',
+              }}
               onClick={() => {
-                soundEngine.playButtonClick(700);
+                soundEngine.playButtonClick(760);
                 setMobileMenuOpen(false);
-                setPaymentModalTab('store');
-                setPaymentModalOpen(true);
+                setVipPromoAdReason(currencyMode === 'SC' && sweepsCoins < 50 ? 'cashout_bridge' : 'vip_flash');
+                setVipPromoAdOpen(true);
               }}
             >
-              <ShoppingCart size={20} className="card-icon" color="#ffd700" />
+              <Gift size={20} className="card-icon" color="#fbbf24" />
               <div className="card-txt">
-                <strong style={{ color: '#ffd700' }}>Get Coins (+Free SC)</strong>
-                <small>Buy Gold Coins Packages</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card redeem-card"
-              onClick={() => {
-                soundEngine.playButtonClick(800);
-                setMobileMenuOpen(false);
-                setPaymentModalTab('redeem');
-                setPaymentModalOpen(true);
-              }}
-            >
-              <DollarSign size={20} className="card-icon" color="#34D399" />
-              <div className="card-txt">
-                <strong style={{ color: '#6EE7B7' }}>Redeem Cash Prizes</strong>
-                <small>Cash Out SC (1 SC = $1 USD)</small>
+                <strong style={{ color: '#fde68a' }}>50% OFF VIP Deal</strong>
+                <small>Founder&apos;s Bonus Bundle</small>
               </div>
             </button>
             <button
@@ -7415,20 +7483,42 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            className="mobile-dock-vip-deal-btn"
-            onClick={() => {
-              soundEngine.playButtonClick(760);
-              setVipPromoAdReason(currencyMode === 'SC' && sweepsCoins < 50 ? 'cashout_bridge' : 'vip_flash');
-              setVipPromoAdOpen(true);
-            }}
-            title="Claim 50% OFF VIP Founder's Bundle"
-            aria-label="Claim 50% OFF VIP Founder's Bundle"
-          >
-            <Gift size={14} />
-            <span>50% VIP</span>
-          </button>
+          {geoStatus?.scAllowed !== false && !(storeModeResolved && entertainmentOnly) ? (
+            <button
+              type="button"
+              className={`mobile-dock-cashout-btn ${sweepsCoins >= Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50) ? 'cashout-ready' : ''}`}
+              onClick={() => {
+                soundEngine.playButtonClick(800);
+                setPaymentModalTab('redeem');
+                setPaymentModalOpen(true);
+              }}
+              title={`Cash Out Sweeps Coins (1 SC = $1 USD · Min $${Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50)} SC)`}
+              aria-label="Cash Out Sweeps Coins"
+            >
+              <DollarSign size={14} className="mobile-cashout-icon" />
+              <div className="mobile-cashout-text-stack">
+                <span className="mobile-cashout-main">CASH OUT</span>
+                <span className="mobile-cashout-sub">
+                  {sweepsCoins >= Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50) ? 'READY!' : 'REDEEM SC'}
+                </span>
+              </div>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="mobile-dock-vip-deal-btn"
+              onClick={() => {
+                soundEngine.playButtonClick(760);
+                setVipPromoAdReason('vip_flash');
+                setVipPromoAdOpen(true);
+              }}
+              title="Claim 50% OFF VIP Founder's Bundle"
+              aria-label="Claim 50% OFF VIP Founder's Bundle"
+            >
+              <Gift size={14} />
+              <span>50% VIP</span>
+            </button>
+          )}
 
           <button
             type="button"

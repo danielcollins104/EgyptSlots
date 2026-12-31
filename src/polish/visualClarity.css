@@ -99,6 +99,22 @@ html[data-visual-clarity]:not([data-visual-clarity="off"]) .dc-pay-btn.buy-gc-bt
     0 3px 10px rgba(0, 0, 0, 0.65) !important;
 }
 
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .landscape-quick-cashout-btn,
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .mobile-dock-cashout-btn,
+html[data-visual-clarity]:not([data-visual-clarity="off"]) .dc-pay-btn.redeem-sc-btn {
+  background: linear-gradient(
+    135deg var(--in-oklch),
+    #a7f3d0 0%,
+    #34d399 40%,
+    #059669 100%
+  ) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(236, 253, 245, 0.75),
+    inset 0 -1px 0 rgba(6, 78, 59, 0.55),
+    0 0 14px rgba(16, 185, 129, 0.48),
+    0 3px 10px rgba(0, 0, 0, 0.65) !important;
+}
+
 /* ---- 3. Progressive Jackpot Marquee — Faceted Jewel Contrast ------------ */
 html[data-visual-clarity]:not([data-visual-clarity="off"]) .jackpot-marquee-bar {
   border-color: rgba(255, 215, 96, 0.58);
