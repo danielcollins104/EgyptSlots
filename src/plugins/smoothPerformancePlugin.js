@@ -22,34 +22,34 @@ const TIER_PROFILES = {
   high: {
     tier: 'high',
     label: 'Ultra Smooth (High)',
-    maxCanvasDpr: 2.0,
+    maxCanvasDpr: 3.0,
     maxParticles: 20,
     enableAmbientCanvas: true,
     enableGodRays: true,
     enableWinIdle60Fps: true,
-    chromaMaxDim: 480,
+    chromaMaxDim: 1024,
     bakeDoubleGlow: true,
   },
   balanced: {
     tier: 'balanced',
     label: 'Adaptive Smooth (Balanced)',
-    maxCanvasDpr: 1.5,
+    maxCanvasDpr: 2.0,
     maxParticles: 12,
     enableAmbientCanvas: true,
     enableGodRays: false,
     enableWinIdle60Fps: false,
-    chromaMaxDim: 384,
+    chromaMaxDim: 768,
     bakeDoubleGlow: true,
   },
   lite: {
     tier: 'lite',
     label: 'Max FPS Saver (Lite)',
-    maxCanvasDpr: 1.25,
+    maxCanvasDpr: 2.0,
     maxParticles: 6,
     enableAmbientCanvas: false,
     enableGodRays: false,
     enableWinIdle60Fps: false,
-    chromaMaxDim: 320,
+    chromaMaxDim: 512,
     bakeDoubleGlow: false,
   },
 };
@@ -118,7 +118,10 @@ export function classifyHardwareTier() {
     if (cores <= 4 || memory <= 4) {
       return isMobileOrTouch ? 'lite' : 'balanced';
     }
-    if (isMobileOrTouch || (window.devicePixelRatio || 1) > 2.2) {
+    // High-DPI phones still need a sharp backing store. Only drop a tier when
+    // CPU/memory/GPU are actually constrained — never merely because the device
+    // is a phone or has devicePixelRatio > 2.
+    if (isMobileOrTouch && (cores <= 6 || memory <= 4)) {
       return 'balanced';
     }
     return 'high';

@@ -11,12 +11,18 @@ body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
-img, canvas { image-rendering: auto; }
-/* Keep the reel canvas on the GPU and stop layout jumps while it loads */
+img, canvas {
+  image-rendering: auto;
+  -ms-interpolation-mode: bicubic;
+}
+/* Keep canvases crisp: avoid permanent will-change compositor layers that
+   resample the backing store and soften symbols on high-DPI screens. */
 canvas {
   display: block;
-  will-change: transform;
   backface-visibility: hidden;
+}
+img {
+  image-rendering: auto;
 }
 
 /* ---- 2. Gold glow on primary CTAs (subtle, one pulse) ------------------- */

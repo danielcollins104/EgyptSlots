@@ -36,17 +36,14 @@ const COLUMN_STRIPS = REEL_STRIPS.map((stripIds) =>
 );
 
 /**
- * Returns the target HiDPI / Retina backing-store scale factor capped by performance tier:
- * - high (Retina MacBooks, 4K desktops, iPads, modern phones): up to 2x native pixels
- * - balanced (mid-tier laptops/Chromebooks): up to 1.5x
- * - lite (low-end mobile/thermal constrained): 1x
+ * Returns the target HiDPI / Retina backing-store scale factor.
+ * Sharpness follows the display's devicePixelRatio, capped by the active
+ * performance profile so 2x/3x phones and Retina desktops stay crisp.
  */
 function getCanvasDpr() {
-  const tier = smoothPerformance.getTier();
   const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-  if (tier === 'high') return Math.min(2, Math.max(1, rawDpr));
-  if (tier === 'balanced') return Math.min(1.5, Math.max(1, rawDpr));
-  return 1;
+  const cap = smoothPerformance.getProfile()?.maxCanvasDpr || 2;
+  return Math.min(cap, Math.max(1, rawDpr));
 }
 
 /**
@@ -709,10 +706,16 @@ function createBakedTallColumnSprite(bgImg, charImg, fireImg, isRightGuardian, b
   // Allow canvas width to accommodate full natural guardian shoulder/staff/aura width
   const spriteW = Math.round(COL_W * 1.55);
   const spriteH = GAME_H;
+  const dpr = getCanvasDpr();
   const canvas = document.createElement('canvas');
-  canvas.width = spriteW;
-  canvas.height = spriteH;
+  canvas.width = Math.round(spriteW * dpr);
+  canvas.height = Math.round(spriteH * dpr);
+  canvas.__lw = spriteW;
+  canvas.__lh = spriteH;
   const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   const cx = spriteW / 2;
   const cy = spriteH / 2;
 
@@ -1461,8 +1464,9 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         if (isDisposed) return;
 
         const isLiteBake = smoothPerformance.getTier() === 'lite';
-        const fxMaxDim = isLiteBake ? 170 : 260;
-        const tallMaxDim = isLiteBake ? 260 : 400;
+        const bakeDpr = getCanvasDpr();
+        const fxMaxDim = Math.round((isLiteBake ? 256 : 384) * bakeDpr);
+        const tallMaxDim = Math.round((isLiteBake ? 400 : 640) * bakeDpr);
 
         const leftNeedsKey =
           GUARDIANS.left.keyedBackground && !/\.png(\?|$)/i.test(GUARDIANS.left.tallColumnImage || '');
@@ -2553,7 +2557,9 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
             ctx.translate(reel.centerX, GAME_H / 2);
             ctx.scale(reel.tallScaleX, reel.tallScaleY);
             ctx.globalAlpha = reel.tallAlpha;
-            ctx.drawImage(tallSprite, -tallSprite.width / 2, -tallSprite.height / 2);
+            const tallW = tallSprite.__lw || tallSprite.width;
+            const tallH = tallSprite.__lh || tallSprite.height;
+            ctx.drawImage(tallSprite, -tallW / 2, -tallH / 2, tallW, tallH);
             ctx.restore();
           }
         } else {

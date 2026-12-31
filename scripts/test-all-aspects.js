@@ -972,8 +972,8 @@ assert(
 
 smoothPerformance.setMode('high');
 assert(
-  smoothPerformance.getTier() === 'high' && smoothPerformance.getProfile().maxCanvasDpr === 2.0,
-  'SmoothPerformance High mode restores full 2.0 DPR and 120Hz visual fidelity'
+  smoothPerformance.getTier() === 'high' && smoothPerformance.getProfile().maxCanvasDpr === 3.0,
+  'SmoothPerformance High mode restores full 3.0 DPR and 120Hz visual fidelity'
 );
 
 // Simulate auto mode + sustained 32ms slow spin frames -> verify automatic step-down

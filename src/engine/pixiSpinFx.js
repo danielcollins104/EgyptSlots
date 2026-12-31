@@ -71,7 +71,8 @@ export class PixiSpinFxEngine {
     this.host = hostEl;
 
     const app = new Application();
-    const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+    const cap = smoothPerformance.getProfile()?.maxCanvasDpr || 2;
+    const dpr = Math.min(cap, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
     await app.init({
       width: GAME_W,
       height: GAME_H,
