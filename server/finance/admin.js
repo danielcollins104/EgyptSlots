@@ -6,8 +6,8 @@ import { bad, forbidden, notFound, parseScToCents } from './ledger.js';
  * as new rows - historical records can never be edited or deleted (enforced by DB triggers).
  */
 export class AdminService {
-  constructor({ db, ledger, audit, accounts, payments, redemptions, gateway, config, nowpaymentsPayouts = null, embeddedWallet = null, onOffRamp = null }) {
-    Object.assign(this, { db, ledger, audit, accounts, payments, redemptions, gateway, config, nowpaymentsPayouts, embeddedWallet, onOffRamp });
+  constructor({ db, ledger, audit, accounts, payments, redemptions, gateway, config, nowpaymentsPayouts = null, embeddedWallet = null, onOffRamp = null, rewards = null, progression = null, events = null, analytics = null }) {
+    Object.assign(this, { db, ledger, audit, accounts, payments, redemptions, gateway, config, nowpaymentsPayouts, embeddedWallet, onOffRamp, rewards, progression, events, analytics });
   }
 
   purchases({ status, q, provider, limit = 100 } = {}) {
@@ -82,15 +82,29 @@ export class AdminService {
 
   /** Safe non-secret provider configuration status for the admin dashboard. NEVER exposes tokens/keys/passwords. */
   providerStatus() {
+    const st = this.config.providers.stripe || {};
     const np = this.config.providers.nowpayments || {};
     const enabled = this.config.providers.enabled || [];
     const redMethods = this.config.redemptions.enabledMethods || [];
+    const stripeProv = this.payments.providers.get('stripe');
     return {
       environment: this.config.nodeEnv,
       storeMode: this.config.store?.mode || 'sweepstakes',
       entertainmentOnly: Boolean(this.config.store?.entertainmentOnly),
       enabledPaymentProviders: enabled,
       enabledRedemptionMethods: redMethods,
+      stripe: {
+        enabled: enabled.includes('stripe'),
+        configured: Boolean(stripeProv?.configured),
+        mode:
+          stripeProv?.mode ||
+          (/^(sk|rk)_live_/.test(st.secretKey || '') ? 'live' : /^(sk|rk)_test_/.test(st.secretKey || '') ? 'test' : 'unconfigured'),
+        apiVersion: st.apiVersion || 'account_default',
+        hasSecretKey: Boolean(st.secretKey && /^(sk|rk)_(live|test)_/.test(st.secretKey)),
+        hasPublishableKey: Boolean(st.publishableKey && /^pk_(live|test)_/.test(st.publishableKey)),
+        hasWebhookSecret: Boolean(st.webhookSecret && /^whsec_/.test(st.webhookSecret)),
+        methods: stripeProv?.methods || [],
+      },
       nowpayments: {
         enabled: enabled.includes('nowpayments'),
         configured: this.payments.providers.has('nowpayments'),
@@ -149,6 +163,9 @@ export class AdminService {
     if (kind === 'redemptions') {
       cols = ['id', 'user_id', 'email', 'amount_sc_cents', 'method', 'network', 'token', 'destination_address', 'status', 'tx_hash', 'reason', 'created_at', 'updated_at'];
       rows = this.redemptionList({ status: status || undefined, limit: lim });
+    } else if (kind === 'mail_payouts') {
+      cols = ['id', 'user_id', 'full_name', 'email', 'phone', 'amount_sc_cents', 'address_line1', 'address_line2', 'city', 'state', 'postal_code', 'delivery_notes', 'status', 'carrier', 'tracking_number', 'reason', 'mailed_at', 'completed_at', 'created_at'];
+      rows = this.redemptions.listAllMailPayouts({ status: status || undefined, limit: lim });
     } else if (kind === 'ledger') {
       cols = ['id', 'user_id', 'type', 'currency', 'bucket', 'amount', 'balance_before', 'balance_after', 'status', 'ref_type', 'ref_id', 'created_at'];
       rows = q
@@ -328,4 +345,75 @@ export class AdminService {
   }
 
   auditTrail(limit) { return this.audit.list(limit); }
+
+  /**
+   * Non-RNG Game, Reward, Cosmetic & Achievement Configuration Store.
+   * Strictly forbids any key referencing RNG, odds, RTP, or payout manipulation.
+   */
+  listConfig() {
+    const rows = this.db.all('SELECT key, category, value_json, updated_by, updated_at FROM admin_config ORDER BY category, key');
+    return rows.map((r) => {
+      let value = {};
+      try { value = JSON.parse(r.value_json || '{}'); } catch {}
+      return { key: r.key, category: r.category, value, updatedBy: r.updated_by, updatedAt: r.updated_at };
+    });
+  }
+
+  setConfig(staff, { key, category = 'game', value }) {
+    if (staff.role !== 'ADMIN') throw forbidden('FORBIDDEN', 'Administrator role required.');
+    const k = String(key || '').trim();
+    if (!/^[a-z0-9_.-]{3,64}$/i.test(k)) throw bad('INVALID_KEY', 'Config key must be 3–64 characters.');
+    if (/(rng|odds|rtp|payout|win_rate|seed)/i.test(k)) {
+      throw forbidden('RNG_CONFIG_PROHIBITED', 'RNG, odds, RTP, and payout parameters are immutable and cannot be modified via admin config.');
+    }
+    const cat = ['game', 'rewards', 'cosmetics', 'achievements', 'social', 'promo'].includes(category) ? category : 'game';
+    if (value === undefined || typeof value !== 'object' || value === null) {
+      throw bad('INVALID_VALUE', 'Configuration value must be a JSON object.');
+    }
+    const now = new Date().toISOString();
+    const serialized = JSON.stringify(value);
+    this.db.run(
+      `INSERT INTO admin_config (key, category, value_json, updated_by, updated_at)
+       VALUES (?,?,?,?,?)
+       ON CONFLICT(key) DO UPDATE SET category = excluded.category, value_json = excluded.value_json, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      k, cat, serialized, staff.id, now
+    );
+    this.audit.record({
+      actorId: staff.id,
+      actorRole: staff.role,
+      action: 'ADMIN_CONFIG_UPDATED',
+      targetType: 'admin_config',
+      targetId: k,
+      details: { category: cat, value },
+    });
+    return { key: k, category: cat, value, updatedBy: staff.id, updatedAt: now };
+  }
+
+  listFlaggedCommunityMessages(limit = 50) {
+    return this.db.all(
+      `SELECT id, channel, user_id, author_alias, message_type, body, moderation_status, reports_count, created_at
+       FROM community_messages
+       WHERE moderation_status = 'flagged' OR reports_count > 0
+       ORDER BY reports_count DESC, created_at DESC LIMIT ?`,
+      Math.min(100, Math.max(1, Number(limit) || 50))
+    );
+  }
+
+  moderateCommunityMessage(staff, messageId, status) {
+    if (!['approved', 'flagged', 'removed'].includes(status)) {
+      throw bad('INVALID_STATUS', 'Status must be approved, flagged, or removed.');
+    }
+    const row = this.db.get('SELECT * FROM community_messages WHERE id = ?', String(messageId || ''));
+    if (!row) throw notFound('MESSAGE_NOT_FOUND', 'Message not found.');
+    this.db.run('UPDATE community_messages SET moderation_status = ? WHERE id = ?', status, row.id);
+    this.audit.record({
+      actorId: staff.id,
+      actorRole: staff.role,
+      action: 'ADMIN_MODERATE_MESSAGE',
+      targetType: 'community_message',
+      targetId: row.id,
+      details: { from: row.moderation_status, to: status },
+    });
+    return { id: row.id, moderationStatus: status };
+  }
 }

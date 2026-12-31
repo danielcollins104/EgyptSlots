@@ -125,6 +125,12 @@
 
   /* Legacy alias harmonization */
   --pharaoh-dark: var(--bg-void);
+
+  /* Equippable Cabinet Theme Tokens (overridden dynamically when player equips a theme) */
+  --cabinet-theme-accent: #ffd24a;
+  --cabinet-theme-secondary: #00f0ff;
+  --cabinet-theme-surface: #120b24;
+  --cabinet-theme-border: rgba(255, 210, 74, 0.42);
 }
 
 /* Colorblind-Safe Okabe-Ito High-Contrast Semantic Override */

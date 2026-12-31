@@ -13,6 +13,7 @@
 // ============================================================================
 
 import { classifySpinOutcome } from '../retention/netWinClassifier.js';
+import { audioCaptionBus, CAPTION_CATEGORIES } from './AudioCaptionBus.js';
 
 export const REWARD_TIERS = Object.freeze({
   LOSS: 'loss',
@@ -142,41 +143,111 @@ export class RewardAudioController {
       case REWARD_TIERS.PARTIAL_RETURN:
         // Honest Anti-LDW: understated neutral pluck, NEVER celebratory win fanfare
         this.sfxManager.play('outcomePartialReturn', { volume: 0.72 });
+        audioCaptionBus.emit({
+          label: 'Partial Return (Below Wager)',
+          detail: 'Neutral settle chime',
+          category: CAPTION_CATEGORIES.NEUTRAL,
+          soundId: 'outcomePartialReturn',
+          ttlMs: 2000,
+          priority: 1,
+        });
         return result;
 
       case REWARD_TIERS.BREAK_EVEN:
         this.sfxManager.play('outcomeBreakEven', { volume: 0.8 });
+        audioCaptionBus.emit({
+          label: 'Break Even (Wager Returned)',
+          detail: 'Balanced chime',
+          category: CAPTION_CATEGORIES.NEUTRAL,
+          soundId: 'outcomeBreakEven',
+          ttlMs: 2000,
+          priority: 1,
+        });
         return result;
 
       case REWARD_TIERS.SMALL_WIN:
         this.sfxManager.play('winSmall', { volume: 0.92 });
+        audioCaptionBus.emit({
+          label: `Net Win (${result.multiplier}×)`,
+          detail: 'Warm harmonic chime',
+          category: CAPTION_CATEGORIES.WIN,
+          soundId: 'winSmall',
+          ttlMs: 2200,
+          priority: 2,
+        });
         return result;
 
       case REWARD_TIERS.MEDIUM_WIN:
-        this.sfxManager.play('winMedium', {
-          volume: 0.98,
-          duckMusicMs: 1700,
-          duckDepth: 0.48,
+        this.sfxManager.playLayered(
+          [
+            { poolName: 'winMedium', volume: 0.98 },
+            { poolName: 'goldSparkle', volume: 0.55, delaySec: 0.25 },
+          ],
+          { duckMusicMs: 1700, duckDepth: 0.48 }
+        );
+        audioCaptionBus.emit({
+          label: `Medium Net Win (${result.multiplier}×)`,
+          detail: 'Layered Rhodes fanfare + shimmer',
+          category: CAPTION_CATEGORIES.WIN,
+          soundId: 'winMedium',
+          ttlMs: 2600,
+          priority: 3,
         });
-        this.sfxManager.play('goldSparkle', { volume: 0.55, delaySec: 0.25 });
         return result;
 
       case REWARD_TIERS.LARGE_WIN:
-        this.sfxManager.play('winLarge', {
-          volume: 1.0,
-          duckMusicMs: 3200,
-          duckDepth: 0.28,
+        this.sfxManager.playLayered(
+          [
+            { poolName: 'winLarge', volume: 1.0 },
+            { poolName: 'celebrationBurst', volume: 0.72, delaySec: 0.12 },
+            { poolName: 'goldSparkle', volume: 0.65, delaySec: 0.45 },
+          ],
+          { duckMusicMs: 3200, duckDepth: 0.28 }
+        );
+        audioCaptionBus.emit({
+          label: `Large Net Win (${result.multiplier}×)`,
+          detail: 'Full celebration fanfare',
+          category: CAPTION_CATEGORIES.WIN,
+          soundId: 'winLarge',
+          ttlMs: 3200,
+          priority: 4,
         });
-        this.sfxManager.play('celebrationBurst', { volume: 0.72, delaySec: 0.12 });
-        this.sfxManager.play('goldSparkle', { volume: 0.65, delaySec: 0.45 });
         return result;
 
-      case REWARD_TIERS.MAJOR_JACKPOT:
-        this.musicManager?.setMode('jackpot', { fadeSec: 0.45 });
-        this.sfxManager.play('jackpotMajor', { volume: 1.0 });
-        this.sfxManager.play('celebrationBurst', { volume: 0.78, delaySec: 0.35 });
-        this.sfxManager.play('goldSparkle', { volume: 0.72, delaySec: 0.85 });
+      case REWARD_TIERS.MAJOR_JACKPOT: {
+        const tierKey = String(result.jackpotTier || 'major').toLowerCase();
+        const jpPoolMap = {
+          mini: 'jackpotMini',
+          minor: 'jackpotMinor',
+          major: 'jackpotMajor',
+          grand: 'jackpotGrand',
+        };
+        const jpPool = jpPoolMap[tierKey] || 'jackpotMajor';
+        const isTopTier = tierKey === 'major' || tierKey === 'grand';
+
+        if (isTopTier) {
+          this.musicManager?.setMode('jackpot', { fadeSec: 0.45 });
+        } else {
+          this.musicManager?.duckFor(2600, 0.25);
+        }
+
+        const layers = [{ poolName: jpPool, volume: 1.0 }];
+        if (tierKey === 'minor' || isTopTier) {
+          layers.push({ poolName: 'celebrationBurst', volume: tierKey === 'grand' ? 0.85 : 0.72, delaySec: 0.3 });
+        }
+        layers.push({ poolName: 'goldSparkle', volume: 0.72, delaySec: isTopTier ? 0.8 : 0.45 });
+        this.sfxManager.playLayered(layers);
+
+        audioCaptionBus.emit({
+          label: `${tierKey.toUpperCase()} JACKPOT CONFIRMED`,
+          detail: isTopTier ? 'Royal orchestral jackpot suite' : 'Tiered jackpot fanfare',
+          category: CAPTION_CATEGORIES.JACKPOT,
+          soundId: jpPool,
+          ttlMs: 4200,
+          priority: 5,
+        });
         return result;
+      }
 
       default:
         return result;
@@ -186,10 +257,26 @@ export class RewardAudioController {
   /** Dedicated cues for non-spin reward categories (Phase 3C & 3D). */
   playMultiplierActivated(multiplier = 2) {
     const rate = Math.min(1.25, 0.96 + Math.min(10, multiplier) * 0.025);
+    audioCaptionBus.emit({
+      label: `Multiplier Active (${multiplier}×)`,
+      detail: 'Ascending harmonic accent',
+      category: CAPTION_CATEGORIES.BONUS,
+      soundId: 'multiplierActivate',
+      ttlMs: 2200,
+      priority: 3,
+    });
     return this.sfxManager.play('multiplierActivate', { volume: 0.92, playbackRate: rate });
   }
 
   playAchievementUnlocked() {
+    audioCaptionBus.emit({
+      label: 'Achievement Unlocked',
+      detail: 'Milestone chord fanfare',
+      category: CAPTION_CATEGORIES.ACHIEVEMENT,
+      soundId: 'achievementUnlocked',
+      ttlMs: 2800,
+      priority: 3,
+    });
     return this.sfxManager.play('achievementUnlocked', {
       volume: 0.95,
       duckMusicMs: 1500,
@@ -198,21 +285,39 @@ export class RewardAudioController {
   }
 
   playCollectionCompleted() {
-    this.sfxManager.play('collectionCompleted', {
-      volume: 1.0,
-      duckMusicMs: 2200,
-      duckDepth: 0.38,
+    this.sfxManager.playLayered(
+      [
+        { poolName: 'collectionCompleted', volume: 1.0 },
+        { poolName: 'goldSparkle', volume: 0.65, delaySec: 0.35 },
+      ],
+      { duckMusicMs: 2200, duckDepth: 0.38 }
+    );
+    audioCaptionBus.emit({
+      label: 'Collection Completed',
+      detail: 'Royal completion fanfare',
+      category: CAPTION_CATEGORIES.ACHIEVEMENT,
+      soundId: 'collectionCompleted',
+      ttlMs: 3000,
+      priority: 4,
     });
-    this.sfxManager.play('goldSparkle', { volume: 0.65, delaySec: 0.35 });
   }
 
   playSpecialEventCompleted() {
-    this.sfxManager.play('specialEventCompleted', {
-      volume: 1.0,
-      duckMusicMs: 2200,
-      duckDepth: 0.35,
+    this.sfxManager.playLayered(
+      [
+        { poolName: 'specialEventCompleted', volume: 1.0 },
+        { poolName: 'metallicChime', volume: 0.6, delaySec: 0.28 },
+      ],
+      { duckMusicMs: 2200, duckDepth: 0.35 }
+    );
+    audioCaptionBus.emit({
+      label: 'Bonus Round Complete',
+      detail: 'Closing horn & chime resolution',
+      category: CAPTION_CATEGORIES.BONUS,
+      soundId: 'specialEventCompleted',
+      ttlMs: 2800,
+      priority: 3,
     });
-    this.sfxManager.play('metallicChime', { volume: 0.6, delaySec: 0.28 });
   }
 
   playCoinCollect(progress = 0) {

@@ -52,7 +52,6 @@ export default function CelestialOverloadBonusModal({
     setAutoStrike(false);
     setFloatingToasts([]);
     setErrorMsg(null);
-    soundEngine.playBonusTrigger?.();
 
     (async () => {
       if (!bonusSessionId || !api.hasSession()) {
@@ -191,10 +190,8 @@ export default function CelestialOverloadBonusModal({
           });
           setTimeout(() => setStrikeAnim(null), 700);
           if (strike.isCrit) {
-            soundEngine.playBonusTrigger?.();
             audioManager.rewards.playMultiplierActivated(2);
           } else {
-            soundEngine.playCoinTick?.(1);
             audioManager.rewards.playCoinCollect(0.7);
           }
 
@@ -212,7 +209,6 @@ export default function CelestialOverloadBonusModal({
         }
 
         if (st.completed) {
-          soundEngine.playWinCelebration?.('epic');
           audioManager.bonus.playFeatureCue('boss_defeat');
         }
       } catch (e) {
@@ -236,7 +232,7 @@ export default function CelestialOverloadBonusModal({
   }, [isOpen, autoStrike, striking, bossState, handleGuardianStrike]);
 
   const handleCollect = () => {
-    soundEngine.playButtonClick?.(660);
+    audioManager.playUiClick();
     const meta = serverMetaRef.current;
     onComplete?.({
       totalWin: meta?.totalWin ?? unitsToDisplay(bossState?.totalWinUnits || 0),
@@ -267,7 +263,7 @@ export default function CelestialOverloadBonusModal({
               type="button"
               className={`bonus-autoplay-toggle-pill ${autoStrike ? 'autoplay-on' : 'autoplay-off'}`}
               onClick={() => {
-                soundEngine.playButtonClick?.(580);
+                audioManager.playSettingsToggle();
                 setAutoStrike((p) => !p);
               }}
             >

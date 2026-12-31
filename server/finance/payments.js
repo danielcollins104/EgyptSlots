@@ -1,7 +1,8 @@
 import { SWEEPSTAKES_CONFIG, calculateCustomPackage } from '../../src/config/sweepstakesConfig.js';
 import { AppError, bad, conflict, forbidden, notFound, newId, nowIso } from './ledger.js';
-import { WebhookSignatureError, sandboxProvider } from './providers.js';
+import { WebhookSignatureError, sandboxProvider, squareProvider } from './providers.js';
 import { nowPaymentsProvider } from './nowpayments.js';
+import { stripeProvider } from './stripe.js';
 import { nmiProvider, assertOpaquePaymentToken, normalizeCardBrand } from './nmi.js';
 
 const STOREFRONT_PACKAGES = () => [
@@ -19,7 +20,7 @@ export const FIRST_PURCHASE_WELCOME_PACKAGE = {
   goldCoins: 50000,
   regularGoldCoins: 25000,
   badge: 'FIRST PURCHASE · 2X GOLD COINS',
-  image: '/assets/store/pkg_coins_pile.jpg',
+  image: '/assets/store/pkg_welcome.jpg',
   firstPurchaseOnly: true,
 };
 
@@ -74,8 +75,16 @@ export class PaymentService {
   constructor({ db, ledger, audit, accounts, config, fetchImpl }) {
     Object.assign(this, { db, ledger, audit, accounts, config });
     this.providers = new Map();
-    const enabled = (config.providers.enabled || []).filter((p) => p !== 'square' && p !== 'stripe');
+    const enabled = config.providers.enabled || [];
     if (enabled.includes('sandbox') && !config.isProd) this.providers.set('sandbox', sandboxProvider(config));
+    if (enabled.includes('stripe')) {
+      const st = stripeProvider(config, fetchImpl);
+      if (st.configured) this.providers.set('stripe', st);
+    }
+    if (enabled.includes('square')) {
+      const sq = squareProvider(config, fetchImpl);
+      if (sq.configured) this.providers.set('square', sq);
+    }
     if (enabled.includes('nowpayments')) {
       const np = nowPaymentsProvider(config, fetchImpl);
       if (np.configured) this.providers.set('nowpayments', np);
@@ -88,7 +97,7 @@ export class PaymentService {
   }
 
   registerProvider(p) {
-    if (!p || p.id === 'square' || p.id === 'stripe') return;
+    if (!p || !p.id) return;
     this.providers.set(p.id, p);
   }
 
@@ -111,7 +120,7 @@ export class PaymentService {
         gc: p.goldCoins,
         sc: gcOnly ? 0 : computeBonusScWhole(p.priceUsd),
         badge: gcOnly ? sanitizeGcBadge(p.badge) : p.badge,
-        image: p.image || '/assets/store/pkg_coins_stack.jpg',
+        image: p.image || '/assets/store/pkg_starter.jpg',
       }));
   }
 
@@ -599,6 +608,12 @@ export class PaymentService {
    */
   async syncNowPaymentsIntentForUser(user, intentId) {
     const intent = this.getIntentForUser(user.id, intentId);
+    if (intent.provider === 'stripe') {
+      if (intent.status === 'succeeded') {
+        return { status: 'succeeded', alreadyCredited: true, providerStatus: 'succeeded', intent: this.publicIntent(intent) };
+      }
+      return this.syncStripeIntent(intent.id, { actor: user.id });
+    }
     if (intent.provider === 'nmi') {
       return this.syncNmiIntent(intent.id, { actor: user.id });
     }
@@ -609,6 +624,42 @@ export class PaymentService {
       return { status: 'succeeded', alreadyCredited: true, providerStatus: 'finished', intent: this.publicIntent(intent) };
     }
     return this.syncNowPaymentsIntent(intent.id, { actor: user.id });
+  }
+
+  /**
+   * Independent reconciliation sync for a Stripe PaymentIntent:
+   * directly queries GET /v1/payment_intents/:id and atomically credits if verified succeeded.
+   */
+  async syncStripeIntent(intentId, { actor = 'system' } = {}) {
+    const intent = this.db.get('SELECT * FROM payment_intents WHERE id = ?', intentId);
+    if (!intent) throw notFound('NOT_FOUND', 'Intent not found.');
+    if (intent.provider !== 'stripe') throw bad('INVALID_PROVIDER', 'Intent is not a Stripe payment.');
+    if (!intent.provider_ref) throw conflict('BAD_STATE', 'Intent has no Stripe PaymentIntent id.');
+    if (intent.status === 'succeeded') return { status: 'succeeded', alreadyCredited: true, providerStatus: 'succeeded', intent: this.publicIntent(intent) };
+    const prov = this.providers.get('stripe');
+    if (!prov?.getPaymentStatus || !prov?.verifyPayment) throw bad('PROVIDER_DISABLED', 'Stripe provider is not enabled.');
+
+    const live = await prov.getPaymentStatus(intent.provider_ref);
+    if (live.status === 'succeeded') {
+      const verified = await prov.verifyPayment({ type: 'payment.succeeded', providerRef: intent.provider_ref });
+      if (!verified.ok) {
+        return { status: 'verification_failed', providerStatus: live.status, reason: verified.reason, intent: this.publicIntent(intent) };
+      }
+      if (verified.amountUsdCents !== intent.amount_usd_cents || (verified.intentId && verified.intentId !== intent.id)) {
+        this.db.run("UPDATE payment_intents SET status = 'review', failure_reason = 'amount_mismatch', updated_at = ? WHERE id = ? AND status IN ('created','pending','expired')", nowIso(), intent.id);
+        this.audit.record({ actorId: actor, action: 'PAYMENT_AMOUNT_MISMATCH', targetType: 'payment_intent', targetId: intent.id, details: { source: 'sync', provider: 'stripe', expected: intent.amount_usd_cents, paid: verified.amountUsdCents } });
+        return { status: 'review', providerStatus: live.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
+      }
+      const r = this.db.tx(() => this.creditIntent(intent.id, `sync:stripe:${intent.provider_ref}`));
+      this.audit.record({ actorId: actor, action: 'STRIPE_PAYMENT_SYNCED', targetType: 'payment_intent', targetId: intent.id, details: { paymentIntentId: intent.provider_ref, alreadyCredited: r.alreadyCredited } });
+      return { status: 'succeeded', alreadyCredited: r.alreadyCredited, providerStatus: live.status, intent: this.publicIntent(this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id)) };
+    }
+
+    if (live.status === 'canceled') {
+      this.db.run("UPDATE payment_intents SET status = 'failed', failure_reason = 'provider_canceled', updated_at = ? WHERE id = ? AND status IN ('created','pending')", nowIso(), intent.id);
+    }
+    const updated = this.db.get('SELECT * FROM payment_intents WHERE id = ?', intent.id);
+    return { status: updated.status, providerStatus: live.status, intent: this.publicIntent(updated) };
   }
 
   /**

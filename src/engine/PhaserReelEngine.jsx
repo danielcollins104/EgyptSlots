@@ -13,6 +13,7 @@ import {
   keyImageToCanvasAsync,
 } from '../plugins/smoothPerformancePlugin';
 import { tactileImpact } from '../plugins/tactileImpactPlugin';
+import { visualClarity } from '../plugins/visualClarityPlugin';
 import { getCachedImage } from '../services/assetPreloader';
 import { experienceEventManager } from '../experience/ExperienceEventManager';
 import { visualFeedbackEngine } from '../experience/VisualFeedbackEngine';
@@ -445,6 +446,8 @@ function create3DPopOutRoyalSprites(sym, size) {
   const nCtx = normalCan.getContext('2d');
   nCtx.drawImage(frameCan, 0, 0);
   nCtx.drawImage(artCan, 0, 0);
+  visualClarity.applySpecularSheen(normalCan, 0.16);
+  visualClarity.sharpenCanvasInPlace(normalCan);
 
   // 4. Pre-bake Glowing Win Frame & Glowing Win Pop-Out Artifact
   const winFrameCan = createBakedSprite(frameCan, size, size, '', sym.accentColor);
@@ -641,6 +644,8 @@ function create3DPopOutBonusSprites(sym, size, scarabNoFrameImg) {
   const nCtx = normalCan.getContext('2d');
   nCtx.drawImage(frameCan, 0, 0);
   nCtx.drawImage(artCan, 0, 0);
+  visualClarity.applySpecularSheen(normalCan, 0.18);
+  visualClarity.sharpenCanvasInPlace(normalCan);
 
   const winFrameCan = createBakedSprite(frameCan, size, size, '', '#fbbf24');
   const winArtCan = createBakedSprite(artCan, size, size, '', '#00e5ff');
@@ -695,6 +700,8 @@ function createBakedSprite(sourceImgOrCanvas, targetW, targetH, filterStr = '', 
     ctx.shadowBlur = 14;
   }
   ctx.drawImage(sourceImgOrCanvas, pad, pad, targetW, targetH);
+  visualClarity.applySpecularSheen(canvas, glowColor ? 0.14 : undefined);
+  visualClarity.sharpenCanvasInPlace(canvas);
   return canvas;
 }
 
@@ -772,6 +779,8 @@ function createBakedTallColumnSprite(bgImg, charImg, fireImg, isRightGuardian, b
   ctx.textBaseline = 'middle';
   ctx.fillText(bannerText || '1×3 EXPANDING WILD', cx, by + bh / 2);
 
+  visualClarity.applySpecularSheen(canvas, 0.14);
+  visualClarity.sharpenCanvasInPlace(canvas);
   return canvas;
 }
 
@@ -827,7 +836,10 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
 
   useImperativeHandle(ref, () => ({
     instantStop: () => {
-      engineRef.current?.instantStop?.();
+      return Boolean(engineRef.current?.instantStop?.());
+    },
+    isSpinning: () => {
+      return Boolean(engineRef.current?.isSpinning?.());
     },
     startSpin: (targetGrid, targetExpanded, isTurbo = false, spinMeta = null) => {
       engineRef.current?.startSpin?.(targetGrid, targetExpanded, isTurbo, spinMeta);
@@ -1122,15 +1134,15 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           const cy = r * ROW_H;
           const pad = 2;
 
-          // Tablet background (expanded to reduce space between tiles)
-          bCtx.fillStyle = 'rgba(3, 4, 10, 0.82)';
+          // Tablet background (deepened obsidian contrast so sharpened symbols pop)
+          bCtx.fillStyle = 'rgba(2, 3, 9, 0.88)';
           bCtx.beginPath();
           bCtx.roundRect(cx + pad, cy + pad, COL_W - pad * 2, ROW_H - pad * 2, 8);
           bCtx.fill();
 
-          // Beveled border
-          bCtx.strokeStyle = 'rgba(251, 191, 36, 0.18)';
-          bCtx.lineWidth = 1;
+          // Crisp gilded beveled border
+          bCtx.strokeStyle = 'rgba(255, 215, 96, 0.28)';
+          bCtx.lineWidth = 1.15;
           bCtx.stroke();
 
           // Inner carved hieroglyphic disc
@@ -1207,6 +1219,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
           drawCabochonGem(pCtx, px, nodeY, 6, 6, '#0284c7', '#38bdf8');
         });
       }
+      visualClarity.sharpenCanvasInPlace(pillarCan, { strength: 0.36, threshold: 4 });
       sprites.reelDividerPillars = pillarCan;
 
       // Cylindrical drum roll-off shadows (top/bottom curvature into cabinet bezel) + subtle crown glass highlight
@@ -1592,6 +1605,13 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       const plannedRare = plannedRareCellsByCol[reel.colIndex];
       const hasSpecialSlam = reel.hasSpecialSlam;
       const hasSpecial = reel.hasSpecial;
+      const hasHighSymbol =
+        !hasSpecial &&
+        !hasSpecialSlam &&
+        Array.isArray(reel.targetSymbols) &&
+        reel.targetSymbols.some(
+          (s) => s && (s.isWild || s.tier === 'high' || s.id === 'pharaoh' || s.id === 'cleopatra' || s.id === 'scarab')
+        );
 
       if (hasSpecialSlam) {
         const hitOrder = illuminatedTiles.length + 1;
@@ -1605,7 +1625,12 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         audioManager.spin.onReelStopped(reel.colIndex, { hasSpecial: true, hasSpecialSlam: true, hitOrder });
       } else {
         tactileImpact.onReelStop(reel.colIndex, hasSpecial, { isTurbo: reel.isTurbo });
-        audioManager.spin.onReelStopped(reel.colIndex, { hasSpecial, hasSpecialSlam: false, hitOrder: 1 });
+        audioManager.spin.onReelStopped(reel.colIndex, {
+          hasSpecial,
+          hasSpecialSlam: false,
+          hasHighSymbol,
+          hitOrder: 1,
+        });
       }
       experienceEventManager.emit('exp:reel_stop', {
         col: reel.colIndex,
@@ -1821,7 +1846,9 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       if (reels.every((r) => r.state === 'IDLE')) {
         clearActiveAnticipation();
         activeAnticipation.currentBreathScale = 1.0;
-        audioManager.spin.onAllReelsStopped();
+        try {
+          audioManager.spin.onAllReelsStopped();
+        } catch {}
         if (callbacksRef.current.onSpinComplete) {
           callbacksRef.current.onSpinComplete();
         }
@@ -2048,10 +2075,10 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     const instantStop = () => {
       if (pendingSpin.active) {
         pendingSpin.slamQueued = true;
-        return;
+        return true;
       }
       const isAnySpinning = reels.some((r) => r.state !== 'IDLE');
-      if (!isAnySpinning) return;
+      if (!isAnySpinning) return false;
       anticipationDirector.onSlamStop();
       soundEngine.stopAnticipationRiser({ resolve: 'abort' });
       ambientMusicEngine.clearSuspense?.();
@@ -2096,6 +2123,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       if (callbacksRef.current.onSpinComplete) {
         callbacksRef.current.onSpinComplete();
       }
+      return true;
     };
 
     // =========================================================================
@@ -3171,7 +3199,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
                     y: r * ROW_H + ROW_H / 2,
                   }))
                 : allPts.slice(0, activeWin.matchCount);
-            const activeLineColor = visualFeedbackEngine.getPaylineColor(activeWin.line.color, activeWinIdx);
+            const activeLineColor = visualFeedbackEngine.getPaylineColor(activeWin.line.color, winIdx);
 
             // Subtle dashed path for the full 5-reel payline template
             if (activeWin.matchCount < COLS) {
@@ -3283,6 +3311,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       beginPendingSpin,
       abortPendingSpin,
       instantStop,
+      isSpinning: () => reels.some((r) => r.state !== 'IDLE'),
       markDirty,
       triggerTileCascade,
       fastForwardCascade,

@@ -1,4 +1,4 @@
-import { CRYPTO_NETWORKS } from './config.js';
+import { CRYPTO_NETWORKS, US_STATES } from './config.js';
 import { AppError, bad, conflict, forbidden, newId, nowIso, notFound, parseScToCents } from './ledger.js';
 import { isValidEvmAddress } from './keccak.js';
 import { WebhookSignatureError } from './providers.js';
@@ -35,6 +35,7 @@ export class RedemptionService {
         embeddedWalletEnabled: false,
         nowpaymentsEnabled: false,
         cashAppBitcoinEnabled: false,
+        mailPayoutEnabled: false,
         adapters: [...this.adapters.values()].map((a) => ({ id: a.id, label: a.label, enabled: false, configured: a.configured })),
         coolingHours: r.destinationCoolingHours,
         minSc: r.minScCents / 100,
@@ -47,7 +48,7 @@ export class RedemptionService {
     const cryptoList = this.adapters.get('crypto')?.options() || [];
     const ewList = this.adapters.get('embedded_wallet')?.options() || [];
     return {
-      enabled: r.enabledMethods.length > 0,
+      enabled: true,
       enabledMethods: r.enabledMethods,
       crypto: cryptoList,
       nowpayments: npList,
@@ -55,9 +56,10 @@ export class RedemptionService {
       embeddedWalletEnabled: Boolean(this.adapters.get('embedded_wallet')?.enabled),
       nowpaymentsEnabled: Boolean(this.adapters.get('nowpayments')?.enabled),
       cashAppBitcoinEnabled: Boolean(this.adapters.get('nowpayments')?.enabled && npList.some((x) => x.currency === 'btc')),
+      mailPayoutEnabled: true,
       adapters: [...this.adapters.values()].map((a) => ({ id: a.id, label: a.label, enabled: a.enabled, configured: a.configured })),
       coolingHours: r.destinationCoolingHours, minSc: r.minScCents / 100, maxSc: r.maxScCentsPerRequest / 100, dailyLimitSc: r.dailyLimitScCents / 100,
-      notes: 'Only Sweeps Coins are redeemable, only after 1x play-through, to a verified payout address or your embedded casino wallet.',
+      notes: 'Only Sweeps Coins are redeemable after 1x play-through. During our initial launch period, all eligible prize payouts are prepared and issued by mail.',
     };
   }
 
@@ -576,6 +578,385 @@ export class RedemptionService {
         details: { asset: assetObj.id, amountScCents: r.amount_sc_cents, amountAtomic: r.amount_atomic, cryptoLedgerId: cryptoEntry.id },
       });
       return { cryptoLedgerId: cryptoEntry.id, redemption: this.publicRedemption(this._get(id)) };
+    });
+  }
+
+  // ---- Launch-Period Mailed Prize Payouts ----------------------------------
+
+  _validateMailDetails(user, payload = {}) {
+    const fullName = String(payload.fullName || '').trim().replace(/\s+/g, ' ');
+    if (fullName.length < 2 || fullName.length > 120) {
+      throw bad('INVALID_NAME', 'Please enter your full legal name (2–120 characters).');
+    }
+    const email = String(payload.email || user?.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 160) {
+      throw bad('INVALID_EMAIL', 'Please enter a valid email address for payout status updates.');
+    }
+    const phone = String(payload.phone || '').trim().slice(0, 32);
+    if (phone && !/^[0-9+().\-\s]{7,32}$/.test(phone)) {
+      throw bad('INVALID_PHONE', 'Please enter a valid phone number or leave it blank.');
+    }
+    const addressLine1 = String(payload.addressLine1 || '').trim().replace(/\s+/g, ' ');
+    if (addressLine1.length < 4 || addressLine1.length > 160) {
+      throw bad('INVALID_ADDRESS', 'Please enter your street mailing address.');
+    }
+    const addressLine2 = String(payload.addressLine2 || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+    const city = String(payload.city || '').trim().replace(/\s+/g, ' ');
+    if (city.length < 2 || city.length > 80) {
+      throw bad('INVALID_CITY', 'Please enter a valid city.');
+    }
+    const state = String(payload.state || user?.state || '').trim().toUpperCase();
+    if (!US_STATES.includes(state)) {
+      throw bad('INVALID_STATE', 'Please select a valid U.S. state.');
+    }
+    if ((this.config.compliance?.blockedStates || []).includes(state)) {
+      throw forbidden('RESTRICTED_JURISDICTION', `Prize payouts by mail are not available in ${state}.`);
+    }
+    const postalCode = String(payload.postalCode || '').trim().toUpperCase();
+    if (!/^\d{5}(-\d{4})?$/.test(postalCode)) {
+      throw bad('INVALID_POSTAL_CODE', 'Please enter a valid 5-digit U.S. ZIP code (e.g., 55110 or 55110-2669).');
+    }
+    const deliveryNotes = String(payload.deliveryNotes || '').trim().slice(0, 300);
+    return { fullName, email, phone, addressLine1, addressLine2, city, state, postalCode, deliveryNotes };
+  }
+
+  _publicMailProfile(row) {
+    if (!row) return null;
+    return {
+      fullName: row.full_name,
+      email: row.email,
+      phone: row.phone || '',
+      addressLine1: row.address_line1,
+      addressLine2: row.address_line2 || '',
+      city: row.city,
+      state: row.state,
+      postalCode: row.postal_code,
+      deliveryNotes: row.delivery_notes || '',
+      updatedAt: row.updated_at,
+    };
+  }
+
+  _publicMailPayout(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      amountSc: row.amount_sc_cents / 100,
+      amountUsd: row.amount_sc_cents / 100,
+      fullName: row.full_name,
+      email: row.email,
+      phone: row.phone || '',
+      addressLine1: row.address_line1,
+      addressLine2: row.address_line2 || '',
+      city: row.city,
+      state: row.state,
+      postalCode: row.postal_code,
+      deliveryNotes: row.delivery_notes || '',
+      status: row.status,
+      carrier: row.carrier || '',
+      trackingNumber: row.tracking_number || '',
+      reason: row.status === 'rejected' ? row.reason : null,
+      mailedAt: row.mailed_at || null,
+      completedAt: row.completed_at || null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  getMailProfile(userId) {
+    const row = this.db.get('SELECT * FROM mail_payout_profiles WHERE user_id = ?', userId);
+    return this._publicMailProfile(row);
+  }
+
+  saveMailProfile(user, payload = {}, { geo = null } = {}) {
+    if (this.config.store?.entertainmentOnly) {
+      throw forbidden('REDEMPTIONS_DISABLED', 'Redemptions are disabled in entertainment-only Gold Coins mode.');
+    }
+    this.accounts.assertCanPlaySc(user, geo);
+    const clean = this._validateMailDetails(user, payload);
+    const now = nowIso();
+    this.db.run(
+      `INSERT INTO mail_payout_profiles
+         (user_id,full_name,email,phone,address_line1,address_line2,city,state,postal_code,delivery_notes,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         full_name = excluded.full_name,
+         email = excluded.email,
+         phone = excluded.phone,
+         address_line1 = excluded.address_line1,
+         address_line2 = excluded.address_line2,
+         city = excluded.city,
+         state = excluded.state,
+         postal_code = excluded.postal_code,
+         delivery_notes = excluded.delivery_notes,
+         updated_at = excluded.updated_at`,
+      user.id, clean.fullName, clean.email, clean.phone, clean.addressLine1, clean.addressLine2,
+      clean.city, clean.state, clean.postalCode, clean.deliveryNotes, now
+    );
+    this.audit.record({
+      actorId: user.id,
+      actorRole: user.role,
+      action: 'MAIL_PROFILE_SAVED',
+      targetType: 'mail_profile',
+      targetId: user.id,
+      details: { city: clean.city, state: clean.state, postalCode: clean.postalCode },
+    });
+    return { profile: this.getMailProfile(user.id) };
+  }
+
+  requestMailPayout(user, payload = {}, { geo = null } = {}) {
+    if (this.config.store?.entertainmentOnly) {
+      throw forbidden('REDEMPTIONS_DISABLED', 'Redemptions are disabled in entertainment-only Gold Coins mode.');
+    }
+    this.accounts.assertCanPlaySc(user, geo);
+    const rc = this.config.redemptions;
+    const idempotencyKey = String(payload.idempotencyKey || '').trim();
+    if (!/^[A-Za-z0-9_-]{8,80}$/.test(idempotencyKey)) {
+      throw bad('IDEMPOTENCY_KEY_REQUIRED', 'A valid Idempotency-Key is required.');
+    }
+    const cents = parseScToCents(payload.amountSc);
+    if (cents < rc.minScCents) throw bad('BELOW_MINIMUM', `Minimum mailed payout is ${(rc.minScCents / 100).toFixed(2)} SC.`);
+    if (cents > rc.maxScCentsPerRequest) throw bad('ABOVE_MAXIMUM', `Maximum per request is ${(rc.maxScCentsPerRequest / 100).toFixed(2)} SC.`);
+    const clean = this._validateMailDetails(user, payload);
+
+    return this.db.tx(() => {
+      const dup = this.db.get('SELECT * FROM mail_payout_requests WHERE user_id = ? AND idempotency_key = ?', user.id, idempotencyKey);
+      if (dup) {
+        if (dup.amount_sc_cents !== cents || dup.address_line1 !== clean.addressLine1 || dup.postal_code !== clean.postalCode) {
+          throw conflict('IDEMPOTENCY_MISMATCH', 'Idempotency key reused with different payout parameters.');
+        }
+        return { request: this._publicMailPayout(dup), profile: this.getMailProfile(user.id), replayed: true };
+      }
+
+      if (this.db.get("SELECT 1 x FROM mail_payout_requests WHERE user_id = ? AND status IN ('pending_review','approved','mailed')", user.id)) {
+        throw conflict('MAIL_PAYOUT_IN_PROGRESS', 'You already have a mailed payout request being prepared. You will be notified as soon as it is dispatched.');
+      }
+      if (this.db.get("SELECT 1 x FROM redemptions WHERE user_id = ? AND status IN ('pending','under_review','approved','processing')", user.id)) {
+        throw conflict('REDEMPTION_IN_PROGRESS', 'You already have a redemption in progress.');
+      }
+
+      const since = new Date(Date.now() - 86400e3).toISOString();
+      const recentMail = this.db.get(
+        "SELECT COUNT(*) n, COALESCE(SUM(amount_sc_cents),0) s FROM mail_payout_requests WHERE user_id = ? AND created_at >= ? AND status NOT IN ('rejected','cancelled')",
+        user.id, since
+      );
+      const recentStd = this.db.get(
+        "SELECT COUNT(*) n, COALESCE(SUM(amount_sc_cents),0) s FROM redemptions WHERE user_id = ? AND created_at >= ? AND status NOT IN ('rejected','failed','cancelled')",
+        user.id, since
+      );
+      if ((recentMail.n + recentStd.n) >= rc.maxRequestsPerDay) {
+        throw forbidden('VELOCITY_LIMIT', 'Daily payout request limit reached.');
+      }
+      if ((recentMail.s + recentStd.s + cents) > rc.dailyLimitScCents) {
+        throw forbidden('DAILY_LIMIT', 'Daily payout limit reached.');
+      }
+
+      const w = this.ledger.getWallet(user.id);
+      const redeemable = Math.max(0, w.sc - w.sc_unplayed);
+      if (cents > redeemable) {
+        throw new AppError(402, 'NOT_ELIGIBLE', `Only ${(redeemable / 100).toFixed(2)} SC is eligible to cash out right now (1× play-through applies to promotional SC).`);
+      }
+
+      const id = newId('mp');
+      const now = nowIso();
+      this.db.run(
+        `INSERT INTO mail_payout_profiles
+           (user_id,full_name,email,phone,address_line1,address_line2,city,state,postal_code,delivery_notes,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           full_name = excluded.full_name,
+           email = excluded.email,
+           phone = excluded.phone,
+           address_line1 = excluded.address_line1,
+           address_line2 = excluded.address_line2,
+           city = excluded.city,
+           state = excluded.state,
+           postal_code = excluded.postal_code,
+           delivery_notes = excluded.delivery_notes,
+           updated_at = excluded.updated_at`,
+        user.id, clean.fullName, clean.email, clean.phone, clean.addressLine1, clean.addressLine2,
+        clean.city, clean.state, clean.postalCode, clean.deliveryNotes, now
+      );
+
+      this.db.run(
+        `INSERT INTO mail_payout_requests
+           (id,user_id,amount_sc_cents,full_name,email,phone,address_line1,address_line2,city,state,postal_code,delivery_notes,status,idempotency_key,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        id, user.id, cents, clean.fullName, clean.email, clean.phone, clean.addressLine1, clean.addressLine2,
+        clean.city, clean.state, clean.postalCode, clean.deliveryNotes, 'pending_review', idempotencyKey, now, now
+      );
+
+      this.ledger.post({
+        userId: user.id, type: 'REDEMPTION_RESERVE', currency: 'SC', bucket: 'AVAILABLE', amount: -cents,
+        idempotencyKey: `mail_payout:${id}:reserve:out`, refType: 'mail_payout', refId: id,
+        metadata: { channel: 'mail', city: clean.city, state: clean.state },
+      });
+      this.ledger.post({
+        userId: user.id, type: 'REDEMPTION_RESERVE', currency: 'SC', bucket: 'HOLD', amount: cents,
+        idempotencyKey: `mail_payout:${id}:reserve:in`, refType: 'mail_payout', refId: id,
+        metadata: { channel: 'mail', city: clean.city, state: clean.state },
+      });
+
+      this.audit.record({
+        actorId: user.id,
+        actorRole: user.role,
+        action: 'MAIL_PAYOUT_REQUESTED',
+        targetType: 'mail_payout',
+        targetId: id,
+        details: { amountScCents: cents, city: clean.city, state: clean.state, postalCode: clean.postalCode },
+      });
+
+      return {
+        request: this._publicMailPayout(this.db.get('SELECT * FROM mail_payout_requests WHERE id = ?', id)),
+        profile: this.getMailProfile(user.id),
+        replayed: false,
+      };
+    });
+  }
+
+  listMailPayoutsForUser(userId) {
+    return this.db
+      .all('SELECT * FROM mail_payout_requests WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', userId)
+      .map((row) => this._publicMailPayout(row));
+  }
+
+  cancelMailPayout(user, id) {
+    return this.db.tx(() => {
+      const r = this.db.get('SELECT * FROM mail_payout_requests WHERE id = ? AND user_id = ?', id, user.id);
+      if (!r) throw notFound('NOT_FOUND', 'Mailed payout request not found.');
+      if (r.status !== 'pending_review') {
+        throw conflict('BAD_STATE', 'Only requests awaiting review can be cancelled.');
+      }
+      const now = nowIso();
+      const upd = this.db.run(
+        "UPDATE mail_payout_requests SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'pending_review'",
+        now, id
+      );
+      if (upd.changes !== 1) throw conflict('BAD_STATE', 'Request changed concurrently.');
+      this.ledger.post({
+        userId: r.user_id, type: 'REDEMPTION_RELEASE', currency: 'SC', bucket: 'HOLD', amount: -r.amount_sc_cents,
+        idempotencyKey: `mail_payout:${id}:cancel:out`, refType: 'mail_payout', refId: id,
+      });
+      this.ledger.post({
+        userId: r.user_id, type: 'REDEMPTION_RELEASE', currency: 'SC', bucket: 'AVAILABLE', amount: r.amount_sc_cents,
+        idempotencyKey: `mail_payout:${id}:cancel:in`, refType: 'mail_payout', refId: id,
+      });
+      this.audit.record({
+        actorId: user.id, actorRole: user.role, action: 'MAIL_PAYOUT_CANCELLED', targetType: 'mail_payout', targetId: id,
+        details: { amountScCents: r.amount_sc_cents },
+      });
+      return this._publicMailPayout(this.db.get('SELECT * FROM mail_payout_requests WHERE id = ?', id));
+    });
+  }
+
+  listAllMailPayouts({ status = null, limit = 200 } = {}) {
+    const lim = Math.min(250, Math.max(1, Number(limit) || 200));
+    if (status) {
+      return this.db.all(
+        `SELECT m.*, u.email account_email, u.kyc_status
+         FROM mail_payout_requests m
+         LEFT JOIN users u ON u.id = m.user_id
+         WHERE m.status = ?
+         ORDER BY m.created_at DESC LIMIT ?`,
+        String(status), lim
+      );
+    }
+    return this.db.all(
+      `SELECT m.*, u.email account_email, u.kyc_status
+       FROM mail_payout_requests m
+       LEFT JOIN users u ON u.id = m.user_id
+       ORDER BY m.created_at DESC LIMIT ?`,
+      lim
+    );
+  }
+
+  approveMailPayout(staff, id, { notes = '' } = {}) {
+    return this.db.tx(() => {
+      const r = this.db.get('SELECT * FROM mail_payout_requests WHERE id = ?', id);
+      if (!r) throw notFound('NOT_FOUND', 'Mailed payout request not found.');
+      if (r.user_id === staff.id) throw forbidden('SELF_APPROVAL', 'You cannot approve your own payout.');
+      if (r.status !== 'pending_review') throw conflict('BAD_STATE', `Cannot approve from ${r.status}.`);
+      const now = nowIso();
+      this.db.run(
+        "UPDATE mail_payout_requests SET status = 'approved', reviewed_by = ?, admin_notes = ?, updated_at = ? WHERE id = ? AND status = 'pending_review'",
+        staff.id, String(notes || r.admin_notes || '').slice(0, 300), now, id
+      );
+      this.audit.record({
+        actorId: staff.id, actorRole: staff.role, action: 'MAIL_PAYOUT_APPROVED', targetType: 'mail_payout', targetId: id,
+        details: { amountScCents: r.amount_sc_cents },
+      });
+      return this._publicMailPayout(this.db.get('SELECT * FROM mail_payout_requests WHERE id = ?', id));
+    });
+  }
+
+  markMailPayoutMailed(staff, id, { carrier = 'USPS', trackingNumber = '', notes = '' } = {}) {
+    return this.db.tx(() => {
+      const r = this.db.get('SELECT * FROM mail_payout_requests WHERE id = ?', id);
+      if (!r) throw notFound('NOT_FOUND', 'Mailed payout request not found.');
+      if (r.user_id === staff.id) throw forbidden('SELF_APPROVAL', 'You cannot dispatch your own payout.');
+      if (!['pending_review', 'approved'].includes(r.status)) throw conflict('BAD_STATE', `Cannot mark mailed from ${r.status}.`);
+      const cleanCarrier = String(carrier || 'USPS').trim().slice(0, 40) || 'USPS';
+      const cleanTracking = String(trackingNumber || '').trim().slice(0, 80);
+      const now = nowIso();
+      this.db.run(
+        "UPDATE mail_payout_requests SET status = 'mailed', carrier = ?, tracking_number = ?, admin_notes = ?, reviewed_by = COALESCE(reviewed_by, ?), mailed_at = ?, updated_at = ? WHERE id = ?",
+        cleanCarrier, cleanTracking, String(notes || r.admin_notes || '').slice(0, 300), staff.id, now, now, id
+      );
+      this.audit.record({
+        actorId: staff.id, actorRole: staff.role, action: 'MAIL_PAYOUT_MAILED', targetType: 'mail_payout', targetId: id,
+        details: { carrier: cleanCarrier, trackingNumber: cleanTracking || null },
+      });
+      return this._publicMailPayout(this.db.get('SELECT * FROM mail_payout_requests WHERE id = ?', id));
+    });
+  }
+
+  completeMailPayout(staff, id, { notes = '' } = {}) {
+    return this.db.tx(() => {
+      const r = this.db.get('SELECT * FROM mail_payout_requests WHERE id = ?', id);
+      if (!r) throw notFound('NOT_FOUND', 'Mailed payout request not found.');
+      if (!['approved', 'mailed'].includes(r.status)) throw conflict('BAD_STATE', `Cannot complete from ${r.status}.`);
+      const now = nowIso();
+      this.ledger.post({
+        userId: r.user_id, type: 'REDEMPTION_PAID', currency: 'SC', bucket: 'HOLD', amount: -r.amount_sc_cents,
+        idempotencyKey: `mail_payout:${id}:paid`, refType: 'mail_payout', refId: id,
+        metadata: { channel: 'mail', carrier: r.carrier || 'USPS', trackingNumber: r.tracking_number || null },
+      });
+      this.db.run(
+        "UPDATE mail_payout_requests SET status = 'completed', admin_notes = ?, completed_at = ?, updated_at = ? WHERE id = ?",
+        String(notes || r.admin_notes || '').slice(0, 300), now, now, id
+      );
+      this.audit.record({
+        actorId: staff.id, actorRole: staff.role, action: 'MAIL_PAYOUT_COMPLETED', targetType: 'mail_payout', targetId: id,
+        details: { amountScCents: r.amount_sc_cents, trackingNumber: r.tracking_number || null },
+      });
+      return this._publicMailPayout(this.db.get('SELECT * FROM mail_payout_requests WHERE id = ?', id));
+    });
+  }
+
+  rejectMailPayout(staff, id, reason) {
+    if (!reason || String(reason).trim().length < 5) throw bad('REASON_REQUIRED', 'A reason (5+ characters) is required.');
+    return this.db.tx(() => {
+      const r = this.db.get('SELECT * FROM mail_payout_requests WHERE id = ?', id);
+      if (!r) throw notFound('NOT_FOUND', 'Mailed payout request not found.');
+      if (!['pending_review', 'approved'].includes(r.status)) throw conflict('BAD_STATE', `Cannot reject from ${r.status}.`);
+      const cleanReason = String(reason).trim().slice(0, 300);
+      const now = nowIso();
+      this.db.run(
+        "UPDATE mail_payout_requests SET status = 'rejected', reason = ?, reviewed_by = ?, updated_at = ? WHERE id = ?",
+        cleanReason, staff.id, now, id
+      );
+      this.ledger.post({
+        userId: r.user_id, type: 'REDEMPTION_RELEASE', currency: 'SC', bucket: 'HOLD', amount: -r.amount_sc_cents,
+        idempotencyKey: `mail_payout:${id}:reject:out`, refType: 'mail_payout', refId: id,
+      });
+      this.ledger.post({
+        userId: r.user_id, type: 'REDEMPTION_RELEASE', currency: 'SC', bucket: 'AVAILABLE', amount: r.amount_sc_cents,
+        idempotencyKey: `mail_payout:${id}:reject:in`, refType: 'mail_payout', refId: id,
+      });
+      this.audit.record({
+        actorId: staff.id, actorRole: staff.role, action: 'MAIL_PAYOUT_REJECTED', targetType: 'mail_payout', targetId: id,
+        details: { reason: cleanReason, amountScCents: r.amount_sc_cents },
+      });
+      return this._publicMailPayout(this.db.get('SELECT * FROM mail_payout_requests WHERE id = ?', id));
     });
   }
 

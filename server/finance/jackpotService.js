@@ -36,7 +36,8 @@ function unitsToDisplay(units, currency) {
  *   2. Exact integer basis-point sub-unit accounting (`SUB_UNIT_SCALE = 10,000`) — zero rounding drift.
  *   3. Bet-invariant theoretical RTP (4.00%) across every valid wager level via proportional progressive odds.
  *   4. Immutable append-only `jackpot_wins` confirmation receipts + double-entry `JACKPOT_WIN` ledgering.
- *   5. Overflow above hard exposure caps routes 100% into the tier's reserve reservoir for post-hit re-seeding.
+ *   5. Overflow above hard exposure caps routes 100% into the tier's player overflow reservoir and rolls
+ *      forward ON TOP OF the fresh house-funded seed on the next hit (zero house recapture; exact 4.0000% RTP).
  */
 export class JackpotService {
   constructor({ db, ledger, audit = null, config }) {
@@ -163,11 +164,18 @@ export class JackpotService {
         progressiveUnits = Math.max(0, payoutUnits - seedUnits);
         poolBeforeUnits = payoutUnits;
 
-        // Fund re-seed from overflow reservoir first, then tracked seed reserve
-        const fromOverflow = Math.min(poolRow.overflow_sub_units, poolRow.seed_sub_units);
-        const remainingOverflow = poolRow.overflow_sub_units - fromOverflow;
-        const fromReserve = poolRow.seed_sub_units - fromOverflow;
-        const nextPoolSub = poolRow.seed_sub_units + remainderSub;
+        // 100% player-conserving overflow roll-forward:
+        // House ALWAYS funds the fresh seed from tracked seed reserve; any accrued overflow
+        // above cap spills immediately ON TOP OF the fresh seed (clamped at cap) so zero
+        // player progressive contributions are ever recaptured by the house.
+        const fromReserve = poolRow.seed_sub_units;
+        const baseNextPoolSub = poolRow.seed_sub_units + remainderSub;
+        const capHeadroomSub = poolRow.cap_sub_units !== null
+          ? Math.max(0, poolRow.cap_sub_units - baseNextPoolSub)
+          : poolRow.overflow_sub_units;
+        const spillFromOverflow = Math.min(poolRow.overflow_sub_units, capHeadroomSub);
+        const remainingOverflow = poolRow.overflow_sub_units - spillFromOverflow;
+        const nextPoolSub = baseNextPoolSub + spillFromOverflow;
         poolAfterUnits = Math.floor(nextPoolSub / SUB_UNIT_SCALE);
 
         this.db.run(

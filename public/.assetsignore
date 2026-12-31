@@ -1,0 +1,3 @@
+# Exclude source archives and Windows Zone.Identifier metadata from Cloudflare Workers static assets
+*.zip
+*:Zone.Identifier

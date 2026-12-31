@@ -21,11 +21,12 @@
 //   3. Zero floating-point drift & zero rounding loss: progressive balances, contributions,
 //      overflow reservoirs, and seed reserves use integer basis-point sub-units (1 unit = 10,000 sub-units).
 //   4. Any progressive contribution above a tier's hard exposure cap flows 100% into that tier's
-//      overflow reservoir to fund immediate post-hit re-seeding (never pocketed by the house).
+//      overflow reservoir and rolls forward ON TOP OF the fresh house-funded seed after the next hit
+//      (100% player-conserving; never recaptured to offset house seed funding).
 //   5. Preserves 100% of existing base-game ReelStripModel & SlotMathEngine RNG and paytable integrity.
 // ============================================================================
 
-export const JACKPOT_CONFIG_VERSION = '2.0.0-hybrid-proportional';
+export const JACKPOT_CONFIG_VERSION = '2.1.0-hybrid-proportional';
 
 /** Integer sub-unit scale (10,000 sub-units = 1 GC or 1 SC cent). Eliminates rounding loss on small bets. */
 export const SUB_UNIT_SCALE = 10_000;
@@ -274,21 +275,25 @@ export function analyzeJackpotTier(tier, { currency = 'GC', betUnits = null, ref
   const expectedGrowthUnits = tier.type === 'progressive' ? cRate * expectedCycleWagerUnits : 0;
   const uncappedExpectedPayoutUnits = seedUnits + expectedGrowthUnits;
 
-  // Exact truncated expectation when progressive has a hard cap C (exponential/geometric upper tail):
-  // E[min(S + c*W, C)] = S + c*E[W]*(1 - exp(-(C - S)/(c*E[W])))
-  let expectedPayoutUnits = uncappedExpectedPayoutUnits;
+  // Exact cap-hit risk & steady-state cycle expectation:
+  //   - Single-cycle truncated expectation before overflow roll-forward:
+  //       E[min(S + G, C)] = S + E[G] * (1 - exp(-(C - S) / E[G]))
+  //   - Because overflow above cap C rolls forward 100% onto the next cycle ON TOP OF the fresh house-funded seed,
+  //     the long-run steady-state expected payout per cycle equals S + E[G], making totalRtp = seedRtp + incrementRtp EXACT.
+  let singleCycleCappedPayoutUnits = uncappedExpectedPayoutUnits;
   let capHitProbPerCycle = 0;
   if (tier.type === 'progressive' && capUnits && expectedGrowthUnits > 0) {
     const headroom = Math.max(0, capUnits - seedUnits);
     capHitProbPerCycle = Math.exp(-headroom / expectedGrowthUnits);
-    expectedPayoutUnits = seedUnits + expectedGrowthUnits * (1 - capHitProbPerCycle);
+    singleCycleCappedPayoutUnits = seedUnits + expectedGrowthUnits * (1 - capHitProbPerCycle);
   }
+  const expectedPayoutUnits = uncappedExpectedPayoutUnits;
 
   const seedRtp = tier.type === 'fixed'
     ? p * tier.baseMultiplier
     : (tier.refProb * seedUnits) / refBet;
   const incrementRtp = tier.type === 'progressive' ? cRate : 0;
-  // Note: overflow above cap feeds the next-seed reserve reservoir, so effective ecosystem RTP remains seedRtp + incrementRtp
+  // Exact total RTP under 100% player-conserving overflow roll-forward:
   const totalRtp = seedRtp + incrementRtp;
 
   // Recommended liquidity reserve:
@@ -319,6 +324,7 @@ export function analyzeJackpotTier(tier, { currency = 'GC', betUnits = null, ref
     seedUnits,
     expectedGrowthUnits,
     expectedPayoutUnits,
+    singleCycleCappedPayoutUnits,
     expectedPayoutMultOfRef: expectedPayoutUnits / refBet,
     capUnits,
     capHitProbPerCycle,

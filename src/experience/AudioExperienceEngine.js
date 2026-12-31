@@ -11,11 +11,14 @@
 
 import { soundEngine } from '../audio/soundEngine.js';
 import { ambientMusicEngine } from '../audio/ambientMusicEngine.js';
+import { audioManager } from '../audio/AudioManager.js';
 import { playerPreferenceManager } from './PlayerPreferenceManager.js';
 
 class AudioExperienceEngine {
   constructor() {
     this._unsubscribePrefs = null;
+    this._unsubscribeAudioVol = null;
+    this._syncing = false;
   }
 
   init() {
@@ -26,52 +29,86 @@ class AudioExperienceEngine {
         this._applyPrefs(next);
       });
     }
+    // Keep ExperienceSettingsModal sliders aligned when user adjusts AudioSettingsPanel
+    if (!this._unsubscribeAudioVol) {
+      this._unsubscribeAudioVol = audioManager.volume.subscribe((volState) => {
+        if (this._syncing) return;
+        this._syncing = true;
+        try {
+          const cur = playerPreferenceManager.getPrefs();
+          const mappedMusic = Math.min(0.6, Number((volState.musicVolume * 0.6).toFixed(2)));
+          if (
+            Math.abs(cur.sfxVolume - volState.sfxVolume) > 0.02 ||
+            cur.sfxMuted !== (volState.masterMuted || volState.sfxMuted) ||
+            cur.musicMuted !== (volState.masterMuted || volState.musicMuted) ||
+            Math.abs(cur.musicVolume - mappedMusic) > 0.03
+          ) {
+            playerPreferenceManager.update({
+              sfxVolume: volState.sfxVolume,
+              sfxMuted: Boolean(volState.masterMuted || volState.sfxMuted),
+              musicVolume: mappedMusic,
+              musicMuted: Boolean(volState.masterMuted || volState.musicMuted),
+            });
+          }
+        } catch (_) {}
+        this._syncing = false;
+      });
+    }
   }
 
   _applyPrefs(prefs) {
-    soundEngine.setMuted(Boolean(prefs.sfxMuted));
-    if (soundEngine.masterGain && soundEngine.ctx) {
-      try {
-        soundEngine.masterGain.gain.setTargetAtTime(
-          prefs.sfxMuted ? 0 : prefs.sfxVolume,
-          soundEngine.ctx.currentTime,
-          0.03
-        );
-      } catch {
-        // Ignore in headless tests
+    if (this._syncing) return;
+    this._syncing = true;
+    try {
+      // Bridge unified Experience preferences into centralized AudioManager.volume
+      const curVol = audioManager.volume.getState();
+      if (Math.abs(curVol.sfxVolume - prefs.sfxVolume) > 0.01) {
+        audioManager.volume.setSfxVolume(prefs.sfxVolume);
       }
-    }
-    ambientMusicEngine.setVolume?.(prefs.musicVolume);
-    if (prefs.musicMuted !== ambientMusicEngine.isMuted) {
-      ambientMusicEngine.setMuted?.(Boolean(prefs.musicMuted));
+      if (curVol.sfxMuted !== Boolean(prefs.sfxMuted)) {
+        audioManager.volume.setSfxMuted(Boolean(prefs.sfxMuted));
+      }
+      const normMusic = Math.max(0, Math.min(1, Number((prefs.musicVolume / 0.6).toFixed(3))));
+      if (Math.abs(curVol.musicVolume - normMusic) > 0.02) {
+        audioManager.volume.setMusicVolume(normMusic);
+      }
+      if (curVol.musicMuted !== Boolean(prefs.musicMuted)) {
+        audioManager.volume.setMusicMuted(Boolean(prefs.musicMuted));
+      }
+
+      soundEngine.setMuted(Boolean(prefs.sfxMuted));
+      if (soundEngine.masterGain && soundEngine.ctx) {
+        try {
+          soundEngine.masterGain.gain.setTargetAtTime(
+            prefs.sfxMuted ? 0 : prefs.sfxVolume,
+            soundEngine.ctx.currentTime,
+            0.03
+          );
+        } catch {
+          // Ignore in headless tests
+        }
+      }
+      ambientMusicEngine.setVolume?.(prefs.musicVolume);
+      if (prefs.musicMuted !== ambientMusicEngine.isMuted) {
+        ambientMusicEngine.setMuted?.(Boolean(prefs.musicMuted));
+      }
+    } finally {
+      this._syncing = false;
     }
   }
 
   onSpinStart() {
-    soundEngine.playSpinStart?.();
+    // Primary spin audio is handled cleanly by AudioManager.spin (avoid duplicate synth clashes)
   }
 
   onOutcome(outcomeType, { isBig = false } = {}) {
-    if (outcomeType === 'partial_return') {
-      // Dixon et al. (2013): Do NOT play celebratory win audio for a net loss!
-      soundEngine.playButtonClick?.(380);
-      return;
-    }
-    if (outcomeType === 'net_win') {
-      if (isBig) {
-        ambientMusicEngine.duck?.(true);
-        soundEngine.playWinCelebration?.(true);
-      } else {
-        soundEngine.playWin?.(false);
-      }
-      return;
-    }
-    if (outcomeType === 'bonus') {
+    // Primary outcome & anti-LDW audio is handled once by AudioManager.rewards.playOutcome();
+    // only coordinate ambient music ducking here to prevent double-triggered high-pitched synths.
+    if (outcomeType === 'net_win' && isBig) {
       ambientMusicEngine.duck?.(true);
-      soundEngine.playBonusTrigger?.();
-      return;
+    } else if (outcomeType === 'bonus') {
+      ambientMusicEngine.duck?.(true);
     }
-    // outcomeType === 'no_win': intentionally calm, no deceptive near-miss riser
   }
 
   onCelebrationEnd() {

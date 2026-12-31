@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Sparkles, Zap, Flame, Crown, Play, Trophy } from 'lucide-react';
-import { soundEngine } from '../audio/soundEngine';
+import { audioManager } from '../audio/AudioManager';
 
 /**
  * 2026 Guardian Bonus Celebration Modal:
@@ -18,14 +18,12 @@ export default function GuardianBonusCelebrationModal({
   initialSpins = 6,
   blacklightSpins = 10,
 }) {
-  // Play celebratory fanfare and let the player freely choose which bonus round to enter
+  // Bonus entrance soundtrack is orchestrated by audioManager.bonus.enterBonus in App.jsx;
+  // layer a refined reward reveal shimmer when the choice portal opens.
   useEffect(() => {
     if (!isOpen) return;
     try {
-      soundEngine.playBonusTrigger?.();
-      setTimeout(() => {
-        soundEngine.playCollectorFullFanfare?.();
-      }, 200);
+      audioManager.rewards.playRewardReveal();
     } catch {}
   }, [isOpen]);
 
@@ -123,7 +121,7 @@ export default function GuardianBonusCelebrationModal({
             type="button"
             className="guardian-bonus-primary-btn"
             onClick={() => {
-              soundEngine.playButtonClick?.(720);
+              audioManager.playUiClick();
               onStartFreeSpins?.();
             }}
           >
@@ -141,7 +139,7 @@ export default function GuardianBonusCelebrationModal({
               type="button"
               className="guardian-bonus-blacklight-btn"
               onClick={() => {
-                soundEngine.playButtonClick?.(960);
+                audioManager.playUiClick();
                 onStartBlacklightSpins?.();
               }}
             >
@@ -157,7 +155,7 @@ export default function GuardianBonusCelebrationModal({
               type="button"
               className="guardian-bonus-secondary-btn"
               onClick={() => {
-                soundEngine.playButtonClick?.(580);
+                audioManager.playUiClick();
                 onEnterBonusVault?.();
               }}
             >
@@ -171,7 +169,7 @@ export default function GuardianBonusCelebrationModal({
               type="button"
               className="guardian-bonus-secondary-btn"
               onClick={() => {
-                soundEngine.playButtonClick?.(680);
+                audioManager.playUiClick();
                 onLaunchCelestialOverload?.();
               }}
             >

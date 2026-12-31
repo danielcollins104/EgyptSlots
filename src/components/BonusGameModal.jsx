@@ -909,12 +909,9 @@ export default function BonusGameModal({
         if (pickedTile?.kind === 'trap') {
           soundEngine.playAscensionCrash?.();
         } else if (pickedTile?.kind === 'key') {
-          soundEngine.playBonusTrigger?.();
           audioManager.bonus.playFeatureCue('vault_pick_special');
           spawnFloatingWinBurst(`🗝️ ${pickedTile.label}!`, 'BANK OR DESCEND DEEPER!', { variant: 'emerald', deltaCoins: delta });
         } else if (pickedTile?.kind === 'jackpot') {
-          soundEngine.playWin(true);
-          soundEngine.playThunderStrike?.();
           audioManager.bonus.playFeatureCue('jackpot_hit', {
             wager: effectiveBet,
             payout: delta,
@@ -922,23 +919,22 @@ export default function BonusGameModal({
           });
           spawnFloatingWinBurst(`+${formatAmt(delta)}`, `${pickedTile.label}!`, { isJackpot: true, variant: 'royal', deltaCoins: delta });
         } else {
-          soundEngine.playBonusPick?.(false);
           audioManager.bonus.playFeatureCue('vault_pick_safe');
           if (delta > 0) spawnFloatingWinBurst(`+${formatAmt(delta)}`, pickedTile?.label || 'RELIC!', { variant: 'gold', deltaCoins: delta });
         }
       } else if (action === 'use_shield') {
-        soundEngine.playBonusPick?.(true);
+        audioManager.rewards.playMetallicChime();
         spawnFloatingWinBurst('🛡️ CURSE BLOCKED!', 'ANKH SHIELD SAVED 100% LOOT!', { variant: 'emerald' });
       } else if (action === 'descend') {
-        soundEngine.playBonusTrigger?.();
+        audioManager.bonus.playFeatureCue('vault_pick_special');
         spawnFloatingWinBurst(`FLOOR ${b.state.floor}!`, 'PRIOR FLOOR 100% SAFELY BANKED!', { variant: 'royal' });
       } else if (action === 'bank') {
-        soundEngine.playAscensionCashOut?.();
+        audioManager.rewards.playRewardReveal();
       }
 
       if (b.completed) {
         setServerTotalWin(b.totalWin ?? nextTotal);
-        soundEngine.playWinCelebration?.('epic');
+        audioManager.rewards.playSpecialEventCompleted();
       }
     } catch (err) {
       setVaultBanner(err?.message || 'Unable to process vault action.');
@@ -978,10 +974,9 @@ export default function BonusGameModal({
       if (b.state.crashed) {
         soundEngine.playAscensionCrash?.();
       } else if (action === 'cashout') {
-        soundEngine.playAscensionCashOut?.();
+        audioManager.rewards.playRewardReveal();
         setRaCashoutShower(true);
       } else {
-        soundEngine.playAscensionStep?.(Math.max(0, b.state.gateIndex || 0));
         audioManager.bonus.playFeatureCue('ascension_step', { step: b.state.gateIndex || 0 });
         setRaGateBurstStep(b.state.gateIndex);
         spawnFloatingWinBurst(
@@ -993,7 +988,7 @@ export default function BonusGameModal({
 
       if (b.completed) {
         setServerTotalWin(b.totalWin ?? nextTotal);
-        if (!b.state.crashed) soundEngine.playWinCelebration?.('epic');
+        if (!b.state.crashed) audioManager.rewards.playSpecialEventCompleted();
       }
     } catch (err) {
       setRaBanner(err?.message || 'Unable to process ascension step.');
@@ -1045,16 +1040,12 @@ export default function BonusGameModal({
     const spawnY = rect ? rect.top + rect.height / 2 : window.innerHeight / 2;
 
     if (prize.kind === 'multiplier') {
-      soundEngine.playBonusPick(true);
       audioManager.rewards.playMultiplierActivated(nextMult);
       setMultiplierBlaze(true);
       setTimeout(() => setMultiplierBlaze(false), 1400);
     } else if (prize.kind === 'extra_picks') {
-      soundEngine.playBonusPick(true);
       audioManager.bonus.playFeatureCue('vault_pick_special');
     } else if (prize.kind === 'jackpot') {
-      soundEngine.playWin(true);
-      soundEngine.playThunderStrike?.();
       audioManager.bonus.playFeatureCue('jackpot_hit', {
         wager: effectiveBet,
         payout: unitsToCoins(srvPick?.awardedUnits ?? prize.baseCoins),
@@ -1066,7 +1057,7 @@ export default function BonusGameModal({
         amount: unitsToCoins(srvPick?.awardedUnits ?? prize.baseCoins),
       });
     } else {
-      soundEngine.playBonusPick(false);
+      audioManager.bonus.playFeatureCue('vault_pick_safe');
     }
 
     const wonCoins = srvPick ? unitsToCoins(srvPick.awardedUnits) : roundWin(prize.baseCoins * nextMult);
@@ -1373,8 +1364,6 @@ export default function BonusGameModal({
         hwCompletedRef.current = true;
         setHwTotalWin(srvFinalWin);
         setHwCompleted(true);
-        soundEngine.playThunderStrike?.();
-        soundEngine.playWinCelebration('epic');
         audioManager.bonus.playFeatureCue('jackpot_hit', {
           wager: effectiveBet,
           payout: srvFinalWin,
@@ -1403,7 +1392,6 @@ export default function BonusGameModal({
         setHwSpinsLeft(resetSpins);
         setHwRespinResetPop(true);
         setTimeout(() => setHwRespinResetPop(false), 950);
-        soundEngine.playRespinReset();
         audioManager.bonus.playFeatureCue('respin_reset');
         spawnFloatingWinBurst(
           `+${formatAmt(newWonCoins)}`,
@@ -1427,7 +1415,7 @@ export default function BonusGameModal({
         hwCompletedRef.current = true;
         setHwCompleted(true);
         triggerBonusShake();
-        soundEngine.playWinCelebration('epic');
+        audioManager.rewards.playSpecialEventCompleted();
         spawnFloatingWinBurst(
           `+${formatAmt(srvFinalWin)}`,
           `HOLD & WIN HARVEST COMPLETE! (${totalLocked}/15 ORBS)`,
@@ -1440,7 +1428,6 @@ export default function BonusGameModal({
         const nextSpins = srvRound?.respinsAfter ?? Math.max(0, hwSpinsLeftRef.current - 1);
         hwSpinsLeftRef.current = nextSpins;
         setHwSpinsLeft(nextSpins);
-        soundEngine.playHoldAndWinLock();
         audioManager.bonus.playFeatureCue('hold_lock');
         setHwBanner(
           `⚡ AUTO-SPINNING NEXT RESPIN... (${nextSpins} RESPIN${nextSpins === 1 ? '' : 'S'} REMAINING)`

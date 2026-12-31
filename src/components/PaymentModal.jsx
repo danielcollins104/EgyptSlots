@@ -733,9 +733,9 @@ export default function PaymentModal({
                             </span>
                           )}
 
-                          {/* 2. Relic Icon */}
+                          {/* 2. Coin Pack Artwork */}
                           <img
-                            src={pkg.relicArt || '/assets/symbols/high/high_scarab_no_frame.png'}
+                            src={pkg.image || pkg.relicArt || '/assets/store/pkg_silver.jpg'}
                             alt={pkg.tierTitle || 'Coin Pack'}
                             className="cx-relic"
                             draggable={false}
@@ -887,7 +887,7 @@ export default function PaymentModal({
                   <div className="cx-summary">
                     <img
                       src={
-                        effectivePkg.relicArt || '/assets/symbols/high/high_necklace_no_frame.png'
+                        effectivePkg.image || effectivePkg.relicArt || '/assets/store/pkg_silver.jpg'
                       }
                       alt=""
                       className="cx-summary-icon"

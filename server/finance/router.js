@@ -349,6 +349,35 @@ export class FinanceApiRouter {
     this._r('DELETE', '/api/payments/saved-cards/:id', P, async ({ f, user, params }) =>
       f.payments.removeSavedCard(user, params.id)
     );
+    this._r('POST', '/api/create-checkout-session', { optionalAuth: true }, async ({ f, user, body, idem, geo }) => {
+      const prov = f.payments.providers.get('stripe');
+      if (!prov?.createCheckoutSession) {
+        throw new AppError(503, 'PROVIDER_DISABLED', 'Stripe Checkout is not configured.');
+      }
+      if (user && body?.packageId) {
+        const res = await f.payments.createIntent(
+          user,
+          {
+            packageId: body.packageId,
+            provider: 'stripe',
+            method: body.method || 'payment_element',
+            idempotencyKey: idem || `cs_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
+          },
+          { geo }
+        );
+        return {
+          client_secret: res.clientAction?.clientSecret,
+          sessionId: res.clientAction?.sessionId,
+          intent: res.intent,
+        };
+      }
+      const session = await prov.createCheckoutSession({
+        user: user || null,
+        mode: body?.mode || 'payment',
+        method: body?.method || 'payment_element',
+      });
+      return { client_secret: session.client_secret };
+    });
     this._r('POST', '/api/payments/intents', P, ({ f, user, body, idem, geo }) => f.payments.createIntent(user, { ...body, idempotencyKey: idem }, { geo }));
     this._r('GET', '/api/payments/intents', P, ({ f, user }) => ({ payments: f.payments.listForUser(user.id) }));
     this._r('GET', '/api/payments/intents/:id', P, ({ f, user, params }) => ({ payment: f.payments.publicIntent(f.payments.getIntentForUser(user.id, params.id)) }));
@@ -368,6 +397,8 @@ export class FinanceApiRouter {
       return f.payments.chargeWithSource(user, params.id, body.sourceId, body.verificationToken ?? null);
     });
     this._r('POST', '/api/payments/webhook/:provider', { raw: true, limit: 'webhook' }, async ({ f, params, rawBody, headers }) => f.payments.handleWebhook(params.provider, rawBody, headers));
+    // Alias matching existing live Stripe Dashboard webhook endpoint (we_1UbKASLIneUSWpRrCHoezDmE)
+    this._r('POST', '/api/webhooks/stripe', { raw: true, limit: 'webhook' }, async ({ f, rawBody, headers }) => f.payments.handleWebhook('stripe', rawBody, headers));
 
     // Embedded Crypto Wallet + Frictionless 2-Tap Checkout + On-Ramp / Off-Ramp
     this._r('GET', '/api/crypto-wallet', P, async ({ f, user, ip }) => ({ wallet: await f.embeddedWallet.getSummary(user, { autoProvision: true, ip }) }));
@@ -414,7 +445,11 @@ export class FinanceApiRouter {
     this._r('GET', '/api/game/seed', P, ({ f, user }) => ({ commitment: f.spins.commitment(user.id) }));
     this._r('POST', '/api/game/seed/rotate', P, ({ f, user }) => f.spins.rotateSeed(user.id));
     this._r('GET', '/api/game/history', P, ({ f, user }) => ({ spins: f.spins.history(user.id) }));
-    this._r('GET', '/api/game/verify/:id', P, ({ f, user, params }) => ({ verification: f.spins.verifySpin(user.id, params.id) }));
+    this._r('GET', '/api/game/verify/:id', P, ({ f, user, params }) => {
+      const verification = f.spins.verifySpin(user.id, params.id);
+      f.progression?.recordAchievementMetric(user.id, 'fairness_checks', 1, { mode: 'inc' });
+      return { verification };
+    });
 
     // Server-Authoritative 4-Tier Jackpots (Live Progressive Pools, Transparent Math & Winner History)
     this._r('GET', '/api/jackpots/state', { optionalAuth: true }, ({ f, query }) => ({
@@ -447,11 +482,129 @@ export class FinanceApiRouter {
     );
     this._r('GET', '/api/redemptions', P, ({ f, user }) => ({ redemptions: f.redemptions.listForUser(user.id) }));
     this._r('POST', '/api/redemptions/:id/cancel', P, ({ f, user, params }) => ({ redemption: f.redemptions.cancel(user, params.id) }));
+    this._r('GET', '/api/redemptions/mail-profile', P, ({ f, user }) => ({ profile: f.redemptions.getMailProfile(user.id) }));
+    this._r('POST', '/api/redemptions/mail-profile', P, ({ f, user, body, geo }) => f.redemptions.saveMailProfile(user, body || {}, { geo }));
+    this._r('GET', '/api/redemptions/mail-requests', P, ({ f, user }) => ({ requests: f.redemptions.listMailPayoutsForUser(user.id), profile: f.redemptions.getMailProfile(user.id) }));
+    this._r('POST', '/api/redemptions/mail-requests', P, ({ f, user, body, idem, geo }) => f.redemptions.requestMailPayout(user, { ...(body || {}), idempotencyKey: idem }, { geo }));
+    this._r('POST', '/api/redemptions/mail-requests/:id/cancel', P, ({ f, user, params }) => ({ request: f.redemptions.cancelMailPayout(user, params.id) }));
     this._r('POST', '/api/redemptions/webhook/nowpayments', { raw: true, limit: 'webhook' }, async ({ f, rawBody, headers }) => f.redemptions.handleNowPaymentsPayoutWebhook(rawBody, headers));
 
     // Responsible Gambling (server-enforced deposit/loss limits & session reminders)
     this._r('GET', '/api/rg/limits', P, ({ f, user }) => ({ limits: f.accounts.getRgLimits(user.id) }));
-    this._r('POST', '/api/rg/limits', P, ({ f, user, body, ip }) => ({ limits: f.accounts.setRgLimits(user.id, body || {}, ip) }));
+    this._r('POST', '/api/rg/limits', P, ({ f, user, body, ip }) => {
+      const limits = f.accounts.setRgLimits(user.id, body || {}, ip);
+      f.progression?.recordAchievementMetric(user.id, 'rg_configured', 1, { mode: 'max' });
+      return { limits };
+    });
+
+    // Unified Progression, Player Profiles, Cosmetics, Onboarding & Achievements
+    this._r('GET', '/api/progression/profile', P, ({ f, user }) => {
+      f.lifecycle.touchPlayerActivity(user);
+      return { profile: f.progression.getUnifiedProfileView(user) };
+    });
+    this._r('POST', '/api/progression/profile', P, ({ f, user, body }) => f.progression.updateProfile(user, body || {}));
+    this._r('POST', '/api/progression/onboarding', P, ({ f, user, body, geo }) => {
+      const res = f.progression.completeOnboardingStep(user, body || {}, { geo });
+      if (res.onboardingCompleted) {
+        f.analytics.trackEvent({
+          eventId: `onboard_complete:${user.id}`,
+          userId: user.id,
+          eventName: 'tutorial_completed',
+          category: 'onboarding',
+          props: { stepsCount: res.stepsCompleted.length },
+          essential: true,
+        });
+      }
+      return res;
+    });
+    this._r('POST', '/api/progression/cosmetics/unlock', P, ({ f, user, body }) =>
+      f.progression.unlockCosmeticWithGc(user, body?.cosmeticId)
+    );
+    this._r('GET', '/api/achievements', P, ({ f, user }) => f.progression.getAchievementsView(user.id));
+    this._r('POST', '/api/achievements/:id/claim', P, ({ f, user, params, geo }) =>
+      f.progression.claimAchievement(user, params.id, { geo })
+    );
+
+    // Server-Synced Collections (Sacred Relic Album)
+    this._r('GET', '/api/collections', P, ({ f, user }) => ({ collections: f.progression.getCollectionsView(user.id) }));
+    this._r('POST', '/api/collections/forge', P, ({ f, user, body }) => f.progression.forgeRelic(user, body?.relicId));
+    this._r('POST', '/api/collections/:id/claim', P, ({ f, user, params, geo }) =>
+      f.progression.claimCollectionReward(user, params.id, { geo })
+    );
+
+    // Centralized Reward Management Center
+    this._r('GET', '/api/rewards', P, ({ f, user, geo }) => ({ rewards: f.rewards.getRewardCenterSummary(user, { geo }) }));
+    this._r('POST', '/api/rewards/daily', P, ({ f, user, geo }) => f.rewards.claimDailyActivityReward(user, { geo }));
+    this._r('POST', '/api/rewards/weekly', P, ({ f, user, geo }) => f.rewards.claimWeeklyActivityReward(user, { geo }));
+    this._r('POST', '/api/rewards/welcome-back', P, ({ f, user, geo }) => f.rewards.claimWelcomeBackReward(user, { geo }));
+    this._r('POST', '/api/rewards/promo', P, ({ f, user, body, geo }) => f.rewards.redeemPromoCode(user, body?.code, { geo }));
+
+    // Modular Events & Community Challenges
+    this._r('GET', '/api/events', { optionalAuth: true }, ({ f, user }) => ({ events: f.events.listEventsForUser(user || null) }));
+    this._r('POST', '/api/events/:id/join', P, ({ f, user, params }) => {
+      const res = f.events.joinEvent(user, params.id);
+      f.analytics.trackEvent({
+        eventId: `evt_join:${user.id}:${params.id}`,
+        userId: user.id,
+        eventName: 'event_joined',
+        category: 'events',
+        props: { eventId: params.id, eventType: res.event.type },
+        essential: true,
+      });
+      return res;
+    });
+    this._r('POST', '/api/events/:id/contribute', P, ({ f, user, params }) => f.events.contributeCommunityCheckin(user, params.id));
+    this._r('POST', '/api/events/:id/milestones/:milestoneId/claim', P, ({ f, user, params, geo }) =>
+      f.events.claimMilestone(user, params.id, params.milestoneId, { geo })
+    );
+    this._r('POST', '/api/events/:id/community/claim', P, ({ f, user, params, geo }) =>
+      f.events.claimCommunityReward(user, params.id, { geo })
+    );
+    this._r('GET', '/api/events/:id/leaderboard', { optionalAuth: true }, ({ f, user, params, query }) =>
+      f.events.getEventLeaderboard(params.id, user?.id || null, query.limit)
+    );
+
+    // Social System (Friends, Cosmetic Gifting, Opt-In Leaderboards, Moderated Community Lounge)
+    this._r('GET', '/api/social/friends', P, ({ f, user }) => f.social.getFriendsOverview(user));
+    this._r('GET', '/api/social/search', P, ({ f, user, query }) => ({ players: f.social.findPlayerByCodeOrAlias(user, query.q) }));
+    this._r('POST', '/api/social/friends/request', P, ({ f, user, body }) => f.social.sendFriendRequest(user, body?.target));
+    this._r('POST', '/api/social/friends/:id/respond', P, ({ f, user, params, body }) =>
+      f.social.respondFriendRequest(user, params.id, body?.action)
+    );
+    this._r('DELETE', '/api/social/friends/:id', P, ({ f, user, params }) => f.social.removeFriend(user, params.id));
+    this._r('POST', '/api/social/gifts', P, ({ f, user, body }) => f.social.sendCosmeticGift(user, body || {}));
+    this._r('GET', '/api/social/leaderboard', { optionalAuth: true }, ({ f, user, query }) => ({
+      standings: f.social.getCommunityLeaderboard(user?.id || null, query.limit),
+    }));
+    this._r('GET', '/api/social/messages', { optionalAuth: true }, ({ f, query }) =>
+      f.social.listCommunityMessages(query.channel || 'temple_lounge', query.limit)
+    );
+    this._r('POST', '/api/social/messages', P, ({ f, user, body }) => f.social.postCommunityMessage(user, body || {}));
+    this._r('POST', '/api/social/messages/:id/report', P, ({ f, user, params }) => f.social.reportCommunityMessage(user, params.id));
+
+    // Ethical Player Lifecycle & User-Controlled Notification Preferences
+    this._r('GET', '/api/lifecycle', P, ({ f, user }) => ({ lifecycle: f.lifecycle.touchPlayerActivity(user) }));
+    this._r('POST', '/api/lifecycle/notifications/prefs', P, ({ f, user, body }) =>
+      f.lifecycle.updateNotificationPrefs(user, body || {})
+    );
+    this._r('POST', '/api/lifecycle/notifications/:id/dismiss', P, ({ f, user, params }) =>
+      f.lifecycle.dismissNotification(user, params.id)
+    );
+
+    // Privacy-Conscious Retention Analytics & Explicit Player Satisfaction Feedback
+    this._r('POST', '/api/analytics/event', { optionalAuth: true }, ({ f, user, body }) =>
+      f.analytics.trackEvent({
+        eventId: body?.eventId || null,
+        userId: user?.id || null,
+        eventName: body?.eventName,
+        category: body?.category || 'gameplay',
+        props: body?.props || {},
+        sessionId: body?.sessionId || null,
+        platform: body?.platform || 'web',
+        essential: false,
+      })
+    );
+    this._r('POST', '/api/feedback', P, ({ f, user, body }) => ({ feedback: f.analytics.submitFeedback(user, body || {}) }));
 
     // Tax Reporting (IRS Form W-9) & OFAC Compliance Status
     this._r('GET', '/api/compliance/status', P, ({ f, user }) => ({ compliance: f.accounts.getComplianceStatus(user.id) }));
@@ -482,6 +635,7 @@ export class FinanceApiRouter {
     this._r('GET', '/api/admin/reconciliation', F, ({ f }) => ({ report: f.admin.reconciliation() }));
     this._r('GET', '/api/admin/jackpots/health', F, ({ f }) => ({ jackpots: f.jackpots.getAdminHealth() }));
     this._r('POST', '/api/admin/payments/:id/refund', FS, async ({ f, user, params, body }) => ({ refund: await f.payments.refundIntent(params.id, { reason: body.reason, actor: user.id }) }));
+    this._r('POST', '/api/admin/payments/:id/stripe/sync', FS, async ({ f, user, params }) => f.payments.syncStripeIntent(params.id, { actor: user.id }));
     this._r('POST', '/api/admin/payments/:id/nowpayments/sync', FS, async ({ f, user, params }) => f.payments.syncNowPaymentsIntent(params.id, { actor: user.id }));
     this._r('GET', '/api/admin/nowpayments/balance', F, async ({ f }) => ({ balances: await f.nowpaymentsPayouts.getBalance() }));
     this._r('GET', '/api/admin/audit', F, ({ f }) => ({ audit: f.admin.auditTrail(200) }));
@@ -494,6 +648,11 @@ export class FinanceApiRouter {
     this._r('POST', '/api/admin/redemptions/:id/nowpayments/verify-2fa', FS, async ({ f, user, params, body }) => f.redemptions.verifyNowPayments2fa(user, params.id, body.verificationCode));
     this._r('POST', '/api/admin/redemptions/:id/nowpayments/sync', FS, async ({ f, user, params }) => f.redemptions.syncNowPaymentsStatus(user, params.id));
     this._r('POST', '/api/admin/redemptions/:id/embedded/settle', FS, ({ f, user, params }) => f.redemptions.settleEmbeddedWallet(user, params.id));
+    this._r('GET', '/api/admin/mail-payouts', F, ({ f, query }) => ({ mailPayouts: f.redemptions.listAllMailPayouts({ status: query.status, limit: query.limit }) }));
+    this._r('POST', '/api/admin/mail-payouts/:id/approve', FS, ({ f, user, params, body }) => ({ request: f.redemptions.approveMailPayout(user, params.id, body || {}) }));
+    this._r('POST', '/api/admin/mail-payouts/:id/mailed', FS, ({ f, user, params, body }) => ({ request: f.redemptions.markMailPayoutMailed(user, params.id, body || {}) }));
+    this._r('POST', '/api/admin/mail-payouts/:id/complete', FS, ({ f, user, params, body }) => ({ request: f.redemptions.completeMailPayout(user, params.id, body || {}) }));
+    this._r('POST', '/api/admin/mail-payouts/:id/reject', FS, ({ f, user, params, body }) => ({ request: f.redemptions.rejectMailPayout(user, params.id, body?.reason) }));
     this._r('GET', '/api/admin/crypto-wallets', S, ({ f, query }) => ({ wallets: f.admin.embeddedWallets(query.limit) }));
     this._r('GET', '/api/admin/onramp-orders', S, ({ f, query }) => ({ orders: f.admin.onRampOrders(query.limit) }));
     this._r('GET', '/api/admin/offramp-orders', S, ({ f, query }) => ({ orders: f.admin.offRampOrders(query.limit) }));
@@ -509,5 +668,22 @@ export class FinanceApiRouter {
       for (const n of Object.keys(f.gateway.networks)) if (!body.network || body.network === n) out[n] = await f.gateway.scanNetwork(n);
       return { scanned: out };
     });
+
+    // Admin Retention Analytics, Game/Reward/Achievement/Cosmetic Config, Event Scheduling, Promos & Moderation
+    this._r('GET', '/api/admin/analytics/retention', S, ({ f }) => ({ analytics: f.analytics.getAdminDashboardMetrics() }));
+    this._r('GET', '/api/admin/config', S, ({ f }) => ({
+      config: f.admin.listConfig(),
+      cosmeticsCatalog: f.progression.getCosmeticsCatalog(),
+      achievementsCatalog: f.progression.getAchievementsCatalog(),
+    }));
+    this._r('POST', '/api/admin/config', AS, ({ f, user, body }) => ({ config: f.admin.setConfig(user, body || {}) }));
+    this._r('GET', '/api/admin/events', S, ({ f }) => ({ events: f.events.adminListEvents() }));
+    this._r('POST', '/api/admin/events', AS, ({ f, user, body }) => ({ event: f.events.adminUpsertEvent(user, body || {}) }));
+    this._r('GET', '/api/admin/promos', S, ({ f }) => ({ promos: f.rewards.listPromoCampaigns() }));
+    this._r('POST', '/api/admin/promos', AS, ({ f, user, body }) => ({ promo: f.rewards.upsertPromoCampaign(user, body || {}) }));
+    this._r('GET', '/api/admin/community/flagged', S, ({ f }) => ({ messages: f.admin.listFlaggedCommunityMessages() }));
+    this._r('POST', '/api/admin/community/:id/moderate', FS, ({ f, user, params, body }) =>
+      f.admin.moderateCommunityMessage(user, params.id, body?.status)
+    );
   }
 }

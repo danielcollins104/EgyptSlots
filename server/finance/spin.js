@@ -280,8 +280,8 @@ export function deriveOutcome(engine, { serverSeed, clientSeed, nonce, lines, li
  * Every spin & bonus payout runs atomically inside one SQLite transaction with double-entry ledgering.
  */
 export class SpinService {
-  constructor({ db, ledger, accounts, audit = null, missions = null, jackpots = null, config }) {
-    Object.assign(this, { db, ledger, accounts, audit, missions, jackpots, config });
+  constructor({ db, ledger, accounts, audit = null, missions = null, jackpots = null, progression = null, events = null, config }) {
+    Object.assign(this, { db, ledger, accounts, audit, missions, jackpots, progression, events, config });
     this.engine = new SlotMathEngine();
     this.lastSpin = new Map();
   }
@@ -669,29 +669,37 @@ export class SpinService {
         for (let lv = prevLevel + 1; lv <= newLevel; lv++) {
           const lvReward = calculateLevelUpReward(lv, { scEligible });
           if (lvReward.gc > 0) {
-            vipRewardGc += lvReward.gc;
-            this.ledger.post({
-              userId: user.id,
-              type: 'VIP_GC',
-              currency: 'GC',
-              amount: lvReward.gc,
-              idempotencyKey: `vip:${user.id}:lv${lv}:GC`,
-              refType: 'vip',
-              refId: `lv${lv}`,
-            });
+            const gcKey = `vip:${user.id}:lv${lv}:GC`;
+            const alreadyPaidGc = this.db.get('SELECT 1 x FROM ledger WHERE idempotency_key = ? LIMIT 1', gcKey);
+            if (!alreadyPaidGc) {
+              vipRewardGc += lvReward.gc;
+              this.ledger.post({
+                userId: user.id,
+                type: 'VIP_GC',
+                currency: 'GC',
+                amount: lvReward.gc,
+                idempotencyKey: gcKey,
+                refType: 'vip',
+                refId: `lv${lv}`,
+              });
+            }
           }
           if (lvReward.scCents > 0) {
-            vipRewardScCents += lvReward.scCents;
-            this.ledger.post({
-              userId: user.id,
-              type: 'VIP_SC',
-              currency: 'SC',
-              amount: lvReward.scCents,
-              unplayedDelta: lvReward.scCents,
-              idempotencyKey: `vip:${user.id}:lv${lv}:SC`,
-              refType: 'vip',
-              refId: `lv${lv}`,
-            });
+            const scKey = `vip:${user.id}:lv${lv}:SC`;
+            const alreadyPaidSc = this.db.get('SELECT 1 x FROM ledger WHERE idempotency_key = ? LIMIT 1', scKey);
+            if (!alreadyPaidSc) {
+              vipRewardScCents += lvReward.scCents;
+              this.ledger.post({
+                userId: user.id,
+                type: 'VIP_SC',
+                currency: 'SC',
+                amount: lvReward.scCents,
+                unplayedDelta: lvReward.scCents,
+                idempotencyKey: scKey,
+                refType: 'vip',
+                refId: `lv${lv}`,
+              });
+            }
           }
         }
       }
@@ -730,6 +738,28 @@ export class SpinService {
             passXpBonusPct: dynastyTier.passXpBonusPct,
           })
         : null;
+
+      // 4b. Unified Achievements, Server-Synced Relic Album & Active Events progress (zero RNG impact)
+      if (this.progression) {
+        this.progression.recordAchievementMetric(user.id, 'lifetime_spins', 1, { mode: 'inc' });
+        if (out.winUnits > bet) {
+          this.progression.recordAchievementMetric(user.id, 'lifetime_net_wins', 1, { mode: 'inc' });
+        }
+        this.progression.recordSpinCollectionInTx(user.id, {
+          isNetWin: out.winUnits > bet,
+          bonusTriggered: Boolean(bonusTrigger),
+          winMultiplier: bet > 0 ? out.winUnits / bet : 0,
+          didExpand: expandedWildCount > 0,
+          winStreak,
+          guardianStageMax: Math.max(nextAnubis, nextBastet),
+        });
+      }
+      if (this.events) {
+        this.events.recordSpinProgressInTx(user.id, {
+          winMultiplier: bet > 0 ? out.winUnits / bet : 0,
+          bonusTriggered: Boolean(bonusTrigger),
+        });
+      }
 
       const serializedCascade = out.cascade
         ? {
@@ -1030,6 +1060,7 @@ export class SpinService {
             scAllowed,
           })
         : null;
+      this.progression?.recordAchievementMetric(user.id, 'lifetime_bonuses', 1, { mode: 'inc' });
 
       return {
         sessionId: b.id,
@@ -1196,6 +1227,7 @@ export class SpinService {
             scAllowed,
           })
         : null;
+      this.progression?.recordAchievementMetric(user.id, 'lifetime_bonuses', 1, { mode: 'inc' });
 
       this.audit?.record({
         actorId: user.id,

@@ -226,6 +226,51 @@ BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 CREATE TRIGGER IF NOT EXISTS revents_no_delete BEFORE DELETE ON redemption_events
 BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 
+CREATE TABLE IF NOT EXISTS mail_payout_profiles (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  full_name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
+  address_line1 TEXT NOT NULL,
+  address_line2 TEXT NOT NULL DEFAULT '',
+  city TEXT NOT NULL,
+  state TEXT NOT NULL,
+  postal_code TEXT NOT NULL,
+  delivery_notes TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mail_payout_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  amount_sc_cents INTEGER NOT NULL CHECK (amount_sc_cents > 0),
+  full_name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
+  address_line1 TEXT NOT NULL,
+  address_line2 TEXT NOT NULL DEFAULT '',
+  city TEXT NOT NULL,
+  state TEXT NOT NULL,
+  postal_code TEXT NOT NULL,
+  delivery_notes TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('pending_review','approved','mailed','completed','rejected','cancelled')),
+  carrier TEXT NOT NULL DEFAULT '',
+  tracking_number TEXT NOT NULL DEFAULT '',
+  admin_notes TEXT NOT NULL DEFAULT '',
+  reason TEXT,
+  reviewed_by TEXT,
+  mailed_at TEXT,
+  completed_at TEXT,
+  idempotency_key TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (user_id, idempotency_key)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mail_payout_one_active ON mail_payout_requests(user_id)
+  WHERE status IN ('pending_review','approved','mailed');
+CREATE INDEX IF NOT EXISTS idx_mail_payout_user_created ON mail_payout_requests(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_payout_status_created ON mail_payout_requests(status, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS seeds (
   user_id TEXT NOT NULL,
   epoch INTEGER NOT NULL,
@@ -725,4 +770,238 @@ CREATE TRIGGER IF NOT EXISTS jackpot_wins_no_update BEFORE UPDATE ON jackpot_win
 BEGIN SELECT RAISE(ABORT, 'jackpot_wins is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS jackpot_wins_no_delete BEFORE DELETE ON jackpot_wins
 BEGIN SELECT RAISE(ABORT, 'jackpot_wins is append-only'); END;
+
+-- ============================================================================
+-- Unified Retention, Progression, Achievements, Collections, Centralized
+-- Rewards, Modular Events, Social, Lifecycle, Privacy-Conscious Analytics &
+-- Admin Configuration Tables (Additive, Node SQLite & Cloudflare DO Compatible)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS player_profiles (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  display_alias TEXT NOT NULL,
+  friend_code TEXT NOT NULL UNIQUE,
+  avatar TEXT NOT NULL DEFAULT '👑',
+  motto TEXT NOT NULL DEFAULT '',
+  equipped_theme TEXT NOT NULL DEFAULT 'theme_royal_gold',
+  equipped_aura TEXT NOT NULL DEFAULT 'default',
+  equipped_frame TEXT NOT NULL DEFAULT 'frame_classic',
+  owned_cosmetics_json TEXT NOT NULL DEFAULT '["theme_royal_gold","frame_classic"]',
+  profile_visibility TEXT NOT NULL DEFAULT 'public' CHECK (profile_visibility IN ('public','friends','private')),
+  show_on_leaderboards INTEGER NOT NULL DEFAULT 1 CHECK (show_on_leaderboards IN (0,1)),
+  allow_friend_requests INTEGER NOT NULL DEFAULT 1 CHECK (allow_friend_requests IN (0,1)),
+  allow_cosmetic_gifts INTEGER NOT NULL DEFAULT 1 CHECK (allow_cosmetic_gifts IN (0,1)),
+  analytics_opt_in INTEGER NOT NULL DEFAULT 1 CHECK (analytics_opt_in IN (0,1)),
+  onboarding_completed INTEGER NOT NULL DEFAULT 0 CHECK (onboarding_completed IN (0,1)),
+  tutorial_steps_json TEXT NOT NULL DEFAULT '{}',
+  participation_xp INTEGER NOT NULL DEFAULT 0 CHECK (participation_xp >= 0),
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_profiles_alias ON player_profiles(display_alias);
+
+CREATE TABLE IF NOT EXISTS player_achievements (
+  user_id TEXT NOT NULL REFERENCES users(id),
+  achievement_id TEXT NOT NULL,
+  progress INTEGER NOT NULL DEFAULT 0 CHECK (progress >= 0),
+  completed_at TEXT,
+  claimed_at TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, achievement_id)
+);
+CREATE INDEX IF NOT EXISTS idx_player_achievements_user ON player_achievements(user_id, completed_at);
+
+CREATE TABLE IF NOT EXISTS player_collections (
+  user_id TEXT NOT NULL REFERENCES users(id),
+  collection_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 1 CHECK (count >= 1),
+  first_acquired_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, collection_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_player_collections_user ON player_collections(user_id, collection_id);
+
+CREATE TABLE IF NOT EXISTS player_collection_wallets (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  shards INTEGER NOT NULL DEFAULT 0 CHECK (shards >= 0),
+  completed_sets_json TEXT NOT NULL DEFAULT '[]',
+  claimed_sets_json TEXT NOT NULL DEFAULT '[]',
+  album_claimed INTEGER NOT NULL DEFAULT 0 CHECK (album_claimed IN (0,1)),
+  updated_at TEXT NOT NULL
+);
+
+-- Centralized, append-only reward ledger preventing any duplicate grant across all reward types.
+CREATE TABLE IF NOT EXISTS reward_grants (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  reward_type TEXT NOT NULL CHECK (reward_type IN ('daily','weekly','achievement','collection','event','cosmetic','promo','welcome_back')),
+  reward_key TEXT NOT NULL,
+  period_key TEXT NOT NULL DEFAULT 'once',
+  gc_amount INTEGER NOT NULL DEFAULT 0 CHECK (gc_amount >= 0),
+  sc_cents INTEGER NOT NULL DEFAULT 0 CHECK (sc_cents >= 0),
+  xp_amount INTEGER NOT NULL DEFAULT 0 CHECK (xp_amount >= 0),
+  shards_amount INTEGER NOT NULL DEFAULT 0 CHECK (shards_amount >= 0),
+  cosmetic_id TEXT,
+  ledger_gc_id TEXT,
+  ledger_sc_id TEXT,
+  rule_summary TEXT NOT NULL DEFAULT '',
+  metadata TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  UNIQUE (user_id, reward_type, reward_key, period_key)
+);
+CREATE INDEX IF NOT EXISTS idx_reward_grants_user ON reward_grants(user_id, created_at DESC);
+CREATE TRIGGER IF NOT EXISTS reward_grants_no_update BEFORE UPDATE ON reward_grants
+BEGIN SELECT RAISE(ABORT, 'reward_grants is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS reward_grants_no_delete BEFORE DELETE ON reward_grants
+BEGIN SELECT RAISE(ABORT, 'reward_grants is append-only'); END;
+
+CREATE TABLE IF NOT EXISTS promo_campaigns (
+  code TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  gc_amount INTEGER NOT NULL DEFAULT 0 CHECK (gc_amount >= 0),
+  sc_cents INTEGER NOT NULL DEFAULT 0 CHECK (sc_cents >= 0),
+  xp_amount INTEGER NOT NULL DEFAULT 0 CHECK (xp_amount >= 0),
+  cosmetic_id TEXT,
+  max_redemptions INTEGER NOT NULL DEFAULT 1000 CHECK (max_redemptions >= 1),
+  redemption_count INTEGER NOT NULL DEFAULT 0 CHECK (redemption_count >= 0),
+  min_level INTEGER NOT NULL DEFAULT 1 CHECK (min_level >= 1),
+  starts_at TEXT,
+  ends_at TEXT,
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS events (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL CHECK (type IN ('weekend','seasonal','themed_machine','collection','achievement_challenge','community','tournament')),
+  title TEXT NOT NULL,
+  subtitle TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  theme_id TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('scheduled','active','paused','ended')),
+  starts_at TEXT,
+  ends_at TEXT,
+  config_json TEXT NOT NULL DEFAULT '{}',
+  community_goal INTEGER NOT NULL DEFAULT 0 CHECK (community_goal >= 0),
+  community_progress INTEGER NOT NULL DEFAULT 0 CHECK (community_progress >= 0),
+  reward_json TEXT NOT NULL DEFAULT '{}',
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_status ON events(status, type);
+
+CREATE TABLE IF NOT EXISTS event_participation (
+  event_id TEXT NOT NULL REFERENCES events(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  joined_at TEXT NOT NULL,
+  score INTEGER NOT NULL DEFAULT 0 CHECK (score >= 0),
+  contribution INTEGER NOT NULL DEFAULT 0 CHECK (contribution >= 0),
+  milestones_claimed_json TEXT NOT NULL DEFAULT '{}',
+  community_claimed INTEGER NOT NULL DEFAULT 0 CHECK (community_claimed IN (0,1)),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (event_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_event_part_board ON event_participation(event_id, score DESC);
+
+CREATE TABLE IF NOT EXISTS friendships (
+  id TEXT PRIMARY KEY,
+  requester_id TEXT NOT NULL REFERENCES users(id),
+  addressee_id TEXT NOT NULL REFERENCES users(id),
+  status TEXT NOT NULL CHECK (status IN ('pending','accepted','declined','blocked')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (requester_id, addressee_id)
+);
+CREATE INDEX IF NOT EXISTS idx_friendships_addressee ON friendships(addressee_id, status);
+
+CREATE TABLE IF NOT EXISTS cosmetic_gifts (
+  id TEXT PRIMARY KEY,
+  sender_id TEXT NOT NULL REFERENCES users(id),
+  recipient_id TEXT NOT NULL REFERENCES users(id),
+  cosmetic_id TEXT NOT NULL,
+  gc_cost INTEGER NOT NULL DEFAULT 0 CHECK (gc_cost >= 0),
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent','accepted')),
+  created_at TEXT NOT NULL,
+  accepted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_cosmetic_gifts_recipient ON cosmetic_gifts(recipient_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS community_messages (
+  id TEXT PRIMARY KEY,
+  channel TEXT NOT NULL DEFAULT 'temple_lounge',
+  user_id TEXT NOT NULL REFERENCES users(id),
+  author_alias TEXT NOT NULL,
+  author_avatar TEXT NOT NULL DEFAULT '👑',
+  message_type TEXT NOT NULL DEFAULT 'cheer' CHECK (message_type IN ('emote','cheer','text')),
+  body TEXT NOT NULL,
+  moderation_status TEXT NOT NULL DEFAULT 'approved' CHECK (moderation_status IN ('approved','flagged','removed')),
+  reports_count INTEGER NOT NULL DEFAULT 0 CHECK (reports_count >= 0),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_comm_messages_channel ON community_messages(channel, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS player_lifecycle (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  stage TEXT NOT NULL DEFAULT 'new' CHECK (stage IN ('new','exploring','established','long_term','returning')),
+  first_active_date TEXT NOT NULL,
+  last_active_date TEXT NOT NULL,
+  active_days_count INTEGER NOT NULL DEFAULT 1 CHECK (active_days_count >= 1),
+  distinct_dates_json TEXT NOT NULL DEFAULT '[]',
+  welcome_back_eligible INTEGER NOT NULL DEFAULT 0 CHECK (welcome_back_eligible IN (0,1)),
+  last_welcome_back_date TEXT,
+  notification_prefs_json TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS player_notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  category TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  action_tab TEXT,
+  read_at TEXT,
+  dismissed_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_player_notifs_user ON player_notifications(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS analytics_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id TEXT NOT NULL UNIQUE,
+  user_id TEXT,
+  event_name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'gameplay',
+  props_json TEXT NOT NULL DEFAULT '{}',
+  session_id TEXT,
+  platform TEXT NOT NULL DEFAULT 'web',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_event_name ON analytics_events(event_name, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_analytics_user_created ON analytics_events(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS player_feedback (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+  category TEXT NOT NULL DEFAULT 'overall',
+  comment TEXT NOT NULL DEFAULT '',
+  lifecycle_stage TEXT NOT NULL DEFAULT 'new',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_created ON player_feedback(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS admin_config (
+  key TEXT PRIMARY KEY,
+  category TEXT NOT NULL DEFAULT 'game',
+  value_json TEXT NOT NULL DEFAULT '{}',
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
 `;

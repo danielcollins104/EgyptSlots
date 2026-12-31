@@ -182,7 +182,7 @@ export default {
       newHeaders.set('Referrer-Policy', 'strict-origin-when-cross-origin');
       newHeaders.set(
         'Permissions-Policy',
-        'camera=(self "https://buy.moonpay.com" "https://buy-sandbox.moonpay.com" "https://sell.moonpay.com" "https://sell-sandbox.moonpay.com"), microphone=(), geolocation=(self), payment=(self "https://secure.nmi.com" "https://pay.google.com" "https://buy.moonpay.com" "https://buy-sandbox.moonpay.com")'
+        'camera=(self "https://buy.moonpay.com" "https://buy-sandbox.moonpay.com" "https://sell.moonpay.com" "https://sell-sandbox.moonpay.com"), microphone=(), geolocation=(self), payment=(self "https://js.stripe.com" "https://secure.nmi.com" "https://web.squarecdn.com" "https://sandbox.web.squarecdn.com" "https://pay.google.com" "https://buy.moonpay.com" "https://buy-sandbox.moonpay.com")'
       );
       return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers: newHeaders });
     }

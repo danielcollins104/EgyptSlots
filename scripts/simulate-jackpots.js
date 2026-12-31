@@ -133,13 +133,14 @@ export function simulateJackpotConfig(config, {
         if (pState.capSub !== null && pState.poolSub >= pState.capSub) {
           st.capHits++;
         }
-        // Re-seed from overflow first, then seed reserve
-        const neededSeedSub = pState.seedSub;
-        const fromOverflow = Math.min(pState.overflowSub, neededSeedSub);
-        pState.overflowSub -= fromOverflow;
-        const fromReserve = neededSeedSub - fromOverflow;
-        pState.reserveSub -= fromReserve;
-        pState.poolSub = pState.seedSub + remainderSub;
+        // 100% player-conserving overflow roll-forward:
+        // House always funds fresh seed from reserve; overflow spills ON TOP OF fresh seed (up to cap)
+        pState.reserveSub -= pState.seedSub;
+        const baseNextSub = pState.seedSub + remainderSub;
+        const capHeadroom = pState.capSub !== null ? Math.max(0, pState.capSub - baseNextSub) : pState.overflowSub;
+        const spill = Math.min(pState.overflowSub, capHeadroom);
+        pState.overflowSub -= spill;
+        pState.poolSub = baseNextSub + spill;
       }
 
       st.hits++;
@@ -282,7 +283,11 @@ function simulateIntegratedBasePlusJackpot({ spins = 200_000, betLevel = 25, see
       } else {
         const pay = Math.floor(pools[hit.tier.id].poolSub / SUB_UNIT_SCALE);
         const rem = pools[hit.tier.id].poolSub - pay * SUB_UNIT_SCALE;
-        pools[hit.tier.id].poolSub = pools[hit.tier.id].seedSub + rem;
+        const baseNext = pools[hit.tier.id].seedSub + rem;
+        const capHeadroom = pools[hit.tier.id].capSub ? Math.max(0, pools[hit.tier.id].capSub - baseNext) : pools[hit.tier.id].overflowSub;
+        const spill = Math.min(pools[hit.tier.id].overflowSub, capHeadroom);
+        pools[hit.tier.id].overflowSub -= spill;
+        pools[hit.tier.id].poolSub = baseNext + spill;
         jpReturned += pay;
       }
     }

@@ -14,6 +14,12 @@ import { PasskeyAuthService } from './passkeyAuth.js';
 import { EmbeddedWalletService } from './embeddedWallet.js';
 import { OnOffRampService } from './onOffRamp.js';
 import { CryptoCheckoutService } from './cryptoCheckout.js';
+import { RewardService } from './rewardService.js';
+import { ProgressionService } from './progressionService.js';
+import { EventsService } from './eventsService.js';
+import { SocialService } from './socialService.js';
+import { LifecycleService } from './lifecycleService.js';
+import { AnalyticsService } from './analyticsService.js';
 
 /**
  * Runtime-agnostic composition root for the server-authoritative finance backend.
@@ -34,8 +40,17 @@ export function createFinanceWithDb({ db, env = {}, config: configOverrides = {}
   const redemptions = new RedemptionService({ db, ledger, audit, accounts, config, gateway, nowpaymentsPayouts, embeddedWallet });
   const missions = new MissionsService({ db, ledger, accounts, audit, config });
   const jackpots = new JackpotService({ db, ledger, audit, config });
-  const spins = new SpinService({ db, ledger, accounts, audit, missions, jackpots, config });
-  const admin = new AdminService({ db, ledger, audit, accounts, payments, redemptions, gateway, config, nowpaymentsPayouts, embeddedWallet, onOffRamp });
+  const rewards = new RewardService({ db, ledger, accounts, audit, config });
+  const progression = new ProgressionService({ db, ledger, accounts, rewards, audit, config });
+  const events = new EventsService({ db, accounts, rewards, progression, audit, config });
+  const social = new SocialService({ db, ledger, accounts, progression, audit, config });
+  const lifecycle = new LifecycleService({ db, progression, audit });
+  const analytics = new AnalyticsService({ db, progression, audit });
+  const spins = new SpinService({ db, ledger, accounts, audit, missions, jackpots, progression, events, config });
+  const admin = new AdminService({
+    db, ledger, audit, accounts, payments, redemptions, gateway, config,
+    nowpaymentsPayouts, embeddedWallet, onOffRamp, rewards, progression, events, analytics,
+  });
   const google = new GoogleIdTokenVerifier({
     clientIds: [...(config.google?.clientIds || []), ...(config.google?.iosClientId ? [config.google.iosClientId] : [])],
     iosClientId: config.google?.iosClientId || null,
@@ -44,6 +59,7 @@ export function createFinanceWithDb({ db, env = {}, config: configOverrides = {}
   const passkeys = new PasskeyAuthService({ db, accounts, audit, config });
   return {
     config, db, ledger, audit, accounts, payments, gateway, embeddedWallet, onOffRamp, cryptoCheckout,
-    redemptions, missions, jackpots, spins, admin, nowpaymentsPayouts, google, passkeys,
+    redemptions, missions, jackpots, rewards, progression, events, social, lifecycle, analytics,
+    spins, admin, nowpaymentsPayouts, google, passkeys,
   };
 }

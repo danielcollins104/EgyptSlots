@@ -544,9 +544,9 @@ class AmbientMusicEngine {
     try {
       const now = this.ctx.currentTime || 0;
       const voiceSpecs = [
-        { freq: ADAPTIVE_HARMONIC_FREQS.C4, type: 'sine', detune: -3, gain: 0.44 },
-        { freq: ADAPTIVE_HARMONIC_FREQS.G4, type: 'triangle', detune: 2.5, gain: 0.3 },
-        { freq: ADAPTIVE_HARMONIC_FREQS.E5, type: 'sine', detune: -2, gain: 0.24 },
+        { freq: ADAPTIVE_HARMONIC_FREQS.C3, type: 'sine', detune: -2.5, gain: 0.44 },
+        { freq: ADAPTIVE_HARMONIC_FREQS.C4, type: 'sine', detune: 2.0, gain: 0.28 },
+        { freq: ADAPTIVE_HARMONIC_FREQS.G4, type: 'sine', detune: -1.5, gain: 0.16 },
       ];
 
       const oscs = [];
@@ -703,45 +703,7 @@ class AmbientMusicEngine {
       } catch (_) {}
     }
 
-    // 2. Whisper-soft desert sand shaker on off-beats at higher energy or suspense
-    const isShakerStep = (stepInBar === 2 || stepInBar === 6) && (mix.energy >= 0.42 || inSuspense);
-    if (isShakerStep && typeof this.ctx.createBufferSource === 'function') {
-      const noiseBuf = this._getNoiseBuffer();
-      if (noiseBuf) {
-        try {
-          const src = this.ctx.createBufferSource();
-          const bpf = this.ctx.createBiquadFilter();
-          const env = this.ctx.createGain();
-
-          src.buffer = noiseBuf;
-          bpf.type = 'bandpass';
-          bpf.frequency.setValueAtTime(inSuspense ? 2600 : 2100, time);
-          bpf.Q.setValueAtTime(2.2, time);
-
-          const shakerPeak = inSuspense ? 0.11 : 0.075;
-          env.gain.setValueAtTime(0.0001, time);
-          if (typeof env.gain.linearRampToValueAtTime === 'function') {
-            env.gain.linearRampToValueAtTime(shakerPeak, time + 0.005);
-          }
-          if (typeof env.gain.exponentialRampToValueAtTime === 'function') {
-            env.gain.exponentialRampToValueAtTime(0.0001, time + 0.045);
-          }
-
-          src.connect(bpf);
-          bpf.connect(env);
-          env.connect(this.pulseGain);
-
-          src.onended = () => {
-            try { src.disconnect(); } catch (_) {}
-            try { bpf.disconnect(); } catch (_) {}
-            try { env.disconnect(); } catch (_) {}
-          };
-
-          src.start(time);
-          src.stop(time + 0.055);
-        } catch (_) {}
-      }
-    }
+    // High-frequency sand shaker intentionally kept silent to prevent high-pitched hiss/fatigue
   }
 
   _startPulseScheduler() {
@@ -840,11 +802,11 @@ class AmbientMusicEngine {
       this._smoothParam(this.masterGain?.gain, this.isMuted ? 0 : 1, 0.06);
       this._smoothParam(this.stemMasterGain?.gain, this._getStemMasterTarget(), bedTimeConst);
 
-      // 3. C-Major Shimmer Pad Layer
+      // 3. Warm Low-Register C-Major Pad Layer (high-pitched sparkle sine silenced)
       const shouldRunStems = this.isPlaying && !this.isMuted && !this.isDucked;
-      const targetPadGain = shouldRunStems ? mix.padLevel * 0.22 : 0;
-      const targetSparkleGain = shouldRunStems ? mix.sparkleLevel * 0.11 : 0;
-      const targetPadCutoff = 1100 + mix.energy * 1600 + mix.suspense * 700;
+      const targetPadGain = shouldRunStems ? mix.padLevel * 0.16 : 0;
+      const targetSparkleGain = 0;
+      const targetPadCutoff = 520 + mix.energy * 340 + mix.suspense * 120;
 
       if (shouldRunStems && (mix.padLevel > 0.01 || mix.sparkleLevel > 0.01)) {
         this._startShimmerVoices();
@@ -862,8 +824,8 @@ class AmbientMusicEngine {
         this._smoothParam(this._sparkleOsc.frequency, sparkleHz, 0.25);
       }
 
-      // 4. Subtle Percussion Pulse Layer
-      const targetPulseGain = shouldRunStems ? mix.pulseLevel * 0.32 : 0;
+      // 4. Synthetic two-pitched pulse drum silenced (eliminates repeating 108/130Hz pitch-drop twang over music)
+      const targetPulseGain = 0;
       this._smoothParam(this.pulseGain?.gain, targetPulseGain, timeConstant);
 
       if (shouldRunStems && mix.pulseLevel > 0.01) {

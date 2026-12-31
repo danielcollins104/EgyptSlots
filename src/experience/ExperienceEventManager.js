@@ -13,6 +13,7 @@ import { hapticFeedbackEngine } from './HapticFeedbackEngine.js';
 import { visualFeedbackEngine } from './VisualFeedbackEngine.js';
 import { sessionExperienceManager } from './SessionExperienceManager.js';
 import { experienceAnalytics } from './ExperienceAnalytics.js';
+import { tactileImpact } from '../plugins/tactileImpactPlugin.js';
 
 /**
  * Classify a spin payout honestly per Dixon et al. (2013) & Barton et al. (2017):
@@ -89,14 +90,18 @@ class ExperienceEventManager {
           visualFeedbackEngine.setState('bonus');
           audioExperienceEngine.onOutcome('bonus', { isBig: true });
           hapticFeedbackEngine.trigger('bonus:trigger', 200);
+          tactileImpact.onBonusTrigger();
         } else if (outcomeKind === 'net_win') {
           visualFeedbackEngine.setState(isBig ? 'big_win' : 'net_win');
           audioExperienceEngine.onOutcome('net_win', { isBig });
           hapticFeedbackEngine.trigger(isBig ? 'spin:big_win' : 'spin:net_win', 120);
+          tactileImpact.onWinCelebration(isBig ? 'big' : 'standard');
         } else if (outcomeKind === 'partial_return') {
           visualFeedbackEngine.setState('partial_return');
           audioExperienceEngine.onOutcome('partial_return');
           hapticFeedbackEngine.trigger('spin:partial_return', 120);
+          // Honest Anti-LDW tactile: gentle light tick, never full win celebration
+          tactileImpact.onButtonClick();
         } else {
           visualFeedbackEngine.setState('idle');
           audioExperienceEngine.onOutcome('no_win');
@@ -105,6 +110,7 @@ class ExperienceEventManager {
         if (justReachedGoal) {
           audioExperienceEngine.onGoalReached();
           hapticFeedbackEngine.trigger('goal:reached', 300);
+          tactileImpact.onFlowStreak();
           experienceAnalytics.increment('session_goal_reached');
         }
       }),

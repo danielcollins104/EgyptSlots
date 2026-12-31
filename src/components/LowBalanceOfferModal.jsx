@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import {
   X,
   Sparkles,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { computeBonusSc } from '../config/sweepstakesConfig';
+import { JACKPOT_TIERS, getTierSeedUnits } from '../config/jackpotConfig';
 
 export const REFILL_PACKAGES = [
   {
@@ -23,7 +24,8 @@ export const REFILL_PACKAGES = [
     freeSweepsCoins: computeBonusSc(4.99),
     badge: '50% OFF',
     tagline: '10,000 GC + 5 Free Promotional SC',
-    relicArt: '/assets/symbols/high/high_ankh_no_frame.png',
+    image: '/assets/store/pkg_starter.jpg',
+    relicArt: '/assets/store/pkg_starter.jpg',
     savings: 'Includes 5 Free SC',
   },
   {
@@ -35,7 +37,8 @@ export const REFILL_PACKAGES = [
     freeSweepsCoins: computeBonusSc(9.99),
     badge: 'POPULAR REFILL',
     tagline: '25,000 GC + 10 Free Promotional SC',
-    relicArt: '/assets/symbols/high/high_scarab_no_frame.png',
+    image: '/assets/store/pkg_bronze.jpg',
+    relicArt: '/assets/store/pkg_bronze.jpg',
     savings: 'Includes 10 Free SC',
   },
   {
@@ -47,7 +50,8 @@ export const REFILL_PACKAGES = [
     freeSweepsCoins: computeBonusSc(19.99),
     badge: '🔥 BEST VALUE',
     tagline: '60,000 GC + 20 Free Promotional SC',
-    relicArt: '/assets/symbols/high/high_necklace_no_frame.png',
+    image: '/assets/store/pkg_silver.jpg',
+    relicArt: '/assets/store/pkg_silver.jpg',
     savings: 'Includes 20 Free SC',
     recommended: true,
   },
@@ -60,7 +64,8 @@ export const REFILL_PACKAGES = [
     freeSweepsCoins: computeBonusSc(49.99),
     badge: '👑 VIP VALUE',
     tagline: '175,000 GC + 50 Free Promotional SC',
-    relicArt: '/assets/symbols/high/high_eye_no_frame.png',
+    image: '/assets/store/pkg_gold.jpg',
+    relicArt: '/assets/store/pkg_gold.jpg',
     savings: 'Includes 50 Free SC',
   },
 ];
@@ -81,18 +86,15 @@ export default function LowBalanceOfferModal({
   dailyReward = { gc: 2000, sc: 1 },
   claimingDaily = false,
   scAllowed = true,
+  grandPoolAmount = null,
 }) {
-  const [liveRescueJackpot, setLiveRescueJackpot] = useState(1254892.45);
-
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const tick = setInterval(() => {
-      setLiveRescueJackpot((prev) => Number((prev + 0.42 + Math.random() * 1.35).toFixed(2)));
-    }, 150);
-    return () => clearInterval(tick);
-  }, [isOpen]);
-
   if (!isOpen) return null;
+
+  // Honest server-synced Grand Progressive Pool (never fabricated client-side ticks!)
+  const grandTier = JACKPOT_TIERS.find((t) => t.id === 'grand');
+  const fallbackGrandSc = (grandTier ? getTierSeedUnits(grandTier, 'SC') : 187500) / 100;
+  const liveRescueJackpot =
+    Number.isFinite(grandPoolAmount) && grandPoolAmount > 0 ? grandPoolAmount : fallbackGrandSc;
 
   const isSC = currencyMode === 'SC';
   const packages = REFILL_PACKAGES;

@@ -53,7 +53,145 @@ export function signSandboxWebhook(secret, rawBody, t = Math.floor(Date.now() / 
   return `t=${t},v1=${v1}`;
 }
 
-// Square and Stripe card/fiat adapters have been permanently removed and disabled
-// because their seller agreements prohibit dual-currency sweepstakes casinos.
-// Supported payment rails: Embedded Crypto Wallet (Coinbase/MoonPay On-Ramp + Turnkey/Privy MPC),
-// NOWPayments (external crypto deposits), self-hosted receive-only EVM USDC/USDT, and dev-only Sandbox.
+/**
+ * Square (Cash App Pay, Debit/Credit Card, Apple Pay, Google Pay) adapter.
+ * Uses Square Web Payments SDK on the client to produce a single-use source token,
+ * charges strictly OUR server-stored intent amount via Square Payments API,
+ * verifies HMAC-SHA256 webhooks (supporting both `x-square-hmacsha256-signature`
+ * and `x-square-signature`), and independently re-fetches payment status before crediting.
+ */
+export function squareProvider(config, fetchImpl = globalThis.fetch) {
+  const c = config.providers?.square || {};
+  const base =
+    c.environment === 'production'
+      ? 'https://connect.squareup.com'
+      : 'https://connect.squareupsandbox.com';
+  const headers = () => ({
+    Authorization: `Bearer ${c.accessToken}`,
+    'Content-Type': 'application/json',
+    'Square-Version': c.apiVersion || '2025-01-23',
+  });
+  return {
+    id: 'square',
+    label: 'Cash App Pay & Card (Square)',
+    methods: ['cashapp', 'card', 'applepay', 'googlepay'],
+    configured: Boolean(
+      c.accessToken && c.applicationId && c.locationId && c.webhookSignatureKey && c.webhookUrl
+    ),
+    createSession({ intent }) {
+      return {
+        providerRef: null,
+        clientAction: {
+          type: 'square_web_payments',
+          applicationId: c.applicationId,
+          locationId: c.locationId,
+          referenceId: intent.id,
+          environment: c.environment || 'sandbox',
+        },
+      };
+    },
+    async charge({ intent, sourceId, verificationToken = null }) {
+      const payload = {
+        source_id: sourceId,
+        idempotency_key: intent.id,
+        amount_money: { amount: intent.amount_usd_cents, currency: 'USD' }, // amount comes strictly from OUR DB
+        location_id: c.locationId,
+        reference_id: intent.id,
+        autocomplete: true,
+        ...(verificationToken ? { verification_token: verificationToken } : {}),
+      };
+      const res = await fetchImpl(`${base}/v2/payments`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json();
+      if (!res.ok || !body.payment?.id) {
+        const msg = body?.errors?.[0]?.detail || 'Provider declined or errored';
+        throw new Error(msg);
+      }
+      return { providerRef: body.payment.id };
+    },
+    parseWebhook({ rawBody, headers: h }) {
+      const sig = String(h['x-square-hmacsha256-signature'] || h['x-square-signature'] || '');
+      if (!c.webhookSignatureKey || !c.webhookUrl || !sig) {
+        throw new WebhookSignatureError('Missing Square webhook signature configuration');
+      }
+      const expected = crypto
+        .createHmac('sha256', c.webhookSignatureKey)
+        .update(c.webhookUrl + rawBody)
+        .digest('base64');
+      if (!safeEq(expected, sig)) throw new WebhookSignatureError('Square signature mismatch');
+      const b = JSON.parse(rawBody);
+      const obj = b.data?.object || {};
+      const eventId = String(b.event_id);
+      if (b.type === 'payment.updated' || b.type === 'payment.created') {
+        const p = obj.payment || {};
+        const type =
+          p.status === 'COMPLETED'
+            ? 'payment.succeeded'
+            : ['FAILED', 'CANCELED'].includes(p.status)
+            ? 'payment.failed'
+            : null;
+        if (!type) return { eventId, type: 'ignored', providerRef: p.id, currency: 'USD' };
+        return {
+          eventId,
+          type,
+          providerRef: p.id,
+          intentId: p.reference_id,
+          amountUsdCents: p.amount_money?.amount,
+          currency: p.amount_money?.currency || 'USD',
+        };
+      }
+      if (b.type === 'refund.updated' && obj.refund?.status === 'COMPLETED') {
+        return { eventId, type: 'payment.refunded', providerRef: obj.refund.payment_id, currency: 'USD' };
+      }
+      if (b.type === 'dispute.created' || b.type === 'dispute.state.updated') {
+        return {
+          eventId,
+          type: 'payment.disputed',
+          providerRef: obj.dispute?.disputed_payment?.payment_id,
+          currency: 'USD',
+        };
+      }
+      return { eventId, type: 'ignored', providerRef: null, currency: 'USD' };
+    },
+    async verifyPayment(event) {
+      if (event.type !== 'payment.succeeded') return { ok: true };
+      const res = await fetchImpl(`${base}/v2/payments/${encodeURIComponent(event.providerRef)}`, {
+        headers: headers(),
+      });
+      const body = await res.json();
+      const p = body.payment;
+      return {
+        ok: res.ok && p?.status === 'COMPLETED' && p.amount_money?.currency === 'USD',
+        amountUsdCents: p?.amount_money?.amount,
+        intentId: p?.reference_id,
+      };
+    },
+    async refundPayment({ providerRef, amountUsdCents, reason }) {
+      const res = await fetchImpl(`${base}/v2/refunds`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({
+          idempotency_key: `refund:${providerRef}`,
+          payment_id: providerRef,
+          amount_money: { amount: amountUsdCents, currency: 'USD' },
+          reason: String(reason || 'Customer refund').slice(0, 192),
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok || !body.refund?.id) {
+        const e = new Error('Square refund failed');
+        e.details = body.errors;
+        throw e;
+      }
+      return { refundId: body.refund.id, status: body.refund.status };
+    },
+  };
+}
+
+// Helper for tests / tooling to sign Square webhooks (HMAC-SHA256 base64 over webhookUrl + rawBody).
+export function signSquareWebhook(signatureKey, webhookUrl, rawBody) {
+  return crypto.createHmac('sha256', signatureKey).update(webhookUrl + rawBody).digest('base64');
+}

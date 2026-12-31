@@ -12,7 +12,13 @@
 // - Sidechain ducking callback hook for major win / bonus cues
 // ============================================================================
 
-import { SFX_POOLS, MIX_BUS_GAINS } from './audioManifest.js';
+import {
+  SFX_POOLS,
+  MIX_BUS_GAINS,
+  REVERB_SEND_LEVELS,
+  AUDIO_PROFILES,
+  DYNAMIC_RANGE_MODES,
+} from './audioManifest.js';
 
 export class SoundEffectsManager {
   constructor({ assetLoader, volumeController, onDuckRequest = null }) {
@@ -25,7 +31,12 @@ export class SoundEffectsManager {
     this.limiter = null;
     this.compressor = null;
     this.warmthFilter = null;
+    this.reverbConvolver = null;
+    this.reverbReturnGain = null;
+    this.reverbSends = {};
     this.buses = {};
+    this.activeProfile = AUDIO_PROFILES.grand_vegas;
+    this.monoMix = false;
 
     // Anti-fatigue history & cooldowns
     this.lastPlayedIdx = new Map();
@@ -93,17 +104,41 @@ export class SoundEffectsManager {
         headNode = this.compressor;
       }
 
-      // Warm luxury silk filter (5.2 kHz roll-off keeps all chimes & cues smooth, zero harshness or twang)
+      // Deep warm silk filter (profile-governed lowpass prevents 3–5 kHz harshness & ear fatigue)
       if (typeof this.ctx.createBiquadFilter === 'function') {
         this.warmthFilter = this.ctx.createBiquadFilter();
         this.warmthFilter.type = 'lowpass';
-        this.warmthFilter.frequency.setValueAtTime(5200, now);
-        this.warmthFilter.Q.setValueAtTime(0.65, now);
+        this.warmthFilter.frequency.setValueAtTime(this.activeProfile.warmthLowpassHz || 2600, now);
+        this.warmthFilter.Q.setValueAtTime(this.activeProfile.warmthQ || 0.65, now);
         this.warmthFilter.connect(headNode);
         headNode = this.warmthFilter;
       }
 
-      // Create calibrated sub-buses matching Phase 8 relative mixing targets
+      // Procedural Luxury Salon Convolution Reverb bus (warm damped stereo IR, zero metallic ring)
+      this.reverbConvolver = null;
+      this.reverbReturnGain = null;
+      this.reverbSends = {};
+      if (typeof this.ctx.createConvolver === 'function' && typeof this.ctx.createBuffer === 'function') {
+        try {
+          const ir = this._createLuxurySalonImpulse(this.ctx, 1.05, 0.012);
+          if (ir) {
+            this.reverbConvolver = this.ctx.createConvolver();
+            this.reverbConvolver.normalize = true;
+            this.reverbConvolver.buffer = ir;
+
+            this.reverbReturnGain = this.ctx.createGain();
+            this.reverbReturnGain.gain.setValueAtTime(this.activeProfile.reverbWetScale ?? 1.0, now);
+
+            this.reverbConvolver.connect(this.reverbReturnGain);
+            this.reverbReturnGain.connect(this.compressor || this.limiter || this.masterGain);
+          }
+        } catch (_) {
+          this.reverbConvolver = null;
+          this.reverbReturnGain = null;
+        }
+      }
+
+      // Create calibrated sub-buses matching Phase 8 relative mixing targets + reverb sends
       const busNames = ['button', 'reel', 'win', 'bonus', 'celebration'];
       this.buses = {};
       busNames.forEach((busName) => {
@@ -113,13 +148,120 @@ export class SoundEffectsManager {
         g.gain.setValueAtTime(relativeScale, now);
         g.connect(headNode);
         this.buses[busName] = g;
+
+        const sendLevel = REVERB_SEND_LEVELS[busName] || 0;
+        if (this.reverbConvolver && sendLevel > 0) {
+          const sendGain = this.ctx.createGain();
+          sendGain.gain.setValueAtTime(sendLevel, now);
+          g.connect(sendGain);
+          sendGain.connect(this.reverbConvolver);
+          this.reverbSends[busName] = sendGain;
+        }
       });
+
+      this.applyProfileAndAccessibility();
     } catch (_) {
       this.buses = {};
     }
   }
 
+  /**
+   * Generates a smooth stereo luxury-salon convolution impulse response:
+   * 12 ms pre-delay, 1.05 s warm exponential decay, 2-pole low-pass damped
+   * tail to avoid metallic flutter or high-frequency listener fatigue.
+   */
+  _createLuxurySalonImpulse(ctx, durationSec = 1.05, preDelaySec = 0.012) {
+    try {
+      const sr = ctx.sampleRate || 44100;
+      const length = Math.max(1024, Math.floor(sr * durationSec));
+      const preDelaySamples = Math.floor(sr * preDelaySec);
+      const buffer = ctx.createBuffer(2, length, sr);
+      if (!buffer || typeof buffer.getChannelData !== 'function') return null;
+
+      // Deterministic PRNG for reproducible stereo decorrelation
+      let seed = 0x51a7c0de;
+      const nextRand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return (seed / 0xffffffff) * 2 - 1;
+      };
+
+      for (let ch = 0; ch < 2; ch++) {
+        const data = buffer.getChannelData(ch);
+        let lp1 = 0;
+        let lp2 = 0;
+        const alpha = 0.16; // Warm velvet damping (~2.2 kHz equivalent)
+        for (let i = 0; i < length; i++) {
+          if (i < preDelaySamples) {
+            data[i] = 0;
+            continue;
+          }
+          const u = (i - preDelaySamples) / Math.max(1, length - preDelaySamples);
+          const env = Math.pow(1 - u, 2.8) * Math.exp(-u * 3.6);
+          const white = nextRand();
+          lp1 += alpha * (white - lp1);
+          lp2 += alpha * (lp1 - lp2);
+          // Subtle early reflection clusters at 18 ms and 31 ms
+          const erBoost = i === preDelaySamples + Math.floor(sr * 0.018) || i === preDelaySamples + Math.floor(sr * 0.031)
+            ? 0.25
+            : 0;
+          data[i] = (lp2 * env * 0.65) + erBoost * (ch === 0 ? 1 : -0.85);
+        }
+      }
+      return buffer;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /**
+   * Applies active audio arrangement profile, Dynamic Range Management mode,
+   * and Mono Downmix accessibility routing without clicks or pops.
+   */
+  applyProfileAndAccessibility(settingsOverride = null) {
+    const st = settingsOverride || this.volumeController?.getState?.() || {};
+    const profile = AUDIO_PROFILES[st.audioProfile] || AUDIO_PROFILES.grand_vegas;
+    const drMode = DYNAMIC_RANGE_MODES[st.dynamicRangeMode] || DYNAMIC_RANGE_MODES.standard;
+    this.activeProfile = profile;
+    this.monoMix = Boolean(st.monoMix);
+
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime || 0;
+    const smoothSet = (param, val, tc = 0.04) => {
+      if (!param) return;
+      try {
+        if (typeof param.setTargetAtTime === 'function') {
+          param.setTargetAtTime(val, now, tc);
+        } else if (typeof param.setValueAtTime === 'function') {
+          param.setValueAtTime(val, now);
+        }
+      } catch (_) {}
+    };
+
+    smoothSet(this.warmthFilter?.frequency, profile.warmthLowpassHz);
+    smoothSet(this.warmthFilter?.Q, profile.warmthQ);
+
+    const compThresh = Math.max(-36, Math.min(-6, profile.compressorThreshold + drMode.thresholdOffsetDb));
+    const compRatio = Math.max(1.5, Math.min(12, profile.compressorRatio * drMode.ratioScale));
+    const limThresh = Math.max(-8, Math.min(-0.8, profile.limiterThreshold + drMode.limiterOffsetDb));
+
+    smoothSet(this.compressor?.threshold, compThresh);
+    smoothSet(this.compressor?.knee, profile.compressorKnee);
+    smoothSet(this.compressor?.ratio, compRatio);
+    smoothSet(this.limiter?.threshold, limThresh);
+    smoothSet(this.reverbReturnGain?.gain, profile.reverbWetScale);
+
+    // Mono accessibility downmix on master output gain node
+    if (this.masterGain) {
+      try {
+        this.masterGain.channelCount = this.monoMix ? 1 : 2;
+        this.masterGain.channelCountMode = this.monoMix ? 'explicit' : 'max';
+        this.masterGain.channelInterpretation = 'speakers';
+      } catch (_) {}
+    }
+  }
+
   syncVolumes() {
+    this.applyProfileAndAccessibility();
     if (!this.ctx || !this.masterGain) return;
     const target = this.volumeController.getEffectiveSfxGain();
     const now = this.ctx.currentTime || 0;
@@ -321,9 +463,10 @@ export class SoundEffectsManager {
       const nodes = [source, gainNode];
       const targetBus = this.buses[pool.bus] || this.masterGain || this.ctx.destination;
 
-      if (Math.abs(pan) > 0.01 && typeof this.ctx.createStereoPanner === 'function') {
+      const effectivePan = this.monoMix ? 0 : pan * (this.activeProfile?.stereoWidth ?? 1.0);
+      if (Math.abs(effectivePan) > 0.01 && typeof this.ctx.createStereoPanner === 'function') {
         const panner = this.ctx.createStereoPanner();
-        panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), startAt);
+        panner.pan.setValueAtTime(Math.max(-1, Math.min(1, effectivePan)), startAt);
         source.connect(gainNode);
         gainNode.connect(panner);
         panner.connect(targetBus);
@@ -374,22 +517,49 @@ export class SoundEffectsManager {
   }
 
   /**
-   * Starts a named seamlessly-looping SFX layer (e.g. continuous reel spin audio).
+   * Plays a coordinated, sample-accurate multi-layer composite sound event
+   * (e.g., mechanical transient + tonal resonance + luxury shimmer tail).
    */
-  startLoop(loopKey, poolName, { volume = 1.0, fadeInSec = 0.08, playbackRate = 1.0 } = {}) {
+  playLayered(layers = [], { duckMusicMs = 0, duckDepth = 0.45 } = {}) {
+    if (!Array.isArray(layers) || layers.length === 0) return [];
+    if (this.volumeController.getEffectiveSfxGain() <= 0.0001) return [];
+    if (duckMusicMs > 0 && typeof this.onDuckRequest === 'function') {
+      this.onDuckRequest(duckMusicMs, duckDepth);
+    }
+    return layers.map((layer) => {
+      if (!layer || !layer.poolName) return null;
+      const { poolName, ...opts } = layer;
+      return this.play(poolName, opts);
+    });
+  }
+
+  /**
+   * Starts a named seamlessly-looping SFX layer (e.g. continuous reel spin audio).
+   * Selects from multi-variation loop pools via anti-fatigue shuffle-bag when available.
+   */
+  startLoop(loopKey, poolName, { volume = 1.0, fadeInSec = 0.08, playbackRate = 1.0, variationIndex = null } = {}) {
     if (this.volumeController.getEffectiveSfxGain() <= 0.0001) return false;
     const pool = SFX_POOLS[poolName];
-    if (!pool || !pool.files?.[0]) return false;
+    if (!pool || !pool.files?.length) return false;
 
     this.stopLoop(loopKey, 0.025);
 
-    const url = pool.files[0];
+    const idx = this.selectVariationIndex(poolName, variationIndex);
+    const chosenUrl = pool.files[idx >= 0 ? idx : 0];
     if (!this.ctx || this.ctx.state === 'closed') return false;
 
-    const buffer = this.assetLoader.getBuffer(url);
+    // Prefer chosen anti-fatigue variation; gracefully fall back to any cached variation if still decoding
+    let buffer = this.assetLoader.getBuffer(chosenUrl);
     if (!buffer) {
-      this.assetLoader.load(url).catch(() => {});
-      return false;
+      this.assetLoader.load(chosenUrl).catch(() => {});
+      for (const fallbackUrl of pool.files) {
+        const altBuf = this.assetLoader.getBuffer(fallbackUrl);
+        if (altBuf) {
+          buffer = altBuf;
+          break;
+        }
+      }
+      if (!buffer) return false;
     }
 
     try {

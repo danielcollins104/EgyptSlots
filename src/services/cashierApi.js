@@ -107,6 +107,9 @@ async function request(method, path, body, { idempotent = false, idempotencyKey 
   // Pin the idempotency key BEFORE the first attempt so a refresh-and-retry can never double-apply an action.
   const idemKey = idempotencyKey || (idempotent ? newKey() : null);
   if (idemKey) headers['Idempotency-Key'] = idemKey;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutMs = path === '/api/game/spin' ? 15000 : 25000;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   let res;
   try {
     res = await fetch(`${API_BASE}${path}`, {
@@ -114,9 +117,15 @@ async function request(method, path, body, { idempotent = false, idempotencyKey 
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: 'include',
+      ...(controller ? { signal: controller.signal } : {}),
     });
-  } catch {
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new ApiError(0, 'TIMEOUT', 'Server took too long to respond. Please tap Spin again.');
+    }
     throw new ApiError(0, 'NETWORK', 'Cannot reach the server.');
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   let data = {};
   try { data = await res.json(); } catch {}
@@ -149,12 +158,20 @@ export function refreshSession() {
         if (!storedRt) return null;
         payload = { client: 'native', refreshToken: storedRt };
       }
-      const res = await fetch(`${API_BASE}/api/auth/refresh`, {
-        method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        credentials: 'include',
-      });
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
+      let res;
+      try {
+        res = await fetch(`${API_BASE}/api/auth/refresh`, {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          credentials: 'include',
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
       let data = {};
       try { data = await res.json(); } catch {}
       if (res.ok && data.success !== false && data.token) {
@@ -266,6 +283,11 @@ export const api = {
   redeemToEmbeddedWallet: (p) => request('POST', '/api/redemptions/embedded', p, { idempotent: true }),
   redemptions: () => request('GET', '/api/redemptions'),
   cancelRedemption: (id) => request('POST', `/api/redemptions/${encodeURIComponent(id)}/cancel`, {}),
+  mailPayoutProfile: () => request('GET', '/api/redemptions/mail-profile'),
+  saveMailPayoutProfile: (p) => request('POST', '/api/redemptions/mail-profile', p),
+  mailPayoutRequests: () => request('GET', '/api/redemptions/mail-requests'),
+  requestMailPayout: (p) => request('POST', '/api/redemptions/mail-requests', p, { idempotent: true }),
+  cancelMailPayout: (id) => request('POST', `/api/redemptions/mail-requests/${encodeURIComponent(id)}/cancel`, {}),
 
   // Embedded Crypto Wallet, Auto-Top-Up On-Ramp, 2-Tap Checkout & Off-Ramp
   cryptoWallet: () => request('GET', '/api/crypto-wallet'),
@@ -318,6 +340,47 @@ export const api = {
   exportPrivacyData: () => request('GET', '/api/privacy/export'),
   submitPrivacyRequest: (payload) => request('POST', '/api/privacy/request', payload),
   listPrivacyRequests: () => request('GET', '/api/privacy/requests'),
+
+  // Unified Progression, Achievements, Server-Synced Collections, Centralized Rewards,
+  // Modular Events, Social Hub, Ethical Lifecycle & Privacy-Conscious Analytics
+  getProfile: () => request('GET', '/api/progression/profile'),
+  updateProfile: (patch) => request('POST', '/api/progression/profile', patch),
+  completeOnboarding: (payload) => request('POST', '/api/progression/onboarding', payload),
+  unlockProfileCosmetic: (cosmeticId) => request('POST', '/api/progression/cosmetics/unlock', { cosmeticId }),
+  getAchievements: () => request('GET', '/api/achievements'),
+  claimAchievement: (id) => request('POST', `/api/achievements/${encodeURIComponent(id)}/claim`, {}),
+  getCollections: () => request('GET', '/api/collections'),
+  forgeServerRelic: (relicId) => request('POST', '/api/collections/forge', { relicId }),
+  claimCollectionReward: (id) => request('POST', `/api/collections/${encodeURIComponent(id)}/claim`, {}),
+  getRewardCenter: () => request('GET', '/api/rewards'),
+  claimDailyCheckin: () => request('POST', '/api/rewards/daily', {}),
+  claimWeeklyActivity: () => request('POST', '/api/rewards/weekly', {}),
+  claimWelcomeBack: () => request('POST', '/api/rewards/welcome-back', {}),
+  redeemPromoCode: (code) => request('POST', '/api/rewards/promo', { code }),
+  getEvents: () => request('GET', '/api/events'),
+  joinEvent: (id) => request('POST', `/api/events/${encodeURIComponent(id)}/join`, {}),
+  contributeCommunityEvent: (id) => request('POST', `/api/events/${encodeURIComponent(id)}/contribute`, {}),
+  claimEventMilestone: (eventId, milestoneId) =>
+    request('POST', `/api/events/${encodeURIComponent(eventId)}/milestones/${encodeURIComponent(milestoneId)}/claim`, {}),
+  claimEventCommunityReward: (eventId) =>
+    request('POST', `/api/events/${encodeURIComponent(eventId)}/community/claim`, {}),
+  getEventLeaderboard: (eventId) => request('GET', `/api/events/${encodeURIComponent(eventId)}/leaderboard`),
+  getFriends: () => request('GET', '/api/social/friends'),
+  searchPlayers: (q) => request('GET', `/api/social/search?q=${encodeURIComponent(q)}`),
+  sendFriendRequest: (target) => request('POST', '/api/social/friends/request', { target }),
+  respondFriendRequest: (id, action) => request('POST', `/api/social/friends/${encodeURIComponent(id)}/respond`, { action }),
+  removeFriend: (id) => request('DELETE', `/api/social/friends/${encodeURIComponent(id)}`),
+  sendCosmeticGift: (payload) => request('POST', '/api/social/gifts', payload),
+  getCommunityLeaderboard: () => request('GET', '/api/social/leaderboard'),
+  getCommunityMessages: (channel = 'temple_lounge') =>
+    request('GET', `/api/social/messages?channel=${encodeURIComponent(channel)}`),
+  postCommunityMessage: (payload) => request('POST', '/api/social/messages', payload),
+  reportCommunityMessage: (id) => request('POST', `/api/social/messages/${encodeURIComponent(id)}/report`, {}),
+  getLifecycle: () => request('GET', '/api/lifecycle'),
+  updateNotificationPrefs: (patch) => request('POST', '/api/lifecycle/notifications/prefs', patch),
+  dismissNotification: (id) => request('POST', `/api/lifecycle/notifications/${encodeURIComponent(id)}/dismiss`, {}),
+  trackAnalyticsEvent: (payload) => request('POST', '/api/analytics/event', payload),
+  submitFeedback: (payload) => request('POST', '/api/feedback', payload),
 
   admin: {
     get: (path) => request('GET', `/api/admin/${path}`),

@@ -230,6 +230,67 @@ await test('Deterministic provably-fair jackpot hit settles atomically, resets p
   }, /append-only/);
 });
 
+await test('Overflow roll-forward spills 100% onto next progressive pool above fresh house-funded seed', () => {
+  const f = fresh();
+  const { user } = registerPlayer(f, 'overflow_hit@example.com', 'Nefertiti Roll');
+  const fullUser = f.accounts.getUser(user.id);
+  f.db.tx(() => {
+    f.ledger.post({
+      userId: user.id,
+      type: 'ADMIN_ADJUSTMENT',
+      currency: 'GC',
+      amount: 500_000,
+      idempotencyKey: 'seed_overflow_gc_1',
+    });
+  });
+
+  const seedRow = f.db.tx(() => f.spins._activeSeed(user.id));
+  const betUnits = 75_000;
+  let hittingClientSeed = null;
+  for (let k = 1; k <= 5000; k++) {
+    const cs = `ovf_hit_${k}`;
+    const u = ServerRNG.provablyFairFloat(seedRow.server_seed, cs, 1, JACKPOT_RNG_CURSOR);
+    const hit = evaluateJackpotDraw(u, betUnits, 'GC');
+    if (hit && hit.tier.id === 'major') {
+      hittingClientSeed = cs;
+      break;
+    }
+  }
+  assert.ok(hittingClientSeed, 'Should locate a deterministic Major-hitting clientSeed');
+
+  const majorTier = JACKPOT_TIERS.find((t) => t.id === 'major');
+  const majorSeedUnits = getTierSeedUnits(majorTier, 'GC');
+  const majorCapUnits = getTierCapUnits(majorTier, 'GC');
+  const preOverflowUnits = 2_500;
+  f.db.tx(() => {
+    f.jackpots.ensurePoolsInTx('GC');
+    f.db.run(
+      "UPDATE jackpot_pools SET pool_sub_units = ?, overflow_sub_units = ?, reserve_sub_units = ? WHERE currency = 'GC' AND tier_id = 'major'",
+      majorCapUnits * SUB_UNIT_SCALE,
+      preOverflowUnits * SUB_UNIT_SCALE,
+      100_000 * SUB_UNIT_SCALE
+    );
+  });
+
+  const spinRes = f.spins.spin(fullUser, {
+    currency: 'GC',
+    lines: 15,
+    lineBet: 5000,
+    clientSeed: hittingClientSeed,
+    idempotencyKey: 'ovf_hit_spin_12345',
+  });
+
+  assert.equal(spinRes.jackpotWin.payoutUnits, majorCapUnits, 'Hit at cap pays exact hard cap');
+  const afterRow = f.db.get("SELECT * FROM jackpot_pools WHERE currency = 'GC' AND tier_id = 'major'");
+  // Contribution on hitting spin (300 GC = 3,000,000 sub-units) also overflowed above cap => total overflow = 2,500 + 300 = 2,800 GC
+  // That 2,800 GC MUST roll forward ON TOP OF the fresh 56,250 GC seed => next pool = 59,050 GC!
+  assert.equal(Math.floor(afterRow.pool_sub_units / SUB_UNIT_SCALE), majorSeedUnits + preOverflowUnits + 300);
+  assert.equal(afterRow.overflow_sub_units, 0, 'All overflow rolled forward cleanly into post-hit pool');
+  // House seed reserve must have accrued 50 bps of 75,000 (375 GC) and paid the FULL 56,250 GC seed (zero house recapture)
+  assert.equal(afterRow.reserve_sub_units, (100_000 + 375 - majorSeedUnits) * SUB_UNIT_SCALE);
+  assert.equal(f.ledger.reconcile().ok, true);
+});
+
 await test('HTTP API routes (/api/jackpots/state, /api/jackpots/history, /api/admin/jackpots/health) enforce RBAC', async () => {
   const f = fresh();
   const router = new FinanceApiRouter({ finance: f });
@@ -263,7 +324,7 @@ await test('HTTP API routes (/api/jackpots/state, /api/jackpots/history, /api/ad
   assert.equal(okRes.body.jackpots.currencies.GC.tiers.length, 4);
 });
 
-await test('Presentation truthfulness audit: zero fabricated local ticks or fake $1.25M promo pools', () => {
+await test('Presentation truthfulness audit: zero fabricated local ticks, synced 84.0% RTP, receipts & admin telemetry', () => {
   const marqueeSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/JackpotMarqueeBar.jsx'), 'utf8');
   assert.ok(!marqueeSrc.includes('setInterval'), 'JackpotMarqueeBar must NOT fabricate local setInterval ticks');
 
@@ -272,6 +333,20 @@ await test('Presentation truthfulness audit: zero fabricated local ticks or fake
 
   const bigWinSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BigWinPopup.jsx'), 'utf8');
   assert.ok(!bigWinSrc.includes('CELESTIAL MEGA WIN JACKPOT'), 'Non-jackpot Mega Win banner must NOT mislabel itself as a JACKPOT');
+  assert.ok(bigWinSrc.includes('jackpotWin?.celebrationDurationMs'), 'BigWinPopup must scale celebration duration to confirmed jackpot tier');
+
+  const slotCfgSrc = fs.readFileSync(path.join(process.cwd(), 'src/config/slotConfig.js'), 'utf8');
+  assert.ok(slotCfgSrc.includes("rightCalloutMetric: '84.0% RTP'"), 'Splash RTP disclosure must match 84.0% all-in RTP');
+
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/App.jsx'), 'utf8');
+  assert.ok(appSrc.includes('hasConfirmedJackpot'), 'App.jsx must guard confirmed jackpot celebrations against base-win clobbering');
+
+  const paytableSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/PaytableModal.jsx'), 'utf8');
+  assert.ok(paytableSrc.includes('My Verified Jackpot Prize Confirmations'), 'PaytableModal must render player personal jackpot confirmations');
+  assert.ok(paytableSrc.includes('10,000 Spins'), 'PaytableModal must disclose multi-horizon occurrence probabilities');
+
+  const adminSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/AdminFinanceConsole.jsx'), 'utf8');
+  assert.ok(adminSrc.includes("jackpots: 'jackpots/health'"), 'AdminFinanceConsole must wire live jackpot reserve health telemetry');
 });
 
 console.log('\n================================================================');

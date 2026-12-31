@@ -2,9 +2,12 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import { installEgyptPerf } from './polish/egyptPerf.js';
+import { installVisualClarityPlugin } from './plugins/visualClarityPlugin.js';
+import { isChunkLoadError, triggerChunkRecoveryReload } from './utils/lazyWithRetry.js';
 import './styles/design-system.css';
-// Load last so spin-lifecycle polish wins over App.css / design-system compact clamps.
+// Load last so spin-lifecycle and sharpness polish win over App.css compact clamps.
 import './polish/egyptPolish.css';
+import './polish/visualClarity.css';
 
 function hidePrebootSplashOnError() {
   try {
@@ -32,6 +35,9 @@ class ErrorBoundary extends React.Component {
   componentDidCatch(error, errorInfo) {
     hidePrebootSplashOnError();
     console.error('App ErrorBoundary caught:', error, errorInfo);
+    if (isChunkLoadError(error)) {
+      triggerChunkRecoveryReload();
+    }
   }
 
   handleClearSessionAndReload = () => {
@@ -140,6 +146,15 @@ class ErrorBoundary extends React.Component {
 }
 
 installEgyptPerf();
+installVisualClarityPlugin();
+
+// Auto-recover cleanly if a Vite preloaded/dynamic chunk fails (e.g. stale tab across a deploy)
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event?.preventDefault?.();
+    triggerChunkRecoveryReload();
+  });
+}
 
 // Tag macOS Electron frameless window so topbar adds clean traffic-light clearance
 if (typeof window !== 'undefined' && window.electronPlatform?.platform === 'darwin') {

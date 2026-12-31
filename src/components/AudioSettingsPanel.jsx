@@ -12,9 +12,13 @@ import {
   SkipForward,
   Play,
   Pause,
+  Subtitles,
+  Headphones,
+  Moon,
 } from 'lucide-react';
 import { audioManager } from '../audio/AudioManager';
 import { ambientMusicEngine } from '../audio/ambientMusicEngine';
+import { AUDIO_PROFILES, DYNAMIC_RANGE_MODES } from '../audio/audioManifest';
 
 export default function AudioSettingsPanel({ isOpen, onClose }) {
   const [settings, setSettings] = useState(() => audioManager.volume.getState());
@@ -102,6 +106,38 @@ export default function AudioSettingsPanel({ isOpen, onClose }) {
   const handleReset = useCallback(() => {
     audioManager.volume.resetDefaults();
     audioManager.playSettingsToggle();
+  }, []);
+
+  const handleProfileChange = useCallback((profileId) => {
+    audioManager.unlock();
+    audioManager.volume.setAudioProfile(profileId);
+    audioManager.playSettingsToggle();
+  }, []);
+
+  const handleDrModeChange = useCallback((mode) => {
+    audioManager.unlock();
+    audioManager.volume.setDynamicRangeMode(mode);
+    audioManager.playSettingsToggle();
+  }, []);
+
+  const handleToggleMono = useCallback(() => {
+    audioManager.unlock();
+    audioManager.volume.toggleMonoMix();
+    audioManager.playSettingsToggle();
+  }, []);
+
+  const handleToggleCaptions = useCallback(() => {
+    const next = audioManager.volume.toggleVisualCaptions();
+    audioManager.playSettingsToggle();
+    if (next) {
+      audioManager.captions.emit({
+        label: 'Visual Sound Captions Enabled',
+        detail: 'Critical wins, bonuses & neutral cues shown here',
+        category: 'system',
+        soundId: 'settingsToggle',
+        ttlMs: 2600,
+      });
+    }
   }, []);
 
   if (!isOpen) return null;
@@ -309,6 +345,67 @@ export default function AudioSettingsPanel({ isOpen, onClose }) {
               className="audio-mixer-slider"
               aria-label="Casino ambience volume"
             />
+          </div>
+        </div>
+
+        {/* Sound Arrangement Profile & Audio Accessibility (Phases 4–6) */}
+        <div className="audio-settings-a11y-section">
+          <div className="audio-a11y-group">
+            <span className="audio-a11y-heading">Sound Arrangement Profile</span>
+            <div className="audio-pill-row" role="group" aria-label="Sound Arrangement Profile">
+              {Object.values(AUDIO_PROFILES).map((prof) => (
+                <button
+                  key={prof.id}
+                  type="button"
+                  className={`audio-option-pill ${settings.audioProfile === prof.id ? 'active' : ''}`}
+                  onClick={() => handleProfileChange(prof.id)}
+                  aria-pressed={settings.audioProfile === prof.id}
+                  title={prof.subtitle}
+                >
+                  {prof.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="audio-a11y-group">
+            <span className="audio-a11y-heading">
+              <Moon size={13} /> Dynamic Range
+            </span>
+            <div className="audio-pill-row" role="group" aria-label="Dynamic Range Mode">
+              {Object.values(DYNAMIC_RANGE_MODES).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  className={`audio-option-pill ${settings.dynamicRangeMode === mode.id ? 'active' : ''}`}
+                  onClick={() => handleDrModeChange(mode.id)}
+                  aria-pressed={settings.dynamicRangeMode === mode.id}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="audio-a11y-toggles">
+            <button
+              type="button"
+              className={`audio-a11y-toggle-btn ${settings.visualCaptions ? 'active' : ''}`}
+              onClick={handleToggleCaptions}
+              aria-pressed={Boolean(settings.visualCaptions)}
+            >
+              <Subtitles size={15} />
+              <span>Visual Captions: {settings.visualCaptions ? 'ON' : 'OFF'}</span>
+            </button>
+            <button
+              type="button"
+              className={`audio-a11y-toggle-btn ${settings.monoMix ? 'active' : ''}`}
+              onClick={handleToggleMono}
+              aria-pressed={Boolean(settings.monoMix)}
+            >
+              <Headphones size={15} />
+              <span>Mono Downmix: {settings.monoMix ? 'ON' : 'OFF'}</span>
+            </button>
           </div>
         </div>
 

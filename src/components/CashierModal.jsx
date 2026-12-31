@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { X, ShieldCheck, Wallet, Clock, CheckCircle2, AlertTriangle, Copy, LogOut, RefreshCw, CreditCard, Smartphone, Landmark, Zap, ArrowLeft, ArrowRight, BookOpen, Check, Eye, EyeOff, KeyRound, ExternalLink } from 'lucide-react';
+import { X, ShieldCheck, Wallet, Clock, CheckCircle2, AlertTriangle, Copy, LogOut, RefreshCw, CreditCard, Smartphone, Landmark, Zap, ArrowLeft, ArrowRight, BookOpen, Check, Eye, EyeOff, KeyRound, ExternalLink, Crown } from 'lucide-react';
 import { api, ApiError } from '../services/cashierApi';
 import { getPasskeyCapabilities, authenticateWithPasskeyButton } from '../services/passkeyAuth';
 import Readable from './Readable';
 import GoogleSignInButton from './GoogleSignInButton';
 import BuyCryptoDrawer from './BuyCryptoDrawer';
 import ExpressWalletCheckout from './ExpressWalletCheckout';
+import SquareCheckout from './SquareCheckout';
+import StripeCheckout from './StripeCheckout';
 import MyWalletPanel from './MyWalletPanel';
+import EarlyPlayerMailCashout from './EarlyPlayerMailCashout';
 import QrCodeSvg from './QrCodeSvg';
 import CoinBuyingGuideModal from './CoinBuyingGuideModal';
 
@@ -236,10 +239,27 @@ const singleWordPackageTitle = (pkg) => {
 
 const resolvePackageImage = (pkg) => {
   if (pkg?.image) return pkg.image;
+  const id = String(pkg?.id || '').toLowerCase();
+  if (id === 'pkg_welcome') return '/assets/store/pkg_welcome.jpg';
+  if (id === 'pkg_starter') return '/assets/store/pkg_starter.jpg';
+  if (id === 'pkg_bronze' || id === 'pkg_rescue_bronze') return '/assets/store/pkg_bronze.jpg';
+  if (id === 'pkg_silver' || id === 'pkg_rescue_silver') return '/assets/store/pkg_silver.jpg';
+  if (id === 'pkg_gold' || id === 'pkg_rescue_gold') return '/assets/store/pkg_gold.jpg';
+  if (id === 'pkg_diamond') return '/assets/store/pkg_diamond.jpg';
+  if (id === 'pkg_custom_250') return '/assets/store/pkg_imperial.jpg';
+  if (id === 'pkg_hr_5000') return '/assets/store/pkg_sovereign.jpg';
+  if (id === 'pkg_hr_10000') return '/assets/store/pkg_pharaoh.jpg';
+  if (id === 'pkg_hr_50000') return '/assets/store/pkg_emperor.jpg';
   const price = Number(pkg?.priceUsd || 0);
-  if (price >= 49) return '/assets/store/pkg_coins_hoard.jpg';
-  if (price >= 19) return '/assets/store/pkg_coins_pile.jpg';
-  return '/assets/store/pkg_coins_stack.jpg';
+  if (price >= 50000) return '/assets/store/pkg_emperor.jpg';
+  if (price >= 10000) return '/assets/store/pkg_pharaoh.jpg';
+  if (price >= 5000) return '/assets/store/pkg_sovereign.jpg';
+  if (price >= 249) return '/assets/store/pkg_imperial.jpg';
+  if (price >= 99) return '/assets/store/pkg_diamond.jpg';
+  if (price >= 49) return '/assets/store/pkg_gold.jpg';
+  if (price >= 19) return '/assets/store/pkg_silver.jpg';
+  if (price >= 9) return '/assets/store/pkg_bronze.jpg';
+  return '/assets/store/pkg_starter.jpg';
 };
 
 const fmtSc = (n) => Number(n || 0).toFixed(2);
@@ -363,7 +383,7 @@ export default function CashierModal({
   }, [isOpen, refresh]);
 
   const scGeoAllowed = geoStatus?.scAllowed !== false;
-  const canRedeemTab = !entertainmentOnly && redemptionsEnabled && scGeoAllowed;
+  const canRedeemTab = !entertainmentOnly && scGeoAllowed;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -400,7 +420,11 @@ export default function CashierModal({
       <div className="cx-panel">
         <div className="cx-head">
           <h1 id={titleId} className="cx-title">
-            <Wallet size={20} aria-hidden="true" /> BUY GOLD COINS
+            {tab === 'redeem' ? (
+              <><Crown size={20} aria-hidden="true" /> PRIZE CASHOUT &amp; REDEMPTION</>
+            ) : (
+              <><Wallet size={20} aria-hidden="true" /> BUY GOLD COINS</>
+            )}
           </h1>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <button
@@ -478,29 +502,54 @@ export default function CashierModal({
                 }}
               />
             ) : (
-              <AuthPanel
-                onAuthed={async () => {
-                  await refresh();
-                  setTab('store');
-                  scrollBodyTop();
-                }}
-                flash={flash}
-                entertainmentOnly={entertainmentOnly}
-                blockedStates={blockedStates}
-                detectedState={geoStatus?.edgeState || null}
-                selectedPackage={pendingGuestPkg}
-                defaultMode={pendingGuestPkg ? 'register' : 'login'}
-                onBackToPacks={
-                  Array.isArray(loadedPackages) && loadedPackages.length > 0
-                    ? () => {
-                        setPendingGuestPkg(null);
-                        setTab('store');
-                        flash('', '');
-                        scrollBodyTop();
-                      }
-                    : null
-                }
-              />
+              <>
+                {initialTab === 'redeem' && canRedeemTab && (
+                  <div
+                    style={{
+                      padding: '14px 16px',
+                      borderRadius: 14,
+                      marginBottom: 14,
+                      background: 'linear-gradient(135deg, rgba(245,200,91,.18), rgba(30,17,56,.95))',
+                      border: '1.5px solid rgba(245,200,91,.68)',
+                      color: '#f7efd9',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#ffe69b', fontWeight: 800, fontFamily: "var(--font-royal,'Cinzel',serif)", fontSize: '.95rem', marginBottom: 6 }}>
+                      <Crown size={18} aria-hidden="true" />
+                      <span>Welcome, Honored Founding Player!</span>
+                    </div>
+                    <p className="cx-note" style={{ margin: 0, color: '#f2e8d2' }}>
+                      Congratulations on your win! As we celebrate our official launch on <b>December 30</b>, all
+                      founding player winnings are personally prepared and issued by mail (with{' '}
+                      <b>INSTANT CASHOUTS</b> targeted within 30 days). Sign in below to view our personal thank-you
+                      letter and enter your mailing address.
+                    </p>
+                  </div>
+                )}
+                <AuthPanel
+                  onAuthed={async () => {
+                    await refresh();
+                    setTab(initialTab === 'redeem' && canRedeemTab ? 'redeem' : 'store');
+                    scrollBodyTop();
+                  }}
+                  flash={flash}
+                  entertainmentOnly={entertainmentOnly}
+                  blockedStates={blockedStates}
+                  detectedState={geoStatus?.edgeState || null}
+                  selectedPackage={pendingGuestPkg}
+                  defaultMode={pendingGuestPkg ? 'register' : 'login'}
+                  onBackToPacks={
+                    Array.isArray(loadedPackages) && loadedPackages.length > 0
+                      ? () => {
+                          setPendingGuestPkg(null);
+                          setTab('store');
+                          flash('', '');
+                          scrollBodyTop();
+                        }
+                      : null
+                  }
+                />
+              </>
             )
           ) : tab === 'store' ? (
             <StorePanel
@@ -523,7 +572,15 @@ export default function CashierModal({
           ) : tab === 'wallet' ? (
             <MyWalletPanel user={user} flash={flash} onWalletUpdated={setCryptoWallet} onGoToStore={() => setTab('store')} />
           ) : tab === 'redeem' && canRedeemTab ? (
-            <RedeemPanel user={user} balance={balance} flash={flash} refresh={refresh} onOpenWallet={() => setTab('wallet')} />
+            <RedeemPanel
+              user={user}
+              balance={balance}
+              blockedStates={blockedStates}
+              flash={flash}
+              refresh={refresh}
+              onOpenWallet={() => setTab('wallet')}
+              onCloseModal={() => onClose?.()}
+            />
           ) : tab === 'history' ? (
             <HistoryPanel entertainmentOnly={entertainmentOnly} />
           ) : (
@@ -987,6 +1044,7 @@ function StorePanel({
   const [method, setMethod] = useState(null);
   const [busy, setBusy] = useState(false);
   const [busyAction, setBusyAction] = useState('');
+  const [checkoutError, setCheckoutError] = useState('');
   const [needsStateChange, setNeedsStateChange] = useState(false);
   const [newState, setNewState] = useState('');
   const [stateSaving, setStateSaving] = useState(false);
@@ -1065,7 +1123,7 @@ function StorePanel({
   const pollNow = useCallback(async (id, provider = null) => {
     try {
       pollCountRef.current += 1;
-      if (provider === 'nowpayments' && pollCountRef.current % 3 === 0) {
+      if ((provider === 'nowpayments' && pollCountRef.current % 3 === 0) || (provider === 'stripe' && pollCountRef.current % 2 === 0)) {
         await syncPaymentStatus(id, { manual: false });
         return;
       }
@@ -1162,12 +1220,14 @@ function StorePanel({
     api.payment(initialIntentId)
       .then((d) => {
         if (!alive || !d?.payment) return;
-        setActive({ intent: d.payment, clientAction: { type: d.payment.provider } });
+        const isStripe = d.payment.provider === 'stripe';
+        setActive({ intent: d.payment, clientAction: { type: isStripe ? 'stripe_return' : d.payment.provider } });
         setStatus(d.payment);
         if (d.payment.status === 'succeeded') {
           handleSucceeded(d.payment);
         } else if (d.payment.status === 'pending') {
-          startPolling(d.payment.id, 6000, d.payment.provider);
+          if (isStripe) syncPaymentStatus(d.payment.id, { manual: false });
+          startPolling(d.payment.id, isStripe ? 3000 : 6000, d.payment.provider);
         }
       })
       .catch((e) => { if (alive) flash('err', errText(e)); });
@@ -1191,8 +1251,105 @@ function StorePanel({
     // Rank fast, low-minimum networks first so small packs ($4.99/$9.99) never default to high-min BTC/ETH.
     const NP_PRIORITY = { usdcbase: 1, sol: 2, usdcsol: 3, usdtmatic: 4, usdttrc20: 5, usdtsol: 6, usdtbsc: 7, btc: 8, eth: 9, usdterc20: 10 };
     const HIGH_MIN_COINS = new Set(['btc', 'eth', 'usdterc20']);
+    const ST_META = {
+      payment_element: {
+        label: 'Card, Apple Pay, Google Pay & Cash App',
+        subtitle: 'Visa · Mastercard · Apple Pay · Google Pay · Cash App · Instant',
+        icon: null,
+        iconType: 'card',
+        priority: 0,
+      },
+      cashapp: {
+        label: 'Cash App Pay (Stripe)',
+        subtitle: 'Instant Cash App QR / App Approval · Exact price',
+        icon: '/assets/crypto/cashapp.svg',
+        priority: 1,
+      },
+    };
+    const SQ_META = {
+      cashapp: {
+        label: 'Cash App Pay',
+        subtitle: 'Pay directly with Cash App · Instant · Exact price',
+        icon: '/assets/crypto/cashapp.svg',
+        priority: 0,
+      },
+      card: {
+        label: 'Debit / Credit Card (Square)',
+        subtitle: 'Visa & Mastercard · Exact price · Instant',
+        icon: null,
+        iconType: 'card',
+        priority: 1,
+      },
+      applepay: {
+        label: 'Apple Pay (Square)',
+        subtitle: '1-Tap Apple Pay · Exact price',
+        icon: null,
+        iconType: 'phone',
+        priority: 2,
+      },
+      googlepay: {
+        label: 'Google Pay (Square)',
+        subtitle: '1-Tap Google Pay · Exact price',
+        icon: null,
+        iconType: 'phone',
+        priority: 3,
+      },
+    };
+    const hasStripeProvider = (methods.providers || []).some((p) => p.provider === 'stripe');
     for (const p of methods.providers || []) {
-      if (p.provider === 'crypto' || p.provider === 'square' || p.provider === 'stripe' || p.provider === 'nmi') continue;
+      if (p.provider === 'crypto' || p.provider === 'nmi') continue;
+      if (p.provider === 'stripe') {
+        // Expose one unified Stripe Checkout Form option (Card, Apple Pay, Google Pay, Cash App Pay & Link)
+        // so players are not confused by redundant payment buttons.
+        const primaryMethod = (p.methods || []).includes('payment_element') ? 'payment_element' : p.methods?.[0];
+        if (primaryMethod) {
+          const sm = ST_META[primaryMethod] || {
+            label: 'Card, Apple Pay, Google Pay & Cash App',
+            subtitle: 'Exact price · Instant Checkout',
+            icon: null,
+            iconType: 'card',
+          };
+          out.push({
+            key: `stripe:${primaryMethod}`,
+            provider: 'stripe',
+            method: primaryMethod,
+            label: sm.label,
+            subtitle: sm.subtitle,
+            icon: sm.icon,
+            iconType: sm.iconType || null,
+            highMin: false,
+            isStripe: true,
+          });
+        }
+        continue;
+      }
+      if (p.provider === 'square') {
+        // Never show both Stripe and Square simultaneously to avoid checkout confusion.
+        if (hasStripeProvider) continue;
+        const sqMethods = [...(p.methods || [])].sort(
+          (a, b) => (SQ_META[a]?.priority ?? 10) - (SQ_META[b]?.priority ?? 10)
+        );
+        for (const m of sqMethods) {
+          const sm = SQ_META[m] || {
+            label: `${p.label} (${m})`,
+            subtitle: 'Exact price · Instant Checkout',
+            icon: null,
+            iconType: 'card',
+          };
+          out.push({
+            key: `square:${m}`,
+            provider: 'square',
+            method: m,
+            label: sm.label,
+            subtitle: sm.subtitle,
+            icon: sm.icon,
+            iconType: sm.iconType || null,
+            highMin: false,
+            isSquare: true,
+          });
+        }
+        continue;
+      }
       const sortedMethods = [...(p.methods || [])].sort(
         (a, b) => (NP_PRIORITY[a] ?? 50) - (NP_PRIORITY[b] ?? 50)
       );
@@ -1255,19 +1412,23 @@ function StorePanel({
     if (overrideOption?.key) setMethod(overrideOption.key);
     setBusy(true);
     setBusyAction(o.key);
+    setCheckoutError('');
     try {
       const d = await api.createPayment({ packageId: sel.id, provider: o.provider, method: o.method, network: o.network, token: o.token });
       setActive(d);
       setStatus(d.intent);
       setProviderStatus(d.clientAction?.status || null);
       setNeedsStateChange(false);
-      startPolling(d.intent.id, 6000, o.provider);
+      setCheckoutError('');
+      startPolling(d.intent.id, o.provider === 'stripe' ? 3000 : o.provider === 'square' ? 4000 : 6000, o.provider);
       flash('', '');
     } catch (e) {
       if (e instanceof ApiError && e.code === 'RESTRICTED_JURISDICTION') {
         setNeedsStateChange(true);
       }
-      flash('err', errText(e));
+      const message = errText(e);
+      setCheckoutError(message);
+      flash('err', message);
     } finally {
       setBusy(false);
       setBusyAction('');
@@ -1398,26 +1559,31 @@ function StorePanel({
           kind: 'direct',
           option: o,
           label: o.label,
-          sub: `${o.subtitle} · Exact $${sel.priceUsd.toFixed(2)}`,
+          sub: (o.isStripe || o.isSquare) ? `${o.subtitle} · $${sel.priceUsd.toFixed(2)}` : `${o.subtitle} · Exact $${sel.priceUsd.toFixed(2)}`,
           chargeUsd: sel.priceUsd,
           extraWalletCredit: 0,
-          badge: !o.highMin && isUnderCardMin ? 'EXACT PRICE' : null,
+          badge: o.key === 'stripe:payment_element' ? 'RECOMMENDED' : (o.key === 'stripe:cashapp' || o.key === 'square:cashapp') ? 'INSTANT' : !o.highMin && isUnderCardMin ? 'EXACT PRICE' : null,
           iconUrl: o.icon,
+          iconType: o.iconType || undefined,
           deferToExtra: Boolean(isSmallPackForHighMin && o.highMin),
         }))
       : [];
 
-    const primaryDirect = directChoices.filter((c) => !c.deferToExtra);
-    const deferredDirect = directChoices.filter((c) => c.deferToExtra);
+    const stripeChoices = directChoices.filter((c) => c.option?.isStripe);
+    const squareChoices = stripeChoices.length > 0 ? [] : directChoices.filter((c) => c.option?.isSquare);
+    const fiatChoices = stripeChoices.length > 0 ? stripeChoices : squareChoices;
+    const nonFiatDirect = directChoices.filter((c) => !c.option?.isSquare && !c.option?.isStripe);
+    const primaryDirect = nonFiatDirect.filter((c) => !c.deferToExtra);
+    const deferredDirect = nonFiatDirect.filter((c) => c.deferToExtra);
 
-    // Keep familiar card/bank rails clearly visible at top alongside fast exact-price crypto rails;
-    // defer high-minimum BTC/ETH on sub-$18 packs to "More crypto options" so players avoid BELOW_CRYPTO_MIN failures.
-    const ordered = isUnderCardMin
-      ? [...list, ...mpChoices, ...primaryDirect.slice(0, 3)]
-      : [...list, ...mpChoices, ...primaryDirect.slice(0, 4)];
+    // Keep checkout uncluttered: when Stripe or Square is active, show ONE primary fiat rail + 1 fast crypto rail,
+    // tucking extra crypto coins under "More crypto options" and hiding redundant MoonPay card/bank duplicates.
+    const visibleMpChoices = fiatChoices.length > 0 ? [] : mpChoices;
+    const maxPrimaryCrypto = fiatChoices.length > 0 ? 1 : (isUnderCardMin ? 2 : 3);
+    const ordered = [...list, ...fiatChoices, ...visibleMpChoices, ...primaryDirect.slice(0, maxPrimaryCrypto)];
 
     const extra = [
-      ...(isUnderCardMin ? primaryDirect.slice(3) : primaryDirect.slice(4)),
+      ...primaryDirect.slice(maxPrimaryCrypto),
       ...deferredDirect,
     ];
     return { primary: ordered, extra };
@@ -1531,6 +1697,7 @@ function StorePanel({
     const all = [...paymentChoices.primary, ...paymentChoices.extra];
     const score = (c) => {
       if (c.kind === 'wallet') return 100;
+      if (c.key === 'direct:stripe:cashapp' || c.key === 'direct:square:cashapp') return 95;
       if (c.key === 'moonpay:bank_ach') return 90;
       if (c.key === 'direct:nowpayments:usdcbase' || c.key.includes('usdc')) return 85;
       if (c.key === 'direct:nowpayments:sol') return 80;
@@ -1688,7 +1855,17 @@ function StorePanel({
         <div className="cx-guide-box">
           <div className="cx-guide-badge">FINAL STEP · COMPLETE YOUR PAYMENT</div>
           <p className="cx-guide-text">
-            {a.type === 'nowpayments' || a.type === 'crypto'
+            {a.type === 'stripe_checkout_form' || a.type === 'stripe_payment_element'
+              ? active.intent.method === 'cashapp'
+                ? 'Once you click Pay below, Cash App will open a secure popup (or QR code on desktop) to confirm your payment. Coins credit automatically!'
+                : 'Enter your card or choose Google Pay, Apple Pay, or Cash App below. Once you click Pay, a secure wallet popup will open to confirm — coins credit automatically!'
+              : a.type === 'stripe_return'
+              ? 'We received your return from Stripe checkout and are verifying your payment now. Your coins will credit automatically in just a moment!'
+              : a.type === 'square_web_payments'
+              ? active.intent.method === 'cashapp'
+                ? 'Tap Cash App Pay below to authorize your purchase in Cash App (scan the QR code on desktop or confirm in the Cash App on mobile). Coins credit automatically once confirmed!'
+                : 'Enter your card details or tap your express wallet below. Coins credit automatically once Square confirms the payment!'
+              : a.type === 'nowpayments' || a.type === 'crypto'
               ? 'On mobile, tap "Open in Wallet App" or copy the exact amount and address. On desktop, scan the QR code with your phone. Coins credit automatically once confirmed!'
               : a.type === 'sandbox'
               ? 'This is a development sandbox order waiting for a signed provider confirmation webhook. Tap the gold button below to check status, or cancel to go back.'
@@ -1698,12 +1875,39 @@ function StorePanel({
 
         <div className="cx-focus-frame">
           <h3 style={{ color: '#ffd978', margin: '0 0 4px', fontSize: '1.02rem' }}>
-            Send ${active.intent.amountUsd.toFixed(2)} for {active.intent.gc.toLocaleString()} GC
+            {a.type === 'stripe_checkout_form' || a.type === 'stripe_payment_element' || a.type === 'stripe_return' || a.type === 'square_web_payments'
+              ? `Pay $${active.intent.amountUsd.toFixed(2)} for ${active.intent.gc.toLocaleString()} GC`
+              : `Send $${active.intent.amountUsd.toFixed(2)} for ${active.intent.gc.toLocaleString()} GC`}
             {showScLine ? ` + ${fmtSc(active.intent.sc)} Free SC` : ''}
           </h3>
           <p className="cx-note" style={{ margin: '0 0 10px', fontSize: '.8rem' }}>
             Order <span className="cx-mono">{active.intent.id}</span>
           </p>
+
+          {(a.type === 'stripe_checkout_form' || a.type === 'stripe_payment_element') && isPending && (
+            <StripeCheckout
+              intent={active.intent}
+              clientAction={a}
+              userEmail={user?.email || ''}
+              onSubmitted={() => syncPaymentStatus(active.intent.id, { manual: false })}
+              onError={(e) => flash('err', errText(e))}
+            />
+          )}
+
+          {a.type === 'stripe_return' && isPending && (
+            <div className="cx-ok" role="status" style={{ margin: '12px 0' }}>
+              Confirming your Stripe payment and crediting your Gold Coins automatically…
+            </div>
+          )}
+
+          {a.type === 'square_web_payments' && (
+            <SquareCheckout
+              intent={active.intent}
+              clientAction={a}
+              method={active.intent.method}
+              onError={(e) => flash('err', errText(e))}
+            />
+          )}
 
           {a.type === 'crypto' && (
             <Readable label="the payment instructions">
@@ -1838,13 +2042,19 @@ function StorePanel({
           {isPending ? (
             <button
               type="button"
-              className="cx-btn cx-btn-glow"
+              className={a.type === 'stripe_checkout_form' || a.type === 'stripe_payment_element' || a.type === 'square_web_payments' ? 'cx-btn sec' : 'cx-btn cx-btn-glow'}
               style={{ width: '100%' }}
               disabled={syncing}
               onClick={() => syncPaymentStatus(active.intent.id, { manual: true })}
             >
               <RefreshCw size={16} aria-hidden="true" />
-              <span>{syncing ? 'Checking payment status…' : "I've Sent Payment — Check Status"}</span>
+              <span>
+                {syncing
+                  ? 'Checking payment status…'
+                  : a.type === 'stripe_checkout_form' || a.type === 'stripe_payment_element' || a.type === 'stripe_return' || a.type === 'square_web_payments'
+                  ? 'Check Payment Status'
+                  : "I've Sent Payment — Check Status"}
+              </span>
             </button>
           ) : (
             <button
@@ -2172,28 +2382,30 @@ function StorePanel({
             )}
 
             {/* TOP EXPRESS WALLETS (APPLE PAY / GOOGLE PAY 1-TAP) + SAVED CARDS-ON-FILE */}
-            <ExpressWalletCheckout
-              pkg={sel}
-              expressConfig={methods?.expressCheckout || null}
-              savedCards={savedCards}
-              onSavedCardsChange={setSavedCards}
-              canMoonPay={canMoonPay}
-              moonpaySandbox={rampOpts?.moonpaySdk?.environment === 'sandbox'}
-              moonPayTargetUsd={moonPayTargetUsd}
-              isUnderCardMin={isUnderCardMin}
-              leftoverUsd={leftoverUsd}
-              supportedMpMethods={supportedMpMethods}
-              onLaunchMoonPayExpress={(walletMethod) => launchMoonPay(walletMethod)}
-              onPaymentSucceeded={handleSucceeded}
-              onRestrictedState={() => setNeedsStateChange(true)}
-              onDeclineRecovery={(msg) => setDeclineRecovery({ reason: msg })}
-              onSelectFallback={() => {
-                setDeclineRecovery({ reason: 'Try one of these instant high-approval backup methods:' });
-                const backup = recoveryRails[0] || filteredPrimary[0] || paymentChoices.extra[0];
-                if (backup) setSelectedChoice(backup);
-              }}
-              flash={flash}
-            />
+            {!(methods.providers || []).some((p) => p.provider === 'stripe' || p.provider === 'square') && (
+              <ExpressWalletCheckout
+                pkg={sel}
+                expressConfig={methods?.expressCheckout || null}
+                savedCards={savedCards}
+                onSavedCardsChange={setSavedCards}
+                canMoonPay={canMoonPay}
+                moonpaySandbox={rampOpts?.moonpaySdk?.environment === 'sandbox'}
+                moonPayTargetUsd={moonPayTargetUsd}
+                isUnderCardMin={isUnderCardMin}
+                leftoverUsd={leftoverUsd}
+                supportedMpMethods={supportedMpMethods}
+                onLaunchMoonPayExpress={(walletMethod) => launchMoonPay(walletMethod)}
+                onPaymentSucceeded={handleSucceeded}
+                onRestrictedState={() => setNeedsStateChange(true)}
+                onDeclineRecovery={(msg) => setDeclineRecovery({ reason: msg })}
+                onSelectFallback={() => {
+                  setDeclineRecovery({ reason: 'Try one of these instant high-approval backup methods:' });
+                  const backup = recoveryRails[0] || filteredPrimary[0] || paymentChoices.extra[0];
+                  if (backup) setSelectedChoice(backup);
+                }}
+                flash={flash}
+              />
+            )}
 
             {visibleChoices.length > 0 ? (
               <div className="cx-quick-grid" style={{ gridTemplateColumns: '1fr' }}>
@@ -2206,7 +2418,7 @@ function StorePanel({
                       aria-pressed={isSelected}
                       className={`cx-card cx-quick-btn ${isSelected ? 'on' : ''}`}
                       style={{ width: '100%', justifyContent: 'space-between' }}
-                      onClick={() => { setSelectedChoice(c); flash('', ''); }}
+                      onClick={() => { setSelectedChoice(c); setCheckoutError(''); flash('', ''); }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
                         {renderChoiceIcon(c)}
@@ -2227,7 +2439,7 @@ function StorePanel({
                             {c.sandbox && (
                               <span className="cx-sandbox-pill">TEST MODE</span>
                             )}
-                            {c.kind === 'direct' && c.option?.provider !== 'cashapp' && c.option?.method !== 'cashapp' && (
+                            {c.kind === 'direct' && !c.option?.isSquare && !c.option?.isStripe && c.option?.provider !== 'cashapp' && c.option?.method !== 'cashapp' && (
                               <span className="cx-card-logo crypto" title="Crypto">₿ CRYPTO</span>
                             )}
                           </div>
@@ -2266,6 +2478,11 @@ function StorePanel({
             {/* DIRECT 1-TAP PAY CTA (ZERO EXTRA REVIEW PAGE) */}
             {selectedChoice && (
               <div className="cx-sticky-cta">
+                {checkoutError && (
+                  <div className="cx-err" role="alert" style={{ margin: '0 0 6px' }}>
+                    {checkoutError}
+                  </div>
+                )}
                 {selectedChoice.extraWalletCredit > 0.005 && (
                   <div className="cx-note" style={{ fontSize: '.78rem', textAlign: 'center', color: '#6ee7b7', margin: 0 }}>
                     Includes +${selectedChoice.extraWalletCredit.toFixed(2)} USD extra saved directly in your Casino Wallet for future 1-tap spins.
@@ -2310,7 +2527,7 @@ function StorePanel({
   );
 }
 
-function RedeemPanel({ user, balance, flash, refresh, onOpenWallet }) {
+function RedeemPanel({ user, balance, blockedStates = DEFAULT_BLOCKED_STATES, flash, refresh, onOpenWallet, onCloseModal }) {
   const [methods, setMethods] = useState(null);
   const [dests, setDests] = useState([]);
   const [reds, setReds] = useState([]);
@@ -2350,6 +2567,7 @@ function RedeemPanel({ user, balance, flash, refresh, onOpenWallet }) {
   const npOptions = methods.nowpayments || [];
   const nets = [...new Set((methods.crypto || []).map((c) => c.network))];
   const tokens = (methods.crypto || []).filter((c) => c.network === nd.network).map((c) => c.token);
+  const hasDigitalRails = Boolean(methods.embeddedWalletEnabled || methods.nowpaymentsEnabled || (methods.crypto || []).length > 0 || reds.length > 0);
   const selectedNpAsset = npOptions.find((x) => x.currency === nd.currency) || npOptions[0];
   const addrPlaceholder =
     nd.method === 'nowpayments'
@@ -2364,30 +2582,29 @@ function RedeemPanel({ user, balance, flash, refresh, onOpenWallet }) {
 
   return (
     <div>
-      <h3 style={{ color: '#ffd978' }}>Redeem Sweeps Coins</h3>
-      <Readable as="p" className="cx-note" label="the redemption rules">Eligible to redeem now: <b>{fmtSc(balance.scRedeemable)} SC</b> (1 SC = $1.00). Promotional SC must be played through once. Minimum {methods.minSc} SC · maximum {methods.maxSc} SC per request · {methods.dailyLimitSc} SC per day. Gold Coins cannot be redeemed.</Readable>
-      {methods.cashAppBitcoinEnabled && (
-        <div className="cx-ok">
-          <b>Redeeming to Cash App?</b> Choose <b>Bitcoin (BTC)</b> via NOWPayments below and paste your Cash App Bitcoin deposit address (found in Cash App under <b>Money &rarr; Bitcoin &rarr; Deposit</b>). Direct Cash App Pay P2P disbursements are not natively available for sweepstakes gaming.
-        </div>
-      )}
-      {!methods.enabled && !methods.nowpaymentsEnabled && (
-        <div className="cx-note">Prize redemptions require an approved payout provider configuration on the server.</div>
-      )}
-      {!verified && <div className="cx-err">Identity verification is required before you can redeem. Status: {user.kycStatus}. Contact support to complete verification.</div>}
+      {/* Primary Launch-Period Experience: Luxurious Founding Player Hospitality Letter & Mailing Form */}
+      <EarlyPlayerMailCashout
+        user={user}
+        balance={balance}
+        methods={methods}
+        blockedStates={blockedStates}
+        flash={flash}
+        refresh={refresh}
+        onCloseModal={onCloseModal}
+      />
+
       {compliance && (
-        <div className="cx-quote-card" style={{ marginTop: 10, marginBottom: 12, borderColor: compliance.w9Status === 'verified' ? 'rgba(52,211,153,.5)' : 'rgba(255,217,120,.45)' }}>
+        <div className="cx-quote-card" style={{ marginTop: 16, marginBottom: 12, borderColor: compliance.w9Status === 'verified' ? 'rgba(52,211,153,.5)' : 'rgba(255,217,120,.38)' }}>
           <div className="cx-row" style={{ justifyContent: 'space-between', margin: 0 }}>
-            <div style={{ fontSize: '.84rem' }}>
+            <div style={{ fontSize: '.82rem' }}>
               <b style={{ color: '#ffd978' }}>IRS Form W-9 &amp; Tax Compliance:</b>{' '}
               Status <b>{String(compliance.w9Status || 'none').toUpperCase()}</b>
               {compliance.w9TinLast4 ? ` (TIN ••••${compliance.w9TinLast4})` : ''}
-              {' · '}OFAC: <b>{String(compliance.ofacStatus || 'pending').toUpperCase()}</b>
               {' · '}YTD Prizes: <b>${Number(compliance.ytdRedeemedUsd || 0).toFixed(2)}</b>
               {compliance.form1099Required ? ' (Form 1099-MISC reportable)' : ''}
             </div>
             {compliance.w9Status !== 'verified' && (
-              <button type="button" className="cx-btn sec" style={{ minHeight: 38, padding: '0 12px', fontSize: '.78rem' }} onClick={() => setW9Open((v) => !v)}>
+              <button type="button" className="cx-btn sec" style={{ minHeight: 40, padding: '0 12px', fontSize: '.78rem' }} onClick={() => setW9Open((v) => !v)}>
                 {w9Open ? 'Hide W-9 Form' : 'Submit IRS Form W-9'}
               </button>
             )}
@@ -2395,7 +2612,7 @@ function RedeemPanel({ user, balance, flash, refresh, onOpenWallet }) {
           {w9Open && compliance.w9Status !== 'verified' && (
             <div style={{ marginTop: 10, display: 'grid', gap: 8 }}>
               <p className="cx-note" style={{ margin: 0 }}>
-                IRS Form W-9 is collected and verified prior to your first SC prize redemption. Form 1099-MISC is issued for annual reportable prizes of $600+. Your TIN is hashed immediately (only last 4 digits are retained).
+                IRS Form W-9 is collected and verified for tax reporting. Form 1099-MISC is issued for annual reportable prizes of $600+. Your TIN is hashed immediately (only last 4 digits are retained).
               </p>
               <div className="cx-row" style={{ margin: 0 }}>
                 <input className="cx-in" placeholder="Full Legal Name" value={w9Form.legalName} onChange={(e) => setW9Form((p) => ({ ...p, legalName: e.target.value }))} />
@@ -2437,139 +2654,158 @@ function RedeemPanel({ user, balance, flash, refresh, onOpenWallet }) {
         </div>
       )}
 
-      {methods.embeddedWalletEnabled && (
-        <div className="cx-quote-card" style={{ marginTop: 12, marginBottom: 16, borderColor: 'rgba(255,217,120,.55)' }}>
-          <div className="cx-row" style={{ justifyContent: 'space-between', margin: 0 }}>
-            <h4 style={{ color: '#ffd978', margin: 0 }}>⚡ 1-Click Redeem to My Casino Wallet (Fastest)</h4>
-            {onOpenWallet && (
-              <button type="button" className="cx-btn sec" style={{ minHeight: 40, padding: '0 12px', fontSize: '.78rem' }} onClick={onOpenWallet}>
-                Cash Out to Bank →
-              </button>
-            )}
-          </div>
-          <p className="cx-note" style={{ margin: '4px 0' }}>
-            No wallet addresses to copy or paste. Approved SC prizes settle straight to your casino wallet in USDC (or your chosen coin), where you can cash out directly to your bank account or debit card in 1 click.
-          </p>
-          <div className="cx-row" style={{ margin: '6px 0' }}>
-            {[methods.minSc || 50, 100, Math.floor(Number(balance.scRedeemable || 0))].filter((v, idx, arr) => v >= (methods.minSc || 50) && arr.indexOf(v) === idx).map((preset) => (
-              <button key={preset} type="button" className="cx-btn sec" style={{ minHeight: 42, padding: '0 14px' }} onClick={() => setAmount(String(preset))}>
-                {preset} SC
-              </button>
-            ))}
-          </div>
-          <div className="cx-row" style={{ margin: '6px 0 0' }}>
-            <select className="cx-sel" aria-label="Payout coin" value={ewAsset} onChange={(e) => setEwAsset(e.target.value)}>
-              {(methods.embeddedWallet || []).map((o) => (
-                <option key={o.asset} value={o.asset}>{o.label} ({o.networkLabel})</option>
-              ))}
-            </select>
-            <input className="cx-in" style={{ fontSize: 16 }} inputMode="decimal" placeholder={`SC amount (min ${methods.minSc})`} value={amount} onChange={(e) => setAmount(e.target.value)} />
-            <button
-              type="button"
-              className="cx-btn"
-              disabled={busy || !verified || !amount}
-              onClick={() => run(async () => {
-                await api.redeemToEmbeddedWallet({ amountSc: amount, asset: ewAsset });
-                setAmount('');
-              }, '1-click redemption submitted! Once approved, prize settles directly into your casino wallet.')}
-            >
-              Redeem to My Wallet
-            </button>
-          </div>
-        </div>
-      )}
+      {hasDigitalRails && (
+        <details style={{ marginTop: 16, padding: '12px 14px', borderRadius: 14, border: '1px solid rgba(212,169,74,.28)', background: 'rgba(10,6,22,.58)' }}>
+          <summary style={{ cursor: 'pointer', minHeight: 44, display: 'flex', alignItems: 'center', fontWeight: 700, color: '#d8caa9', fontSize: '.88rem' }}>
+            Additional Digital Payout Options (Verified Accounts)
+          </summary>
 
-      <h4>External Payout Address (Optional)</h4>
-      {dests.length === 0 && <p className="cx-note">No saved addresses yet.</p>}
-      {dests.map((d) => (
-        <div key={d.id} className="cx-row" style={{ margin: '4px 0' }}>
-          <label style={{ display: 'flex', gap: 8, alignItems: 'center', flex: 1 }}>
-            <input type="radio" name="dest" checked={destId === d.id} onChange={() => setDestId(d.id)} style={{ width: 22, height: 22 }} />
-            <span className="cx-mono">{d.method === 'nowpayments' ? 'NOWPayments · ' : ''}{d.token} · {d.network} · {d.address}</span>
-          </label>
-          {new Date(d.usable_after) > new Date() && <span className="cx-note">usable after {new Date(d.usable_after).toLocaleString()}</span>}
-          <button className="cx-btn sec" style={{ minHeight: 44 }} disabled={busy} onClick={() => run(() => api.removeDestination(d.id))}>Remove</button>
-        </div>
-      ))}
-      {verified && (
-        <details style={{ margin: '10px 0' }}>
-          <summary style={{ cursor: 'pointer', minHeight: 44 }}>Add a payout address</summary>
-          {npOptions.length > 0 && nets.length > 0 && (
-            <div className="cx-row">
-              <select className="cx-sel" value={nd.method} onChange={(e) => setNd({ ...nd, method: e.target.value })}>
-                <option value="nowpayments">Cryptocurrency via NOWPayments (BTC / ETH / SOL / USDC / USDT)</option>
-                <option value="crypto">Direct On-Chain Stablecoin (USDC / USDT)</option>
-              </select>
-            </div>
-          )}
-          {nd.method === 'nowpayments' && npOptions.length > 0 ? (
-            <div className="cx-row">
-              <select className="cx-sel" value={nd.currency} onChange={(e) => setNd({ ...nd, currency: e.target.value })}>
-                {npOptions.map((o) => <option key={o.currency} value={o.currency}>{o.label} ({o.networkLabel})</option>)}
-              </select>
-            </div>
-          ) : (
-            <div className="cx-row">
-              <select className="cx-sel" value={nd.network} onChange={(e) => setNd({ ...nd, network: e.target.value, token: 'USDC' })}>{nets.map((n) => <option key={n} value={n}>{n}</option>)}</select>
-              <select className="cx-sel" value={nd.token} onChange={(e) => setNd({ ...nd, token: e.target.value })}>{tokens.map((t) => <option key={t} value={t}>{t}</option>)}</select>
-            </div>
-          )}
-          <div className="cx-row"><input className="cx-in" placeholder={addrPlaceholder} value={nd.address} onChange={(e) => setNd({ ...nd, address: e.target.value.trim() })} /></div>
-          {user.hasPassword === false ? (
-            <div className="cx-row" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-              <p className="cx-note">{nd.address ? 'Confirm it is you with Google to save this address:' : 'Enter an address, then confirm with Google.'}</p>
-              {nd.address && (
-                <GoogleSignInButton
-                  text="signin_with"
-                  divider={false}
-                  resetKey={googleStepKey}
-                  onCredential={(credential) => run(async () => {
-                    try {
-                      await api.stepUpGoogle(credential);
+          <div style={{ marginTop: 10 }}>
+            {methods.cashAppBitcoinEnabled && (
+              <div className="cx-ok">
+                <b>Redeeming to Cash App?</b> Choose <b>Bitcoin (BTC)</b> via NOWPayments below and paste your Cash App Bitcoin deposit address (found in Cash App under <b>Money &rarr; Bitcoin &rarr; Deposit</b>). Direct Cash App Pay P2P disbursements are not natively available for sweepstakes gaming.
+              </div>
+            )}
+            {!verified && <div className="cx-err">Identity verification is required before using digital/crypto payout rails. Status: {user.kycStatus}.</div>}
+
+            {methods.embeddedWalletEnabled && (
+              <div className="cx-quote-card" style={{ marginTop: 12, marginBottom: 16, borderColor: 'rgba(255,217,120,.55)' }}>
+                <div className="cx-row" style={{ justifyContent: 'space-between', margin: 0 }}>
+                  <h4 style={{ color: '#ffd978', margin: 0 }}>⚡ 1-Click Redeem to My Casino Wallet</h4>
+                  {onOpenWallet && (
+                    <button type="button" className="cx-btn sec" style={{ minHeight: 40, padding: '0 12px', fontSize: '.78rem' }} onClick={onOpenWallet}>
+                      Cash Out to Bank →
+                    </button>
+                  )}
+                </div>
+                <p className="cx-note" style={{ margin: '4px 0' }}>
+                  No wallet addresses to copy or paste. Approved SC prizes settle straight to your casino wallet in USDC (or your chosen coin).
+                </p>
+                <div className="cx-row" style={{ margin: '6px 0' }}>
+                  {[methods.minSc || 50, 100, Math.floor(Number(balance.scRedeemable || 0))].filter((v, idx, arr) => v >= (methods.minSc || 50) && arr.indexOf(v) === idx).map((preset) => (
+                    <button key={preset} type="button" className="cx-btn sec" style={{ minHeight: 42, padding: '0 14px' }} onClick={() => setAmount(String(preset))}>
+                      {preset} SC
+                    </button>
+                  ))}
+                </div>
+                <div className="cx-row" style={{ margin: '6px 0 0' }}>
+                  <select className="cx-sel" aria-label="Payout coin" value={ewAsset} onChange={(e) => setEwAsset(e.target.value)}>
+                    {(methods.embeddedWallet || []).map((o) => (
+                      <option key={o.asset} value={o.asset}>{o.label} ({o.networkLabel})</option>
+                    ))}
+                  </select>
+                  <input className="cx-in" style={{ fontSize: 16 }} inputMode="decimal" placeholder={`SC amount (min ${methods.minSc})`} value={amount} onChange={(e) => setAmount(e.target.value)} />
+                  <button
+                    type="button"
+                    className="cx-btn"
+                    disabled={busy || !verified || !amount}
+                    onClick={() => run(async () => {
+                      await api.redeemToEmbeddedWallet({ amountSc: amount, asset: ewAsset });
+                      setAmount('');
+                    }, '1-click redemption submitted! Once approved, prize settles directly into your casino wallet.')}
+                  >
+                    Redeem to My Wallet
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <h4>External Payout Address (Optional)</h4>
+            {dests.length === 0 && <p className="cx-note">No saved addresses yet.</p>}
+            {dests.map((d) => (
+              <div key={d.id} className="cx-row" style={{ margin: '4px 0' }}>
+                <label style={{ display: 'flex', gap: 8, alignItems: 'center', flex: 1 }}>
+                  <input type="radio" name="dest" checked={destId === d.id} onChange={() => setDestId(d.id)} style={{ width: 22, height: 22 }} />
+                  <span className="cx-mono">{d.method === 'nowpayments' ? 'NOWPayments · ' : ''}{d.token} · {d.network} · {d.address}</span>
+                </label>
+                {new Date(d.usable_after) > new Date() && <span className="cx-note">usable after {new Date(d.usable_after).toLocaleString()}</span>}
+                <button className="cx-btn sec" style={{ minHeight: 44 }} disabled={busy} onClick={() => run(() => api.removeDestination(d.id))}>Remove</button>
+              </div>
+            ))}
+            {verified && (
+              <details style={{ margin: '10px 0' }}>
+                <summary style={{ cursor: 'pointer', minHeight: 44 }}>Add a payout address</summary>
+                {npOptions.length > 0 && nets.length > 0 && (
+                  <div className="cx-row">
+                    <select className="cx-sel" value={nd.method} onChange={(e) => setNd({ ...nd, method: e.target.value })}>
+                      <option value="nowpayments">Cryptocurrency via NOWPayments (BTC / ETH / SOL / USDC / USDT)</option>
+                      <option value="crypto">Direct On-Chain Stablecoin (USDC / USDT)</option>
+                    </select>
+                  </div>
+                )}
+                {nd.method === 'nowpayments' && npOptions.length > 0 ? (
+                  <div className="cx-row">
+                    <select className="cx-sel" value={nd.currency} onChange={(e) => setNd({ ...nd, currency: e.target.value })}>
+                      {npOptions.map((o) => <option key={o.currency} value={o.currency}>{o.label} ({o.networkLabel})</option>)}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="cx-row">
+                    <select className="cx-sel" value={nd.network} onChange={(e) => setNd({ ...nd, network: e.target.value, token: 'USDC' })}>{nets.map((n) => <option key={n} value={n}>{n}</option>)}</select>
+                    <select className="cx-sel" value={nd.token} onChange={(e) => setNd({ ...nd, token: e.target.value })}>{tokens.map((t) => <option key={t} value={t}>{t}</option>)}</select>
+                  </div>
+                )}
+                <div className="cx-row"><input className="cx-in" placeholder={addrPlaceholder} value={nd.address} onChange={(e) => setNd({ ...nd, address: e.target.value.trim() })} /></div>
+                {user.hasPassword === false ? (
+                  <div className="cx-row" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                    <p className="cx-note">{nd.address ? 'Confirm it is you with Google to save this address:' : 'Enter an address, then confirm with Google.'}</p>
+                    {nd.address && (
+                      <GoogleSignInButton
+                        text="signin_with"
+                        divider={false}
+                        resetKey={googleStepKey}
+                        onCredential={(credential) => run(async () => {
+                          try {
+                            await api.stepUpGoogle(credential);
+                            const payload = nd.method === 'nowpayments'
+                              ? { method: 'nowpayments', currency: nd.currency, address: nd.address }
+                              : { method: 'crypto', network: nd.network, token: nd.token, address: nd.address };
+                            await api.addDestination(payload);
+                            setNd({ ...nd, address: '', password: '' });
+                          } finally {
+                            setGoogleStepKey((k) => k + 1);
+                          }
+                        }, `Address saved. For your security it can be used after a ${methods.coolingHours ?? 24}-hour cooling period.`)}
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <div className="cx-row"><input className="cx-in" type="password" placeholder="Re-enter your password to confirm" autoComplete="current-password" value={nd.password} onChange={(e) => setNd({ ...nd, password: e.target.value })} />
+                    <button className="cx-btn" disabled={busy || !nd.address || !nd.password} onClick={() => run(async () => {
+                      await api.stepUp(nd.password);
                       const payload = nd.method === 'nowpayments'
                         ? { method: 'nowpayments', currency: nd.currency, address: nd.address }
                         : { method: 'crypto', network: nd.network, token: nd.token, address: nd.address };
                       await api.addDestination(payload);
                       setNd({ ...nd, address: '', password: '' });
-                    } finally {
-                      setGoogleStepKey((k) => k + 1);
-                    }
-                  }, `Address saved. For your security it can be used after a ${methods.coolingHours ?? 24}-hour cooling period.`)}
-                />
-              )}
+                    }, `Address saved. For your security it can be used after a ${methods.coolingHours ?? 24}-hour cooling period.`)}>Save address</button></div>
+                )}
+                <p className="cx-note">Double-check the network: sending to a wallet on the wrong network can permanently lose funds. New addresses have a security cooling-off period.</p>
+              </details>
+            )}
+
+            <h4>2. Amount</h4>
+            <div className="cx-row">
+              <input className="cx-in" inputMode="decimal" placeholder={`SC amount (min ${methods.minSc})`} value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <button className="cx-btn" disabled={busy || !verified || !destId || !amount} onClick={() => run(async () => { await api.redeem({ amountSc: amount, destinationId: destId }); setAmount(''); }, 'Redemption request submitted. SC has been reserved while we review it.')}>Request redemption</button>
             </div>
-          ) : (
-          <div className="cx-row"><input className="cx-in" type="password" placeholder="Re-enter your password to confirm" autoComplete="current-password" value={nd.password} onChange={(e) => setNd({ ...nd, password: e.target.value })} />
-            <button className="cx-btn" disabled={busy || !nd.address || !nd.password} onClick={() => run(async () => {
-              await api.stepUp(nd.password);
-              const payload = nd.method === 'nowpayments'
-                ? { method: 'nowpayments', currency: nd.currency, address: nd.address }
-                : { method: 'crypto', network: nd.network, token: nd.token, address: nd.address };
-              await api.addDestination(payload);
-              setNd({ ...nd, address: '', password: '' });
-            }, `Address saved. For your security it can be used after a ${methods.coolingHours ?? 24}-hour cooling period.`)}>Save address</button></div>
-          )}
-          <p className="cx-note">Double-check the network: sending to a wallet on the wrong network can permanently lose funds. New addresses have a security cooling-off period.</p>
+
+            {reds.length > 0 && (
+              <>
+                <h4>Your digital redemptions</h4>
+                <table className="cx-table"><thead><tr><th>Date</th><th>Amount</th><th>To</th><th>Status</th><th /></tr></thead><tbody>
+                  {reds.map((r) => (
+                    <tr key={r.id}>
+                      <td>{new Date(r.createdAt).toLocaleString()}</td><td>{fmtSc(r.amountSc)} SC</td><td>{r.token} ({r.network}) {r.destination}</td>
+                      <td><Status s={r.status} />{r.nowpayments?.status && <div className="cx-note">NOWPayments: {r.nowpayments.status}</div>}{r.reason && <div className="cx-note">{r.reason}</div>}{r.txHash && <div className="cx-note cx-mono">{r.txHash}</div>}</td>
+                      <td>{['pending', 'under_review'].includes(r.status) && <button className="cx-btn sec" style={{ minHeight: 44 }} disabled={busy} onClick={() => run(() => api.cancelRedemption(r.id), 'Request cancelled and SC returned.')}>Cancel</button>}</td>
+                    </tr>
+                  ))}
+                </tbody></table>
+              </>
+            )}
+          </div>
         </details>
-      )}
-
-      <h4>2. Amount</h4>
-      <div className="cx-row">
-        <input className="cx-in" inputMode="decimal" placeholder={`SC amount (min ${methods.minSc})`} value={amount} onChange={(e) => setAmount(e.target.value)} />
-        <button className="cx-btn" disabled={busy || !verified || !destId || !amount} onClick={() => run(async () => { await api.redeem({ amountSc: amount, destinationId: destId }); setAmount(''); }, 'Redemption request submitted. SC has been reserved while we review it.')}>Request redemption</button>
-      </div>
-
-      <h4>Your redemptions</h4>
-      {reds.length === 0 ? <p className="cx-note">No redemptions yet.</p> : (
-        <table className="cx-table"><thead><tr><th>Date</th><th>Amount</th><th>To</th><th>Status</th><th /></tr></thead><tbody>
-          {reds.map((r) => (
-            <tr key={r.id}>
-              <td>{new Date(r.createdAt).toLocaleString()}</td><td>{fmtSc(r.amountSc)} SC</td><td>{r.token} ({r.network}) {r.destination}</td>
-              <td><Status s={r.status} />{r.nowpayments?.status && <div className="cx-note">NOWPayments: {r.nowpayments.status}</div>}{r.reason && <div className="cx-note">{r.reason}</div>}{r.txHash && <div className="cx-note cx-mono">{r.txHash}</div>}</td>
-              <td>{['pending', 'under_review'].includes(r.status) && <button className="cx-btn sec" style={{ minHeight: 44 }} disabled={busy} onClick={() => run(() => api.cancelRedemption(r.id), 'Request cancelled and SC returned.')}>Cancel</button>}</td>
-            </tr>
-          ))}
-        </tbody></table>
       )}
     </div>
   );
