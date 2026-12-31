@@ -10,6 +10,7 @@ import SquareCheckout from './SquareCheckout';
 import StripeCheckout from './StripeCheckout';
 import MyWalletPanel from './MyWalletPanel';
 import EarlyPlayerMailCashout from './EarlyPlayerMailCashout';
+import { registerBackHandler } from '../utils/backNavigationManager';
 import QrCodeSvg from './QrCodeSvg';
 import CoinBuyingGuideModal from './CoinBuyingGuideModal';
 
@@ -320,6 +321,37 @@ export default function CashierModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, initialPackage, guideOpen]);
 
+  // Step-by-step Android/Browser Back navigation inside CashierModal
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const unregGuide = registerBackHandler('cashier-guide', 120, () => {
+      if (guideOpen) {
+        setGuideOpen(false);
+        return true;
+      }
+      return false;
+    });
+    const unregGuestBack = registerBackHandler('cashier-guest-pack', 105, () => {
+      if (!user && pendingGuestPkg && Array.isArray(loadedPackages) && loadedPackages.length > 0) {
+        setPendingGuestPkg(null);
+        setTab('store');
+        setMsg({ type: '', text: '' });
+        scrollBodyTop();
+        return true;
+      }
+      return false;
+    });
+    const unregModal = registerBackHandler('cashier-modal', 95, () => {
+      onCloseRef.current?.();
+      return true;
+    });
+    return () => {
+      unregGuide();
+      unregGuestBack();
+      unregModal();
+    };
+  }, [isOpen, guideOpen, user, pendingGuestPkg, loadedPackages, scrollBodyTop]);
+
   const refresh = useCallback(async () => {
     if (!api.hasSession()) {
       setUser(null);
@@ -399,9 +431,13 @@ export default function CashierModal({
 
   if (!isOpen) return null;
 
-  const tabs = canRedeemTab
-    ? [['store', 'Buy Coins'], ['wallet', 'Wallet'], ['redeem', 'Redeem'], ['history', 'History'], ['account', 'Account']]
-    : [['store', 'Buy Coins'], ['wallet', 'Wallet'], ['history', 'History'], ['account', 'Account']];
+  const tabs = user
+    ? canRedeemTab
+      ? [['store', 'Buy Coins'], ['wallet', 'Wallet'], ['redeem', 'Cash Out'], ['history', 'History'], ['account', 'Account']]
+      : [['store', 'Buy Coins'], ['wallet', 'Wallet'], ['history', 'History'], ['account', 'Account']]
+    : canRedeemTab
+    ? [['store', 'Buy Coins'], ['redeem', 'Cash Out'], ['account', 'Sign In']]
+    : [['store', 'Buy Coins'], ['account', 'Sign In']];
 
   const effectiveInitialPackage = pendingGuestPkg || initialPackage;
 
@@ -465,7 +501,7 @@ export default function CashierModal({
           </div>
         )}
 
-        {user && !checkoutFocused && (
+        {!checkoutFocused && (
           <div className="cx-tabs" role="tablist">
             {tabs.map(([k, label]) => (
               <button
@@ -474,7 +510,12 @@ export default function CashierModal({
                 role="tab"
                 aria-selected={tab === k}
                 className={`cx-tab ${tab === k ? 'on' : ''}`}
-                onClick={() => { setTab(k); setMsg({ type: '', text: '' }); scrollBodyTop(); }}
+                onClick={() => {
+                  setTab(k);
+                  if (k !== 'store') setPendingGuestPkg(null);
+                  setMsg({ type: '', text: '' });
+                  scrollBodyTop();
+                }}
               >
                 {label}
               </button>
@@ -503,7 +544,7 @@ export default function CashierModal({
               />
             ) : (
               <>
-                {initialTab === 'redeem' && canRedeemTab && (
+                {tab === 'redeem' && canRedeemTab && (
                   <div
                     style={{
                       padding: '14px 16px',
@@ -529,7 +570,7 @@ export default function CashierModal({
                 <AuthPanel
                   onAuthed={async () => {
                     await refresh();
-                    setTab(initialTab === 'redeem' && canRedeemTab ? 'redeem' : 'store');
+                    setTab((tab === 'redeem' || initialTab === 'redeem') && canRedeemTab ? 'redeem' : 'store');
                     scrollBodyTop();
                   }}
                   flash={flash}
@@ -1069,6 +1110,41 @@ function StorePanel({
   useEffect(() => {
     scrollBodyTop?.();
   }, [step, active, autoBuyScreen, completedPayment, scrollBodyTop]);
+
+  // Step-by-step Android/Browser Back navigation through Checkout screens:
+  // BuyCryptoDrawer -> Step 3 (Active Payment / Completed) -> Step 2 (Express Checkout) -> Step 1 (Coin Store Grid)
+  useEffect(() => {
+    return registerBackHandler('cashier-store-step', 112, () => {
+      if (autoBuyScreen) {
+        setAutoBuyScreen(null);
+        setStep(2);
+        return true;
+      }
+      if (completedPayment) {
+        setCompletedPayment(null);
+        setActive(null);
+        setStatus(null);
+        setProviderStatus(null);
+        setStep(1);
+        return true;
+      }
+      if (active || step === 3) {
+        if (poll.current) clearInterval(poll.current);
+        setActive(null);
+        setStatus(null);
+        setProviderStatus(null);
+        setStep(2);
+        return true;
+      }
+      if (step === 2) {
+        setDeclineRecovery(null);
+        setCheckoutError('');
+        setStep(1);
+        return true;
+      }
+      return false;
+    });
+  }, [autoBuyScreen, completedPayment, active, step]);
 
   const handleSucceeded = useCallback((payment) => {
     if (!payment || creditedRef.current.has(payment.id)) return;

@@ -89,6 +89,13 @@ import MissionsPanel from './components/MissionsPanel';
 import PharaohMomentumStrip from './components/PharaohMomentumStrip';
 import FirstTimeCoach, { FTUE_STEPS } from './components/FirstTimeCoach';
 import CoinBuyingGuideModal from './components/CoinBuyingGuideModal';
+import CashOutEligibilityModal from './components/CashOutEligibilityModal';
+import ExitGameConfirmModal from './components/ExitGameConfirmModal';
+import {
+  initBackNavigationListeners,
+  registerBackHandler,
+  confirmExitGame,
+} from './utils/backNavigationManager';
 import { useMissions } from './retention/useMissions';
 import { useRelicAlbum } from './retention/useRelicAlbum';
 import { useSolarCup } from './retention/useSolarCup';
@@ -381,6 +388,7 @@ export default function App() {
   const [quickAuthBusy, setQuickAuthBusy] = useState(false);
   const lobbyOneTapTriedRef = useRef(false);
   const [entertainmentOnly, setEntertainmentOnly] = useState(true);
+  const [storeModeResolved, setStoreModeResolved] = useState(false);
   const [scPlayEnabled, setScPlayEnabled] = useState(false);
   const [geoStatus, setGeoStatus] = useState({
     scAllowed: true,
@@ -394,6 +402,9 @@ export default function App() {
   const [currencyMode, setCurrencyMode] = useState('GC');
   const [goldCoins, setGoldCoins] = useState(0);
   const [sweepsCoins, setSweepsCoins] = useState(0);
+  const [redeemableSweepsCoins, setRedeemableSweepsCoins] = useState(0);
+  const [cashoutEligibilityOpen, setCashoutEligibilityOpen] = useState(false);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const [pendingBonusTrigger, setPendingBonusTrigger] = useState(null);
   const [freeSpinsSessionId, setFreeSpinsSessionId] = useState(null);
   const [celestialSessionId, setCelestialSessionId] = useState(null);
@@ -431,6 +442,9 @@ export default function App() {
       const cleanSc = Number(bal.sc.toFixed(2));
       setSweepsCoins(cleanSc);
       sweepsCoinsRef.current = cleanSc;
+    }
+    if (typeof bal.scRedeemable === 'number') {
+      setRedeemableSweepsCoins(Number(Math.max(0, bal.scRedeemable).toFixed(2)));
     }
   }, []);
 
@@ -1468,6 +1482,8 @@ export default function App() {
       solarCupOpen ||
       streakCalendarOpen ||
       keyboardShortcutsOpen ||
+      cashoutEligibilityOpen ||
+      exitConfirmOpen ||
       audioSettingsOpen ||
       bonusSession ||
       freeSpinsOpen ||
@@ -1865,6 +1881,7 @@ export default function App() {
       goldCoinsRef.current = 0;
       setSweepsCoins(0);
       sweepsCoinsRef.current = 0;
+      setRedeemableSweepsCoins(0);
       setAnubisCharge(0);
       anubisChargeRef.current = 0;
       setBastetCharge(0);
@@ -1881,7 +1898,7 @@ export default function App() {
       const u = meRes?.user || null;
       const st = stateRes?.state || null;
       setCurrentUser(u);
-      applyServerBalance(st?.balance || meRes?.balance);
+      applyServerBalance({ ...(meRes?.balance || {}), ...(st?.balance || {}) });
       const resolvedEntertainmentOnly =
         typeof meRes?.entertainmentOnly === 'boolean'
           ? meRes.entertainmentOnly
@@ -1894,7 +1911,10 @@ export default function App() {
           : typeof st?.scPlayEnabled === 'boolean'
           ? st.scPlayEnabled
           : null;
-      if (resolvedEntertainmentOnly !== null) setEntertainmentOnly(resolvedEntertainmentOnly);
+      if (resolvedEntertainmentOnly !== null) {
+        setEntertainmentOnly(resolvedEntertainmentOnly);
+        setStoreModeResolved(true);
+      }
       if (resolvedScPlayEnabled !== null) {
         setScPlayEnabled(resolvedScPlayEnabled);
         if (!resolvedScPlayEnabled) setCurrencyMode('GC');
@@ -1980,6 +2000,7 @@ export default function App() {
           goldCoinsRef.current = 0;
           setSweepsCoins(0);
           sweepsCoinsRef.current = 0;
+          setRedeemableSweepsCoins(0);
           setCanClaimDaily(false);
           setCurrencyMode('GC');
         }
@@ -1989,7 +2010,10 @@ export default function App() {
       if (data.balance) applyServerBalance(data.balance);
       if (typeof data.canClaimDaily === 'boolean') setCanClaimDaily(data.canClaimDaily);
       if (data.dailyReward) setDailyReward(data.dailyReward);
-      if (typeof data.entertainmentOnly === 'boolean') setEntertainmentOnly(data.entertainmentOnly);
+      if (typeof data.entertainmentOnly === 'boolean') {
+        setEntertainmentOnly(data.entertainmentOnly);
+        setStoreModeResolved(true);
+      }
       if (typeof data.scPlayEnabled === 'boolean') {
         setScPlayEnabled(data.scPlayEnabled);
         if (!data.scPlayEnabled) setCurrencyMode('GC');
@@ -2127,6 +2151,7 @@ export default function App() {
       .then((d) => {
         if (typeof d?.entertainmentOnly === 'boolean') {
           setEntertainmentOnly(d.entertainmentOnly);
+          setStoreModeResolved(true);
           if (d.entertainmentOnly) setCurrencyMode('GC');
         }
         if (typeof d?.scPlayEnabled === 'boolean') {
@@ -3841,6 +3866,108 @@ export default function App() {
     isAssetsLoaded,
   ]);
 
+  const cashoutGoalSC = Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50);
+  const isCashoutEligibleNow = Boolean(currentUser) && redeemableSweepsCoins >= cashoutGoalSC;
+
+  const handleCashoutClick = useCallback(() => {
+    soundEngine.playButtonClick(800);
+    setRewardsHubOpen(false);
+    setMobileMenuOpen(false);
+    if (currentUser && redeemableSweepsCoins >= cashoutGoalSC) {
+      setPaymentModalTab('redeem');
+      setPaymentModalOpen(true);
+    } else {
+      setCashoutEligibilityOpen(true);
+    }
+  }, [currentUser, redeemableSweepsCoins, cashoutGoalSC]);
+
+  // Global Android / Browser Back Navigation stack:
+  // Steps back one screen/modal at a time; at the root screen asks before exiting.
+  useEffect(() => {
+    return initBackNavigationListeners();
+  }, []);
+
+  useEffect(() => {
+    const unregExitConfirm = registerBackHandler('app-exit-confirm', 85, () => {
+      if (exitConfirmOpen) {
+        setExitConfirmOpen(false);
+        return true;
+      }
+      return false;
+    });
+    const unregCashoutElig = registerBackHandler('app-cashout-eligibility', 80, () => {
+      if (cashoutEligibilityOpen) {
+        setCashoutEligibilityOpen(false);
+        return true;
+      }
+      return false;
+    });
+    const unregModals = registerBackHandler('app-modals', 65, () => {
+      if (authModalOpen) { setAuthModalOpen(false); return true; }
+      if (coinGuideOpen) { setCoinGuideOpen(false); return true; }
+      if (paytableOpen) { setPaytableOpen(false); return true; }
+      if (missionsModalOpen) { setMissionsModalOpen(false); return true; }
+      if (relicAlbumOpen) { setRelicAlbumOpen(false); return true; }
+      if (solarCupOpen) { setSolarCupOpen(false); return true; }
+      if (streakCalendarOpen) { setStreakCalendarOpen(false); return true; }
+      if (destinationHubOpen) { setDestinationHubOpen(false); return true; }
+      if (onboardingModalOpen) { setOnboardingModalOpen(false); return true; }
+      if (audioSettingsOpen) { setAudioSettingsOpen(false); return true; }
+      if (keyboardShortcutsOpen) { setKeyboardShortcutsOpen(false); return true; }
+      if (experienceModalOpen) { setExperienceModalOpen(false); return true; }
+      if (responsibleGamingOpen) { setResponsibleGamingOpen(false); return true; }
+      if (legalModalOpen) { setLegalModalOpen(false); return true; }
+      if (lowBalanceOfferOpen) { setLowBalanceOfferOpen(false); return true; }
+      if (vipPromoAdOpen) { setVipPromoAdOpen(false); return true; }
+      if (adminCenterOpen) { setAdminCenterOpen(false); return true; }
+      if (collectorCelebrationOpen) { setCollectorCelebrationOpen(false); return true; }
+      if (guardianBonusCelebrationOpen) { setGuardianBonusCelebrationOpen(false); return true; }
+      return false;
+    });
+    const unregDrawers = registerBackHandler('app-drawers', 40, () => {
+      if (mobileMenuOpen) { setMobileMenuOpen(false); return true; }
+      if (rewardsHubOpen) { setRewardsHubOpen(false); return true; }
+      if (devBonusInspectorOpen) { setDevBonusInspectorOpen(false); return true; }
+      return false;
+    });
+    const unregRootExit = registerBackHandler('app-root-exit', 20, () => {
+      setExitConfirmOpen(true);
+      return true;
+    });
+    return () => {
+      unregExitConfirm();
+      unregCashoutElig();
+      unregModals();
+      unregDrawers();
+      unregRootExit();
+    };
+  }, [
+    exitConfirmOpen,
+    cashoutEligibilityOpen,
+    authModalOpen,
+    coinGuideOpen,
+    paytableOpen,
+    missionsModalOpen,
+    relicAlbumOpen,
+    solarCupOpen,
+    streakCalendarOpen,
+    destinationHubOpen,
+    onboardingModalOpen,
+    audioSettingsOpen,
+    keyboardShortcutsOpen,
+    experienceModalOpen,
+    responsibleGamingOpen,
+    legalModalOpen,
+    lowBalanceOfferOpen,
+    vipPromoAdOpen,
+    adminCenterOpen,
+    collectorCelebrationOpen,
+    guardianBonusCelebrationOpen,
+    mobileMenuOpen,
+    rewardsHubOpen,
+    devBonusInspectorOpen,
+  ]);
+
   // Desktop & Adaptive Keyboard Shortcuts (Space, Bet Up/Down, Lines Left/Right, Mute, Fullscreen, Paytable, Bonus, Navigation, Shortcut Helper, Escape)
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -3855,6 +3982,14 @@ export default function App() {
       // Escape: Dismiss temporary UI (modals, drawers, overlays)
       if (e.code === 'Escape') {
         if (e.repeat) return;
+        if (exitConfirmOpen) {
+          setExitConfirmOpen(false);
+          return;
+        }
+        if (cashoutEligibilityOpen) {
+          setCashoutEligibilityOpen(false);
+          return;
+        }
         if (keyboardShortcutsOpen) {
           setKeyboardShortcutsOpen(false);
           return;
@@ -3910,8 +4045,7 @@ export default function App() {
         if (e.code === 'Digit2') {
           e.preventDefault();
           if (e.repeat) return;
-          setPaymentModalTab('redeem');
-          setPaymentModalOpen(true);
+          handleCashoutClick();
           return;
         }
         if (e.code === 'Digit3') {
@@ -4028,6 +4162,9 @@ export default function App() {
     };
   }, [
     showSplash,
+    exitConfirmOpen,
+    cashoutEligibilityOpen,
+    handleCashoutClick,
     keyboardShortcutsOpen,
     paytableOpen,
     paymentModalOpen,
@@ -4359,7 +4496,7 @@ export default function App() {
                 <kbd>Ctrl+1</kbd>
               </div>
               <div className="shortcut-item">
-                <span>Redeem Sweeps Prizes</span>
+                <span>Cash Out / Redeem Sweeps Prizes</span>
                 <kbd>Ctrl+2</kbd>
               </div>
               <div className="shortcut-item">
@@ -4475,20 +4612,39 @@ export default function App() {
             </button>
           </div>
 
-          {/* Quick Buy Button for Landscape Mobile Screens */}
-          <button
-            type="button"
-            className={`landscape-quick-buy-btn ${currencyMode === 'SC' && sweepsCoins < 0.15 ? 'urgent-refill-pulse' : ''}`}
-            onClick={() => {
-              soundEngine.playButtonClick(700);
-              setPaymentModalTab('store');
-              setPaymentModalOpen(true);
-            }}
-            title="Buy Gold Coins bundles & claim Free Bonus Sweeps Coins"
-          >
-            <ShoppingCart size={13} />
-            <span>+ BUY</span>
-          </button>
+          {/* Compact Quick Buy & Cash Out Buttons for Landscape, Tablet & Narrow Desktop Topbars */}
+          <div className="compact-topbar-cashier-pair">
+            <button
+              type="button"
+              className={`landscape-quick-buy-btn ${currencyMode === 'SC' && sweepsCoins < 0.15 ? 'urgent-refill-pulse' : ''}`}
+              onClick={() => {
+                soundEngine.playButtonClick(700);
+                setRewardsHubOpen(false);
+                setPaymentModalTab('store');
+                setPaymentModalOpen(true);
+              }}
+              title="Buy Gold Coins bundles & claim Free Bonus Sweeps Coins"
+              aria-label="Buy Gold Coins"
+            >
+              <ShoppingCart size={13} />
+              <span>+ BUY</span>
+            </button>
+
+            {geoStatus?.scAllowed !== false && !(storeModeResolved && entertainmentOnly) && (
+              <button
+                type="button"
+                className={`landscape-quick-cashout-btn ${isCashoutEligibleNow ? 'cashout-ready' : ''}`}
+                onClick={handleCashoutClick}
+                title={`Cash Out Sweeps Coins for Real Cash Prizes (1 SC = $1 USD · Min $${cashoutGoalSC} SC)`}
+                aria-label="Cash Out Sweeps Coins"
+              >
+                <DollarSign size={13} />
+                <span>
+                  {isCashoutEligibleNow ? 'CASH OUT ★' : 'CASH OUT'}
+                </span>
+              </button>
+            )}
+          </div>
 
           <div className="sweepstakes-action-btns">
             {(() => {
@@ -4740,22 +4896,23 @@ export default function App() {
               </div>
             </button>
 
-            <button
-              className="dc-pay-btn redeem-sc-btn"
-              onClick={() => {
-                soundEngine.playButtonClick(800);
-                setRewardsHubOpen(false);
-                setPaymentModalTab('redeem');
-                setPaymentModalOpen(true);
-              }}
-              title="Redeem Sweeps Coins for Real Cash Prizes — Issued by Mail During Launch (1 SC = $1 USD)"
-            >
-              <DollarSign size={15} className="pay-btn-icon" />
-              <div className="pay-btn-labels">
-                <span className="pay-btn-primary">REDEEM</span>
-                <span className="pay-btn-secondary">PRIZES</span>
-              </div>
-            </button>
+            {geoStatus?.scAllowed !== false && !(storeModeResolved && entertainmentOnly) && (
+              <button
+                type="button"
+                className={`dc-pay-btn redeem-sc-btn ${isCashoutEligibleNow ? 'cashout-ready' : ''}`}
+                onClick={handleCashoutClick}
+                title={`Cash Out Sweeps Coins for Real Cash Prizes — Issued by Mail During Launch (1 SC = $1 USD · Min $${cashoutGoalSC} SC)`}
+                aria-label="Cash Out Sweeps Coins"
+              >
+                <DollarSign size={15} className="pay-btn-icon" />
+                <div className="pay-btn-labels">
+                  <span className="pay-btn-primary">CASH OUT</span>
+                  <span className="pay-btn-secondary">
+                    {isCashoutEligibleNow ? 'READY!' : 'REDEEM SC'}
+                  </span>
+                </div>
+              </button>
+            )}
           </div>
         </div>
 
@@ -5016,6 +5173,42 @@ export default function App() {
                 <div className="card-txt">
                   <strong style={{ color: '#ffd700' }}>👑 VIP PLAYER LOGIN / SIGN UP</strong>
                   <small style={{ color: '#00e5ff' }}>Unlock Sweeps Coins &amp; Real Cash Redemptions</small>
+                </div>
+              </button>
+            )}
+
+            {/* Primary Cashier Actions pinned at top of VIP Drawer (immediately accessible on all devices) */}
+            <button
+              type="button"
+              className="mobile-drawer-card store-card"
+              onClick={() => {
+                soundEngine.playButtonClick(700);
+                setMobileMenuOpen(false);
+                setPaymentModalTab('store');
+                setPaymentModalOpen(true);
+              }}
+            >
+              <ShoppingCart size={20} className="card-icon" color="#ffd700" />
+              <div className="card-txt">
+                <strong style={{ color: '#ffd700' }}>Get Coins (+Free SC)</strong>
+                <small>Buy Gold Coins Packages</small>
+              </div>
+            </button>
+
+            {geoStatus?.scAllowed !== false && !(storeModeResolved && entertainmentOnly) && (
+              <button
+                type="button"
+                className={`mobile-drawer-card redeem-card ${isCashoutEligibleNow ? 'cashout-ready' : ''}`}
+                onClick={handleCashoutClick}
+              >
+                <DollarSign size={20} className="card-icon" color="#34D399" />
+                <div className="card-txt">
+                  <strong style={{ color: '#6EE7B7' }}>
+                    {isCashoutEligibleNow
+                      ? 'Cash Out Prizes (READY!)'
+                      : 'Cash Out / Redeem Prizes'}
+                  </strong>
+                  <small>Cash Out SC · 1 SC = $1 USD (Min ${cashoutGoalSC} SC)</small>
                 </div>
               </button>
             )}
@@ -5403,34 +5596,23 @@ export default function App() {
             </div>
 
             <button
-              className="mobile-drawer-card store-card"
+              type="button"
+              className="mobile-drawer-card"
+              style={{
+                borderColor: 'rgba(245, 158, 11, 0.55)',
+                background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(147, 51, 234, 0.16))',
+              }}
               onClick={() => {
-                soundEngine.playButtonClick(700);
+                soundEngine.playButtonClick(760);
                 setMobileMenuOpen(false);
-                setPaymentModalTab('store');
-                setPaymentModalOpen(true);
+                setVipPromoAdReason(currencyMode === 'SC' && sweepsCoins < 50 ? 'cashout_bridge' : 'vip_flash');
+                setVipPromoAdOpen(true);
               }}
             >
-              <ShoppingCart size={20} className="card-icon" color="#ffd700" />
+              <Gift size={20} className="card-icon" color="#fbbf24" />
               <div className="card-txt">
-                <strong style={{ color: '#ffd700' }}>Get Coins (+Free SC)</strong>
-                <small>Buy Gold Coins Packages</small>
-              </div>
-            </button>
-
-            <button
-              className="mobile-drawer-card redeem-card"
-              onClick={() => {
-                soundEngine.playButtonClick(800);
-                setMobileMenuOpen(false);
-                setPaymentModalTab('redeem');
-                setPaymentModalOpen(true);
-              }}
-            >
-              <DollarSign size={20} className="card-icon" color="#34D399" />
-              <div className="card-txt">
-                <strong style={{ color: '#6EE7B7' }}>Redeem Cash Prizes</strong>
-                <small>Cash Out SC (1 SC = $1 USD)</small>
+                <strong style={{ color: '#fde68a' }}>50% OFF VIP Deal</strong>
+                <small>Founder&apos;s Bonus Bundle</small>
               </div>
             </button>
             <button
@@ -7430,20 +7612,38 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            className="mobile-dock-vip-deal-btn"
-            onClick={() => {
-              soundEngine.playButtonClick(760);
-              setVipPromoAdReason(currencyMode === 'SC' && sweepsCoins < 50 ? 'cashout_bridge' : 'vip_flash');
-              setVipPromoAdOpen(true);
-            }}
-            title="Claim 50% OFF VIP Founder's Bundle"
-            aria-label="Claim 50% OFF VIP Founder's Bundle"
-          >
-            <Gift size={14} />
-            <span>50% VIP</span>
-          </button>
+          {geoStatus?.scAllowed !== false && !(storeModeResolved && entertainmentOnly) ? (
+            <button
+              type="button"
+              className={`mobile-dock-cashout-btn ${isCashoutEligibleNow ? 'cashout-ready' : ''}`}
+              onClick={handleCashoutClick}
+              title={`Cash Out Sweeps Coins (1 SC = $1 USD · Min $${cashoutGoalSC} SC)`}
+              aria-label="Cash Out Sweeps Coins"
+            >
+              <DollarSign size={14} className="mobile-cashout-icon" />
+              <div className="mobile-cashout-text-stack">
+                <span className="mobile-cashout-main">CASH OUT</span>
+                <span className="mobile-cashout-sub">
+                  {isCashoutEligibleNow ? 'READY!' : 'REDEEM SC'}
+                </span>
+              </div>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="mobile-dock-vip-deal-btn"
+              onClick={() => {
+                soundEngine.playButtonClick(760);
+                setVipPromoAdReason('vip_flash');
+                setVipPromoAdOpen(true);
+              }}
+              title="Claim 50% OFF VIP Founder's Bundle"
+              aria-label="Claim 50% OFF VIP Founder's Bundle"
+            >
+              <Gift size={14} />
+              <span>50% VIP</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -7718,6 +7918,57 @@ export default function App() {
           </button>
         </div>
       )}
+      <CashOutEligibilityModal
+        isOpen={cashoutEligibilityOpen}
+        isSignedIn={Boolean(currentUser)}
+        totalSc={sweepsCoins}
+        redeemableSc={redeemableSweepsCoins}
+        minSc={cashoutGoalSC}
+        currencyMode={currencyMode}
+        onClose={() => {
+          soundEngine.playButtonClick(500);
+          setCashoutEligibilityOpen(false);
+        }}
+        onPlayNow={(switchToSc) => {
+          soundEngine.playButtonClick(720);
+          setCashoutEligibilityOpen(false);
+          if (switchToSc && currencyMode !== 'SC' && geoStatus?.scAllowed !== false && !entertainmentOnly && scPlayEnabled) {
+            setCurrencyMode('SC');
+            setStatusMessage('SWEEPS COINS (SC) ACTIVE — EVERY SPIN COUNTS TOWARD YOUR CASHOUT!');
+          }
+        }}
+        onGetCoins={() => {
+          soundEngine.playButtonClick(700);
+          setCashoutEligibilityOpen(false);
+          setPaymentModalTab('store');
+          setPaymentModalOpen(true);
+        }}
+        onSignIn={() => {
+          soundEngine.playButtonClick(750);
+          setCashoutEligibilityOpen(false);
+          setPaymentModalTab('redeem');
+          setPaymentModalOpen(true);
+        }}
+        onOpenRedeemDetails={() => {
+          soundEngine.playButtonClick(650);
+          setCashoutEligibilityOpen(false);
+          setPaymentModalTab('redeem');
+          setPaymentModalOpen(true);
+        }}
+      />
+
+      <ExitGameConfirmModal
+        isOpen={exitConfirmOpen}
+        onStay={() => {
+          soundEngine.playButtonClick(680);
+          setExitConfirmOpen(false);
+        }}
+        onConfirmExit={() => {
+          soundEngine.playButtonClick(420);
+          setExitConfirmOpen(false);
+          confirmExitGame();
+        }}
+      />
     </div>
   );
 }

@@ -6496,6 +6496,24 @@ body {
   box-shadow: 0 6px 20px rgba(16, 185, 129, 0.75);
 }
 
+.dc-pay-btn.redeem-sc-btn.cashout-ready,
+.landscape-quick-cashout-btn.cashout-ready,
+.mobile-dock-cashout-btn.cashout-ready {
+  animation: cashoutReadyPulse 2.4s ease-in-out infinite;
+  box-shadow: 0 0 18px rgba(52, 211, 153, 0.75), 0 4px 14px rgba(16, 185, 129, 0.55) !important;
+}
+
+@keyframes cashoutReadyPulse {
+  0%, 100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(1.03);
+    filter: brightness(1.1);
+  }
+}
+
 .config-keys-btn,
 .tx-history-btn {
   display: inline-flex;
@@ -10952,7 +10970,15 @@ body {
   display: none;
 }
 
-.landscape-quick-buy-btn {
+.compact-topbar-cashier-pair {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.landscape-quick-buy-btn,
+.landscape-quick-cashout-btn {
   display: none;
 }
 
@@ -11139,6 +11165,65 @@ body {
     border-radius: 3px;
     border: 1px solid rgba(192, 132, 252, 0.3);
     white-space: nowrap;
+  }
+
+  /* Quick Cash Out Button on Mobile Portrait Dock Tier 1 */
+  .mobile-dock-cashout-btn {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: linear-gradient(135deg, #059669 0%, #10b981 55%, #047857 100%);
+    border: 1.5px solid #a7f3d0;
+    border-radius: 8px;
+    padding: 2px 7px;
+    box-shadow: 0 2px 10px rgba(16, 185, 129, 0.42), inset 0 1px 2px rgba(255, 255, 255, 0.4);
+    color: #042f2e;
+    height: 34px;
+    flex-shrink: 0;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform 0.15s ease, filter 0.15s ease;
+  }
+
+  .mobile-dock-cashout-btn:active {
+    transform: scale(0.96);
+  }
+
+  .mobile-cashout-icon {
+    color: #042f2e;
+    flex-shrink: 0;
+  }
+
+  .mobile-cashout-text-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    line-height: 1.05;
+  }
+
+  .mobile-cashout-main {
+    font-family: var(--font-display);
+    font-size: clamp(0.58rem, 2.1vw, 0.66rem);
+    font-weight: 900;
+    color: #042f2e;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+
+  .mobile-cashout-sub {
+    font-size: 0.50rem;
+    font-weight: 900;
+    color: #ecfdf5;
+    background: rgba(4, 47, 46, 0.65);
+    border-radius: 2px;
+    padding: 0 3px;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+
+  .mobile-dock-cashout-btn.cashout-ready .mobile-cashout-sub {
+    background: #fef08a;
+    color: #052e16;
   }
 
   /* Quick Refill Button on Dock */
@@ -11389,7 +11474,9 @@ body {
     display: none !important;
   }
 
-  .landscape-quick-buy-btn {
+  .compact-topbar-cashier-pair,
+  .landscape-quick-buy-btn,
+  .landscape-quick-cashout-btn {
     display: none !important;
   }
 
@@ -12149,9 +12236,16 @@ body {
     display: none !important;
   }
 
-  /* Show compact quick buy button in landscape */
+  /* Show compact quick buy & cash out pair in landscape */
+  .compact-topbar-cashier-pair {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    flex-shrink: 0 !important;
+  }
+
   .landscape-quick-buy-btn {
-    display: flex !important;
+    display: inline-flex !important;
     align-items: center !important;
     gap: 4px !important;
     background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%) !important;
@@ -12169,7 +12263,27 @@ body {
     flex-shrink: 0 !important;
   }
 
-  .landscape-quick-buy-btn:active {
+  .landscape-quick-cashout-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 3px !important;
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important;
+    color: #042f2e !important;
+    font-family: var(--font-display) !important;
+    font-size: 0.66rem !important;
+    font-weight: 900 !important;
+    padding: 2px 8px !important;
+    height: 24px !important;
+    border-radius: 6px !important;
+    border: 1px solid #a7f3d0 !important;
+    box-shadow: 0 0 8px rgba(16, 185, 129, 0.45) !important;
+    white-space: nowrap !important;
+    cursor: pointer !important;
+    flex-shrink: 0 !important;
+  }
+
+  .landscape-quick-buy-btn:active,
+  .landscape-quick-cashout-btn:active {
     transform: scale(0.96) !important;
   }
 
@@ -12672,6 +12786,41 @@ body {
     display: none !important;
   }
 
+  .compact-topbar-cashier-pair {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 5px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .landscape-quick-buy-btn,
+  .landscape-quick-cashout-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    height: 30px !important;
+    padding: 4px 10px !important;
+    border-radius: 8px !important;
+    font-family: var(--font-display) !important;
+    font-size: 0.70rem !important;
+    font-weight: 900 !important;
+    white-space: nowrap !important;
+    cursor: pointer !important;
+    flex-shrink: 0 !important;
+  }
+
+  .landscape-quick-buy-btn {
+    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%) !important;
+    color: #000 !important;
+    border: 1px solid #fef08a !important;
+  }
+
+  .landscape-quick-cashout-btn {
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important;
+    color: #042f2e !important;
+    border: 1px solid #a7f3d0 !important;
+  }
+
   .slot-stage-container {
     flex: 1 1 0 !important;
     min-height: 0 !important;
@@ -12729,6 +12878,41 @@ body {
   }
   .dc-sweepstakes-control-center .sweepstakes-action-btns {
     display: none !important;
+  }
+}
+
+/* Show compact Buy + Cash Out pair on Narrow Desktop / Foldables whenever full topbar buttons hide & mobile portrait dock is inactive */
+@media (min-width: 681px) and (max-width: 980px), (max-width: 680px) and (orientation: landscape) {
+  .compact-topbar-cashier-pair {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 5px !important;
+    flex-shrink: 0 !important;
+  }
+  .landscape-quick-buy-btn,
+  .landscape-quick-cashout-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    height: 28px !important;
+    padding: 3px 9px !important;
+    border-radius: 7px !important;
+    font-family: var(--font-display) !important;
+    font-size: 0.68rem !important;
+    font-weight: 900 !important;
+    white-space: nowrap !important;
+    cursor: pointer !important;
+    flex-shrink: 0 !important;
+  }
+  .landscape-quick-buy-btn {
+    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%) !important;
+    color: #000 !important;
+    border: 1px solid #fef08a !important;
+  }
+  .landscape-quick-cashout-btn {
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important;
+    color: #042f2e !important;
+    border: 1px solid #a7f3d0 !important;
   }
 }
 

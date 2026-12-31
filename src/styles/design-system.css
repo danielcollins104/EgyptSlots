@@ -515,8 +515,10 @@ body {
   color: var(--text-on-gold) !important;
 }
 
-/* Tier 1 Redeem CTA — High-Contrast Emerald */
-.dc-pay-btn.redeem-sc-btn {
+/* Tier 1 Cash Out / Redeem CTA — High-Contrast Emerald */
+.dc-pay-btn.redeem-sc-btn,
+.landscape-quick-cashout-btn,
+.mobile-dock-cashout-btn {
   background: linear-gradient(180deg, var(--success-400) 0%, var(--success-500) 65%, var(--success-600) 100%) !important;
   border: 1.5px solid var(--success-300) !important;
   color: var(--text-on-emerald) !important;
@@ -525,7 +527,11 @@ body {
 
 .dc-pay-btn.redeem-sc-btn .pay-btn-primary,
 .dc-pay-btn.redeem-sc-btn .pay-btn-secondary,
-.dc-pay-btn.redeem-sc-btn .pay-btn-icon {
+.dc-pay-btn.redeem-sc-btn .pay-btn-icon,
+.landscape-quick-cashout-btn,
+.landscape-quick-cashout-btn svg,
+.mobile-dock-cashout-btn .mobile-cashout-main,
+.mobile-dock-cashout-btn .mobile-cashout-icon {
   color: var(--text-on-emerald) !important;
 }
 
@@ -1485,13 +1491,15 @@ select:focus-visible {
     display: none !important;
   }
 
-  .landscape-quick-buy-btn {
-    gap: 5px !important;
-    padding: 3px 9px !important;
+  .landscape-quick-buy-btn,
+  .landscape-quick-cashout-btn {
+    gap: 4px !important;
+    padding: 3px 8px !important;
     white-space: nowrap !important;
   }
 
-  .landscape-quick-buy-btn svg {
+  .landscape-quick-buy-btn svg,
+  .landscape-quick-cashout-btn svg {
     flex-shrink: 0 !important;
   }
 
