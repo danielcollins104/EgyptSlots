@@ -939,6 +939,8 @@ export default function App() {
   const [bastetSeqTick, setBastetSeqTick] = useState(0);
   const [anubisActiveSeqLabel, setAnubisActiveSeqLabel] = useState('');
   const [bastetActiveSeqLabel, setBastetActiveSeqLabel] = useState('');
+  const [guardianShowcase, setGuardianShowcase] = useState(null);
+  const guardianShowcaseTimerRef = useRef(null);
   const unisonTimerRef = useRef(null);
   const unisonWinCounterRef = useRef(0);
   const anubisTimerRef = useRef(null);
@@ -962,9 +964,59 @@ export default function App() {
     }, durationMs);
   }, []);
 
+  const closeGuardianShowcase = useCallback(() => {
+    if (guardianShowcaseTimerRef.current) {
+      clearTimeout(guardianShowcaseTimerRef.current);
+      guardianShowcaseTimerRef.current = null;
+    }
+    setGuardianShowcase(null);
+  }, []);
+
+  const openGuardianShowcase = useCallback(
+    (side, moveLabel = '') => {
+      const isAnubis = side === 'left';
+      const stage = isAnubis ? anubisCharge : bastetCharge;
+      const nextTick = (isAnubis ? anubisSeqTick : bastetSeqTick) + 1;
+      if (stage >= 2) {
+        if (isAnubis) setAnubisSeqTick(nextTick);
+        else setBastetSeqTick(nextTick);
+      }
+      if (guardianShowcaseTimerRef.current) {
+        clearTimeout(guardianShowcaseTimerRef.current);
+      }
+      setGuardianShowcase({
+        guardian: isAnubis ? 'anubis' : 'bastet',
+        side,
+        stage,
+        moveLabel:
+          moveLabel ||
+          (stage === 0
+            ? 'SEALED IN STONE'
+            : isAnubis
+            ? anubisActiveSeqLabel || 'TAI CHI FLOW'
+            : bastetActiveSeqLabel || 'SOLAR DANCE'),
+        seqTick: nextTick,
+        openedAt: Date.now(),
+      });
+      guardianShowcaseTimerRef.current = setTimeout(() => {
+        guardianShowcaseTimerRef.current = null;
+        setGuardianShowcase(null);
+      }, 3200);
+    },
+    [
+      anubisCharge,
+      bastetCharge,
+      anubisSeqTick,
+      bastetSeqTick,
+      anubisActiveSeqLabel,
+      bastetActiveSeqLabel,
+    ]
+  );
+
   useEffect(() => {
     return () => {
       if (unisonTimerRef.current) clearTimeout(unisonTimerRef.current);
+      if (guardianShowcaseTimerRef.current) clearTimeout(guardianShowcaseTimerRef.current);
     };
   }, []);
 
@@ -5507,11 +5559,17 @@ export default function App() {
               setStatusMessage(
                 '🗿 LORD ANUBIS IS SEALED IN STONE (STAGE 0/4) — LAND WINS & RELICS TO AWAKEN HIS MARTIAL ARTS!'
               );
+              if (typeof window !== 'undefined' && window.innerHeight <= 600) {
+                openGuardianShowcase('left', 'SEALED IN STONE');
+              }
             } else {
               const moveLabel = anubisActiveSeqLabel || ACROBATICS_MOVES[performed]?.label || 'TAI CHI FLOW';
               setStatusMessage(
                 `⚡ LORD ANUBIS FLOWS INTO ${moveLabel}! (STAGE ${anubisCharge}/4 — TAP TO CYCLE SEQUENCES)`
               );
+              if (typeof window !== 'undefined' && window.innerHeight <= 600) {
+                openGuardianShowcase('left', moveLabel);
+              }
             }
           }}
           title={`Lord Anubis — Stage ${anubisCharge}/4 (Click to cycle Tai Chi, Liquid & Street Dance sequences!)`}
@@ -5705,9 +5763,11 @@ export default function App() {
                 advanceFtueRef.current?.('guardian');
                 if (performed === 'stoneTremor') {
                   setStatusMessage('🗿 LORD ANUBIS IS SEALED IN STONE (0/4) — LAND WINS TO AWAKEN HIM!');
+                  openGuardianShowcase('left', 'SEALED IN STONE');
                 } else {
-                  const moveLabel = ACROBATICS_MOVES[performed]?.label || 'MARTIAL FLIP';
+                  const moveLabel = anubisActiveSeqLabel || ACROBATICS_MOVES[performed]?.label || 'MARTIAL FLIP';
                   setStatusMessage(`⚡ LORD ANUBIS PERFORMS ${moveLabel}! (STAGE ${anubisCharge}/4)`);
+                  openGuardianShowcase('left', moveLabel);
                 }
               }}
               title={`Lord Anubis — Stage ${anubisCharge}/4`}
@@ -5771,9 +5831,11 @@ export default function App() {
                 advanceFtueRef.current?.('guardian');
                 if (performed === 'stoneTremor') {
                   setStatusMessage('🗿 QUEEN BASTET IS SEALED IN STONE (0/4) — LAND WINS TO AWAKEN HER!');
+                  openGuardianShowcase('right', 'SEALED IN STONE');
                 } else {
-                  const moveLabel = ACROBATICS_MOVES[performed]?.label || 'MARTIAL FLIP';
+                  const moveLabel = bastetActiveSeqLabel || ACROBATICS_MOVES[performed]?.label || 'MARTIAL FLIP';
                   setStatusMessage(`🌸 QUEEN BASTET PERFORMS ${moveLabel}! (STAGE ${bastetCharge}/4)`);
+                  openGuardianShowcase('right', moveLabel);
                 }
               }}
               title={`Queen Bastet — Stage ${bastetCharge}/4`}
@@ -6329,11 +6391,17 @@ export default function App() {
               setStatusMessage(
                 '🗿 QUEEN BASTET IS SEALED IN STONE (STAGE 0/4) — LAND WINS & RELICS TO AWAKEN HER MARTIAL ARTS!'
               );
+              if (typeof window !== 'undefined' && window.innerHeight <= 600) {
+                openGuardianShowcase('right', 'SEALED IN STONE');
+              }
             } else {
               const moveLabel = bastetActiveSeqLabel || ACROBATICS_MOVES[performed]?.label || 'TAI CHI FLOW';
               setStatusMessage(
                 `🌸 QUEEN BASTET FLOWS INTO ${moveLabel}! (STAGE ${bastetCharge}/4 — TAP TO CYCLE SEQUENCES)`
               );
+              if (typeof window !== 'undefined' && window.innerHeight <= 600) {
+                openGuardianShowcase('right', moveLabel);
+              }
             }
           }}
           title={`Queen Bastet — Stage ${bastetCharge}/4 (Click to cycle Tai Chi, Liquid & Street Dance sequences!)`}
@@ -6487,6 +6555,145 @@ export default function App() {
           soundEngine.playWinCelebration?.();
         }}
       />
+
+      {/* Temporary Guardian Character Spotlight Overlay (triggered by tapping Anubis or Bastet) */}
+      {guardianShowcase && (() => {
+        const isAnubis = guardianShowcase.guardian === 'anubis';
+        const stg = guardianShowcase.stage;
+        const stageLabel = isAnubis
+          ? stg === 0
+            ? 'STAGE 0/4 • STATUE'
+            : stg === 1
+            ? 'STAGE 1/4 • AWAKENED'
+            : stg === 2
+            ? 'STAGE 2/4 • DIVINE ARMOR'
+            : stg === 3
+            ? 'STAGE 3/4 • PLASMA ORB'
+            : 'STAGE 4/4 • APEX GOD'
+          : stg === 0
+          ? 'STAGE 0/4 • STATUE'
+          : stg === 1
+          ? 'STAGE 1/4 • AWAKENED'
+          : stg === 2
+          ? 'STAGE 2/4 • SOLAR ARMOR'
+          : stg === 3
+          ? 'STAGE 3/4 • SUNFIRE ORB'
+          : 'STAGE 4/4 • APEX GODDESS';
+        const powerTitle =
+          stg === 0
+            ? 'DORMANT STONE'
+            : stg === 1
+            ? 'LIVING DEITY'
+            : stg === 2
+            ? 'EYES IGNITED'
+            : stg === 3
+            ? 'ORB MANIFEST'
+            : 'MAX OVERCHARGE';
+        const guardianCfg = isAnubis ? GUARDIANS.left : GUARDIANS.right;
+        const staticSrc = isAnubis
+          ? stg >= 4 && guardianCfg.apexBodyImage
+            ? guardianCfg.apexBodyImage
+            : stg === 3 && guardianCfg.chargedBodyImage
+            ? guardianCfg.chargedBodyImage
+            : stg === 2 && guardianCfg.tallColumnImage
+            ? guardianCfg.tallColumnImage
+            : guardianCfg.bodyImage
+          : stg >= 4 && guardianCfg.apexBodyImage
+          ? guardianCfg.apexBodyImage
+          : stg >= 2 && guardianCfg.chargedBodyImage
+          ? guardianCfg.chargedBodyImage
+          : guardianCfg.bodyImage;
+
+        return (
+          <div
+            className={`guardian-showcase-overlay ${isAnubis ? 'is-anubis' : 'is-bastet'} stage-${stg}`}
+            role="dialog"
+            aria-label={isAnubis ? 'Lord Anubis Spotlight' : 'Queen Bastet Spotlight'}
+            onClick={closeGuardianShowcase}
+          >
+            <div className="guardian-showcase-card" onClick={closeGuardianShowcase}>
+              <div className="guardian-showcase-header">
+                <div className="guardian-showcase-title">
+                  {isAnubis ? '⚡ LORD ANUBIS' : '🌸 QUEEN BASTET'}
+                </div>
+                <div className="guardian-showcase-subtitle">{stageLabel}</div>
+                <div
+                  className={`guardian-stage-pips-row ${isAnubis ? 'anubis-pips' : 'bastet-pips'} guardian-showcase-pips`}
+                  aria-label={`${isAnubis ? 'Anubis' : 'Bastet'} Stage ${stg} of 4`}
+                >
+                  {[1, 2, 3, 4].map((pipIdx) => (
+                    <span
+                      key={pipIdx}
+                      className={`guardian-stage-pip ${stg >= pipIdx ? 'active' : ''} ${
+                        stg === 4 ? 'apex-full' : ''
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="guardian-showcase-figure-stage">
+                <div className="guardian-showcase-aura" />
+                {stg >= 1 ? (
+                  <GuardianMotionVideo
+                    key={`showcase-${guardianShowcase.guardian}-${guardianShowcase.openedAt}`}
+                    guardian={guardianShowcase.guardian}
+                    webmSrc={
+                      isAnubis
+                        ? '/assets/videos/anubis_martial_flow.webm'
+                        : '/assets/videos/bastet_dance_flow.webm'
+                    }
+                    mp4Src={
+                      isAnubis
+                        ? '/assets/videos/anubis_martial_flow.mp4'
+                        : '/assets/videos/bastet_dance_flow.mp4'
+                    }
+                    stage={Math.max(1, stg)}
+                    sequenceAdvanceTick={guardianShowcase.seqTick}
+                    alt={guardianCfg.name}
+                    className="guardian-showcase-media"
+                    fallback={
+                      <img
+                        src={staticSrc}
+                        alt={guardianCfg.name}
+                        className="guardian-showcase-media"
+                        draggable={false}
+                      />
+                    }
+                  />
+                ) : (
+                  <img
+                    src={staticSrc}
+                    alt={guardianCfg.name}
+                    className="guardian-showcase-media is-stone"
+                    draggable={false}
+                  />
+                )}
+              </div>
+
+              <div className="guardian-showcase-footer">
+                <div className="guardian-showcase-power-badge">
+                  <strong>{powerTitle}</strong>
+                  <span>
+                    {stg === 0
+                      ? 'LAND WINS & RELICS TO AWAKEN'
+                      : guardianShowcase.moveLabel}
+                  </span>
+                </div>
+                <div className="guardian-showcase-timer-track">
+                  <div
+                    key={guardianShowcase.openedAt}
+                    className="guardian-showcase-timer-fill"
+                  />
+                </div>
+                <div className="guardian-showcase-hint">
+                  Returning to game… · Tap anywhere to skip
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Lazy-Loaded Secondary Modals & Bonus Overlays (Zero reconciliation cost while closed) */}
       <Suspense fallback={null}>

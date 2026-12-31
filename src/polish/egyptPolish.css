@@ -370,10 +370,47 @@ button:focus-visible,
 
 @media (max-height: 620px) and (orientation: landscape) {
   .pharaoh-momentum-strip {
-    padding: 2px 6px;
-    margin-bottom: 2px;
+    padding: 1px 6px;
+    margin-bottom: 1px;
+    gap: 5px;
+    border-radius: 8px;
+  }
+  .pms-phase-pill {
+    padding: 1px 6px;
+    font-size: 0.54rem;
+  }
+  .pms-goal-btn {
+    min-height: 20px;
+    padding: 1px 6px;
+    gap: 6px;
+    border-radius: 6px;
+  }
+  .pms-goal-body {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+  }
+  .pms-goal-title {
+    font-size: 0.60rem;
   }
   .pms-goal-detail {
     display: none;
+  }
+  .pms-goal-bar-track {
+    width: 64px;
+    flex-shrink: 0;
+    height: 4px;
+  }
+  .pms-goal-cta {
+    padding: 1px 6px;
+    font-size: 0.55rem;
+  }
+  .pms-cue-btn,
+  .pms-comfort-btn,
+  .pms-breather-btn {
+    min-height: 20px;
+    padding: 1px 6px;
+    font-size: 0.56rem;
+    border-radius: 6px;
   }
 }

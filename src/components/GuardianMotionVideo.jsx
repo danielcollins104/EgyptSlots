@@ -134,6 +134,16 @@ export default function GuardianMotionVideo({
   const activeSlotRef = useRef(0);
   activeSlotRef.current = activeSlot;
   const pendingSwapSlotRef = useRef(null);
+  const cleanupTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (cleanupTimerRef.current) {
+        clearTimeout(cleanupTimerRef.current);
+        cleanupTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const desiredSrc = targetEntry ? resolveSrc(targetEntry.sequence) : '';
   const desiredSeqId = targetEntry?.sequence?.id || '';
@@ -244,15 +254,25 @@ export default function GuardianMotionVideo({
         pendingSwapSlotRef.current = null;
         const prevSlotIdx = activeSlotRef.current;
         setActiveSlot(slotIdx);
-        // Pause outgoing slot after crossfade settles (650ms) to keep GPU decode lean
+        // Immediately pause and unmount the outgoing slot so two guardian frames never overlap
         if (prevSlotIdx !== slotIdx) {
-          setTimeout(() => {
+          try {
+            slotRefs.current[prevSlotIdx]?.pause();
+          } catch {}
+          if (cleanupTimerRef.current) {
+            clearTimeout(cleanupTimerRef.current);
+          }
+          cleanupTimerRef.current = setTimeout(() => {
+            cleanupTimerRef.current = null;
             if (activeSlotRef.current !== prevSlotIdx) {
-              try {
-                slotRefs.current[prevSlotIdx]?.pause();
-              } catch {}
+              setSlots((prev) => {
+                if (!prev[prevSlotIdx]?.src) return prev;
+                const next = [...prev];
+                next[prevSlotIdx] = { src: '', seqId: '', ready: false };
+                return next;
+              });
             }
-          }, 700);
+          }, 90);
         }
       }
     },

@@ -12110,9 +12110,9 @@ body {
   }
 
   .dc-casino-topbar {
-    height: 32px !important;
-    min-height: 32px !important;
-    max-height: 32px !important;
+    height: 28px !important;
+    min-height: 28px !important;
+    max-height: 28px !important;
     padding: max(1px, env(safe-area-inset-top, 1px)) 8px 1px !important;
     display: flex !important;
     align-items: center !important;
@@ -12254,53 +12254,114 @@ body {
     border-radius: 6px !important;
   }
 
-  /* 2026 Mythic Guardians in Mobile Horizontal Mode: Perfectly Flanking the Cabinet */
+  /* 2026 Mythic Guardians in Mobile Horizontal Mode: Clean, Unclipped Side Guardians */
   .anubis-guardian-column {
     display: flex !important;
     flex-direction: column !important;
     align-items: center !important;
     justify-content: center !important;
-    width: clamp(64px, 9vw, 125px) !important;
-    max-width: 130px !important;
-    min-width: 52px !important;
-    height: calc(100% - 8px) !important;
-    max-height: calc(100% - 8px) !important;
-    overflow: hidden !important;
+    width: clamp(82px, 11vw, 122px) !important;
+    max-width: 126px !important;
+    min-width: 74px !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    padding: 2px 0 !important;
+    overflow: visible !important;
     flex-shrink: 0 !important;
     z-index: 12 !important;
     cursor: pointer !important;
     touch-action: manipulation !important;
     user-select: none !important;
     -webkit-user-select: none !important;
-    transform: translateZ(0);
+    transform: translateZ(0) !important;
+  }
+
+  .anubis-guardian-column.guardian-charge-stage-0,
+  .anubis-guardian-column.guardian-charge-stage-1,
+  .anubis-guardian-column.guardian-charge-stage-2,
+  .anubis-guardian-column.guardian-charge-stage-3,
+  .anubis-guardian-column.guardian-charge-stage-4,
+  .anubis-guardian-column.guardian-charge-orbs-manifest,
+  .anubis-guardian-column.guardian-charge-overcharged {
+    transform: translateZ(0) !important;
   }
 
   .anubis-guardian-column .anubis-guardian-figure {
     width: 100% !important;
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
     display: flex !important;
-    align-items: center !important;
+    align-items: flex-end !important;
     justify-content: center !important;
     position: relative !important;
+    overflow: visible !important;
   }
 
-  .anubis-guardian-column .guardian-body-img {
-    max-height: clamp(115px, 50vh, 230px) !important;
+  .anubis-guardian-column .guardian-acrobatics-rig {
+    width: 100% !important;
+    height: 100% !important;
+    display: flex !important;
+    align-items: flex-end !important;
+    justify-content: center !important;
+  }
+
+  .anubis-guardian-column .guardian-motion-video-host {
+    width: 100% !important;
+    height: 100% !important;
+    place-items: end center !important;
+  }
+
+  .anubis-guardian-column .guardian-living-aura {
+    inset: -6% !important;
+    opacity: 0.42 !important;
+  }
+
+  .anubis-guardian-column .guardian-body-img,
+  .anubis-guardian-column .guardian-motion-video {
+    max-height: clamp(120px, 56dvh, 255px) !important;
     width: auto !important;
-    max-width: 100% !important;
+    max-width: 106% !important;
+    height: auto !important;
     object-fit: contain !important;
   }
 
   .anubis-guardian-column .guardian-pedestal-plaque {
-    width: clamp(46px, 7.6vw, 88px) !important;
-    margin-top: -12px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin-top: 2px !important;
+    padding: 3px 4px 4px !important;
+    border-radius: 7px !important;
+    background: linear-gradient(180deg, rgba(16, 10, 36, 0.92), rgba(7, 4, 18, 0.96)) !important;
+    border: 1px solid rgba(255, 215, 0, 0.58) !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.8) !important;
+    box-sizing: border-box !important;
+    flex-shrink: 0 !important;
+  }
+
+  .anubis-guardian-column .guardian-pedestal-plaque > img {
+    display: none !important;
+  }
+
+  .anubis-guardian-column .guardian-plaque-txt {
+    position: static !important;
+    inset: auto !important;
+    width: 100% !important;
+    gap: 1px !important;
   }
 
   .anubis-guardian-column .guardian-plaque-txt span {
-    font-size: 0.36rem !important;
+    font-size: clamp(0.42rem, 0.82vw, 0.52rem) !important;
+    line-height: 1.12 !important;
+    letter-spacing: 0.02em !important;
+    white-space: normal !important;
+    word-break: break-word !important;
   }
 
   .anubis-guardian-column .guardian-plaque-txt strong {
-    font-size: 0.50rem !important;
+    font-size: clamp(0.48rem, 0.92vw, 0.60rem) !important;
+    line-height: 1.08 !important;
+    letter-spacing: 0.03em !important;
+    white-space: normal !important;
   }
 
   .anubis-guardian-column .guardian-floor-runes {
@@ -12338,11 +12399,11 @@ body {
     align-items: center !important;
     width: 100% !important;
     max-width: 100% !important;
-    height: 19px !important;
-    min-height: 18px !important;
-    max-height: 20px !important;
+    height: 17px !important;
+    min-height: 17px !important;
+    max-height: 18px !important;
     padding: 0 2px !important;
-    margin: 0 auto 1px auto !important;
+    margin: 0 auto !important;
     z-index: 25 !important;
     flex-shrink: 0 !important;
   }
@@ -12354,8 +12415,8 @@ body {
     transform: none !important;
     width: 100% !important;
     height: 100% !important;
-    min-height: 18px !important;
-    max-height: 20px !important;
+    min-height: 17px !important;
+    max-height: 18px !important;
   }
 
   .casino-jackpots-strip .jackpot-marquee-items {
@@ -12401,14 +12462,14 @@ body {
     min-height: 0 !important;
     height: auto !important;
     max-height: 100% !important;
-    padding: 2px max(6px, env(safe-area-inset-left, 6px)) 2px max(6px, env(safe-area-inset-right, 6px)) !important;
+    padding: 1px max(8px, env(safe-area-inset-right, 8px)) 1px max(8px, env(safe-area-inset-left, 8px)) !important;
     margin: 0 auto !important;
     overflow: hidden !important;
     display: flex !important;
     flex-direction: row !important;
     align-items: center !important;
     justify-content: center !important;
-    gap: clamp(4px, 0.9vw, 10px) !important;
+    gap: clamp(6px, 1vw, 12px) !important;
     box-sizing: border-box !important;
   }
 
@@ -12425,18 +12486,18 @@ body {
     justify-content: center !important;
     align-items: center !important;
     margin: 0 auto !important;
-    gap: 2px !important;
+    gap: 1px !important;
   }
 
   /* LARGER CABINET, REELS & TILES IN MOBILE HORIZONTAL / LANDSCAPE VIEW */
   .casino-app-root {
-    --stage-chrome-v: 95px;
+    --stage-chrome-v: 82px;
   }
 
   .reel-cabinet-stage-slot > .reel-cabinet-box {
-    aspect-ratio: 1520 / 980 !important;
-    width: min(100%, calc((100vh - 95px) * (1520 / 980))) !important;
-    width: min(100%, calc((100dvh - 95px) * (1520 / 980))) !important;
+    aspect-ratio: 1680 / 960 !important;
+    width: min(100%, calc((100vh - 82px) * (1680 / 960))) !important;
+    width: min(100%, calc((100dvh - 82px) * (1680 / 960))) !important;
     max-width: 100% !important;
     height: auto !important;
     max-height: 100% !important;
@@ -12444,7 +12505,7 @@ body {
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
-    border-radius: 14px !important;
+    border-radius: 13px !important;
     border: 2px solid #ffd700 !important;
     box-shadow:
       0 0 22px rgba(0, 229, 255, 0.45),
@@ -12454,35 +12515,35 @@ body {
     overflow: hidden !important;
   }
 
-  /* Hide wide outer stone frame pillars on mobile landscape so the 5x3 reel window & tiles expand to 95% width! */
+  /* Hide wide outer stone frame pillars on mobile landscape so the 5x3 reel window & tiles expand to 96.4% width! */
   .psd-reel-frame-img,
   .cabinet-pillar-overlay {
     display: none !important;
   }
 
   .cabinet-dc-neon-logo {
-    top: 0.6% !important;
-    height: 11.2% !important;
-    width: 58% !important;
-    max-width: 420px !important;
+    top: 0.3% !important;
+    height: 9.6% !important;
+    width: 54% !important;
+    max-width: 390px !important;
     z-index: 17 !important;
   }
 
   .cabinet-arch-engraving {
-    top: 11.8% !important;
-    padding: 1px 10px !important;
-    font-size: 0.42rem !important;
-    letter-spacing: 0.1em !important;
-    gap: 5px !important;
+    top: 10% !important;
+    padding: 0 8px !important;
+    font-size: 0.39rem !important;
+    letter-spacing: 0.09em !important;
+    gap: 4px !important;
     z-index: 16 !important;
   }
 
   .reel-cabinet-box .reel-window-viewport {
-    left: 2.5% !important;
-    width: 95% !important;
-    top: 15.8% !important;
-    height: 67.4% !important;
-    border-radius: 11px !important;
+    left: 1.8% !important;
+    width: 96.4% !important;
+    top: 13.6% !important;
+    height: 70.6% !important;
+    border-radius: 10px !important;
     border: 1.5px solid rgba(255, 215, 0, 0.5) !important;
     box-shadow: inset 0 0 20px rgba(0, 229, 255, 0.3) !important;
     cursor: pointer !important;
@@ -12493,13 +12554,39 @@ body {
   }
 
   .psd-bottom-control-bar {
-    left: 2% !important;
-    right: 2% !important;
-    bottom: 0.6% !important;
-    height: 15.8% !important;
+    left: 1.8% !important;
+    right: 1.8% !important;
+    bottom: 0.4% !important;
+    height: 15.2% !important;
     display: grid !important;
     align-items: center !important;
     z-index: 25 !important;
+  }
+
+  /* Single-row ultra-compact legal footer in mobile landscape so cabinet & reels gain ~30px height */
+  .dc-legal-footer {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    white-space: nowrap !important;
+    gap: 2px 8px !important;
+    padding: 2px 8px max(2px, env(safe-area-inset-bottom, 0px)) !important;
+    font-size: 0.50rem !important;
+    line-height: 1.15 !important;
+  }
+  .dc-legal-brand {
+    display: none !important;
+  }
+  .dc-legal-links {
+    flex-wrap: nowrap !important;
+    gap: 2px !important;
+  }
+  .dc-legal-links button {
+    padding: 1px 4px !important;
+    white-space: nowrap !important;
+  }
+  .dc-legal-amoe {
+    font-size: 0.50rem !important;
+    white-space: nowrap !important;
   }
 
   .psd-stat-value.coins-number {
@@ -12857,21 +12944,22 @@ body {
     padding: 0 !important;
   }
   .dc-casino-topbar {
-    height: 30px !important;
-    min-height: 30px !important;
-    max-height: 30px !important;
+    height: 28px !important;
+    min-height: 28px !important;
+    max-height: 28px !important;
     padding: max(1px, env(safe-area-inset-top, 1px)) 10px 1px !important;
   }
   .slot-stage-container {
     flex: 1 1 0 !important;
     height: auto !important;
     max-height: 100% !important;
-    padding: 0 max(6px, env(safe-area-inset-right, 6px)) 0 max(6px, env(safe-area-inset-left, 6px)) !important;
-    gap: 6px !important;
+    padding: 1px max(8px, env(safe-area-inset-right, 8px)) 1px max(8px, env(safe-area-inset-left, 8px)) !important;
+    gap: clamp(6px, 1vw, 10px) !important;
   }
   .anubis-guardian-column {
     display: flex !important;
-    width: clamp(54px, 8vw, 96px) !important;
+    width: clamp(80px, 10.5vw, 118px) !important;
+    overflow: visible !important;
   }
   .slot-cabinet-wrapper {
     flex: 1 1 0 !important;
@@ -12881,9 +12969,9 @@ body {
     max-width: 100% !important;
   }
   .reel-cabinet-stage-slot > .reel-cabinet-box {
-    aspect-ratio: 1520 / 980 !important;
-    width: min(100%, calc((100vh - 95px) * (1520 / 980))) !important;
-    width: min(100%, calc((100dvh - 95px) * (1520 / 980))) !important;
+    aspect-ratio: 1680 / 960 !important;
+    width: min(100%, calc((100vh - 82px) * (1680 / 960))) !important;
+    width: min(100%, calc((100dvh - 82px) * (1680 / 960))) !important;
     max-height: 100% !important;
     height: auto !important;
   }
@@ -21135,6 +21223,224 @@ body {
 
 .mpg-companion-pill.mpg-bastet .mpg-stage {
   color: #fbbf24;
+}
+
+/* ============================================================================
+   TEMPORARY GUARDIAN CHARACTER SPOTLIGHT OVERLAY (TAP ANUBIS / BASTET)
+   ============================================================================ */
+.guardian-showcase-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 240;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(14px, env(safe-area-inset-top, 14px)) 16px max(14px, env(safe-area-inset-bottom, 14px));
+  background: radial-gradient(circle at 50% 45%, rgba(12, 8, 28, 0.84) 0%, rgba(2, 1, 10, 0.92) 100%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  cursor: pointer;
+  animation: guardianShowcaseFadeIn 0.22s ease-out;
+}
+
+.guardian-showcase-card {
+  position: relative;
+  width: min(360px, 90vw);
+  max-height: min(560px, 88dvh);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 18px 14px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, rgba(16, 12, 40, 0.95) 0%, rgba(6, 4, 18, 0.98) 100%);
+  border: 2px solid rgba(0, 240, 255, 0.72);
+  box-shadow: 0 0 36px rgba(0, 240, 255, 0.35), 0 18px 46px rgba(0, 0, 0, 0.85);
+  box-sizing: border-box;
+  overflow: hidden;
+  animation: guardianShowcasePopIn 0.28s cubic-bezier(0.18, 0.89, 0.32, 1.2);
+}
+
+.guardian-showcase-overlay.is-bastet .guardian-showcase-card {
+  border-color: rgba(251, 191, 36, 0.78);
+  box-shadow: 0 0 36px rgba(251, 191, 36, 0.35), 0 18px 46px rgba(0, 0, 0, 0.85);
+}
+
+.guardian-showcase-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  z-index: 2;
+}
+
+.guardian-showcase-title {
+  font-family: var(--font-royal, 'Cinzel', serif);
+  font-size: clamp(1.05rem, 4.4vw, 1.35rem);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #fde047;
+  text-shadow: 0 0 12px rgba(0, 240, 255, 0.6), 0 2px 6px rgba(0, 0, 0, 0.9);
+}
+
+.guardian-showcase-overlay.is-bastet .guardian-showcase-title {
+  text-shadow: 0 0 12px rgba(251, 191, 36, 0.75), 0 2px 6px rgba(0, 0, 0, 0.9);
+}
+
+.guardian-showcase-subtitle {
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #38bdf8;
+}
+
+.guardian-showcase-overlay.is-bastet .guardian-showcase-subtitle {
+  color: #fbbf24;
+}
+
+.guardian-showcase-pips {
+  margin-top: 2px;
+}
+
+.guardian-showcase-figure-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.guardian-showcase-aura {
+  position: absolute;
+  inset: -6%;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(circle, rgba(0, 240, 255, 0.34) 0%, rgba(59, 130, 246, 0.14) 48%, transparent 72%);
+}
+
+.guardian-showcase-overlay.is-bastet .guardian-showcase-aura {
+  background: radial-gradient(circle, rgba(251, 191, 36, 0.38) 0%, rgba(239, 68, 68, 0.16) 48%, transparent 72%);
+}
+
+.guardian-showcase-figure-stage .guardian-motion-video-host {
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  z-index: 2;
+}
+
+.guardian-showcase-media {
+  position: relative;
+  z-index: 2;
+  max-height: min(320px, 48dvh) !important;
+  max-width: 100%;
+  width: auto !important;
+  height: auto !important;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 18px rgba(0, 240, 255, 0.5));
+}
+
+.guardian-showcase-overlay.is-bastet .guardian-showcase-media {
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 18px rgba(251, 191, 36, 0.55));
+}
+
+.guardian-showcase-media.is-stone {
+  filter: grayscale(1) sepia(0.28) contrast(1.06) brightness(0.72) drop-shadow(0 10px 20px rgba(0, 0, 0, 0.9)) !important;
+}
+
+.guardian-showcase-footer {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  z-index: 2;
+}
+
+.guardian-showcase-power-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 215, 0, 0.35);
+  text-align: center;
+}
+
+.guardian-showcase-power-badge strong {
+  font-family: var(--font-display, 'Cinzel', serif);
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+  color: #fde047;
+}
+
+.guardian-showcase-power-badge span {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #e2e8f0;
+}
+
+.guardian-showcase-timer-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.guardian-showcase-timer-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #00f0ff, #38bdf8, #fde047);
+  transform-origin: left center;
+  animation: guardianShowcaseCountdown 3.2s linear forwards;
+}
+
+.guardian-showcase-overlay.is-bastet .guardian-showcase-timer-fill {
+  background: linear-gradient(90deg, #fde047, #f59e0b, #fb7185);
+}
+
+.guardian-showcase-hint {
+  font-size: 0.66rem;
+  color: rgba(226, 232, 240, 0.78);
+  letter-spacing: 0.03em;
+}
+
+@keyframes guardianShowcaseFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes guardianShowcasePopIn {
+  from { opacity: 0; transform: scale(0.9) translateY(14px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes guardianShowcaseCountdown {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .guardian-showcase-card {
+    width: min(460px, 84vw);
+    max-height: 92dvh;
+    padding: 10px 16px;
+    gap: 6px;
+  }
+  .guardian-showcase-media {
+    max-height: min(210px, 46dvh) !important;
+  }
 }
 
 /* ============================================================================
