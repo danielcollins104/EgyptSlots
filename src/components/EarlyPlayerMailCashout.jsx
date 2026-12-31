@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../services/cashierApi';
 import Readable from './Readable';
+import { registerBackHandler } from '../utils/backNavigationManager';
 
 const US_STATES = 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
 const DEFAULT_BLOCKED_STATES = ['CA', 'CT', 'DE', 'ID', 'IN', 'LA', 'MD', 'ME', 'MI', 'MT', 'NJ', 'NV', 'NY', 'OK', 'TN', 'WA', 'WV'];
@@ -190,6 +191,21 @@ export default function EarlyPlayerMailCashout({
   useEffect(() => {
     loadMailData();
   }, [loadMailData]);
+
+  // Step-by-step Android/Browser Back inside the 3-step Mailed Payout flow
+  useEffect(() => {
+    return registerBackHandler('mail-cashout-step', 112, () => {
+      if (step === 'confirmed') {
+        setStep('form');
+        return true;
+      }
+      if (step === 'form') {
+        setStep('letter');
+        return true;
+      }
+      return false;
+    });
+  }, [step]);
 
   useEffect(() => {
     if (!amountSc && redeemableSc >= minSc) {

@@ -10,6 +10,7 @@ import SquareCheckout from './SquareCheckout';
 import StripeCheckout from './StripeCheckout';
 import MyWalletPanel from './MyWalletPanel';
 import EarlyPlayerMailCashout from './EarlyPlayerMailCashout';
+import { registerBackHandler } from '../utils/backNavigationManager';
 import QrCodeSvg from './QrCodeSvg';
 import CoinBuyingGuideModal from './CoinBuyingGuideModal';
 
@@ -319,6 +320,37 @@ export default function CashierModal({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, initialPackage, guideOpen]);
+
+  // Step-by-step Android/Browser Back navigation inside CashierModal
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const unregGuide = registerBackHandler('cashier-guide', 120, () => {
+      if (guideOpen) {
+        setGuideOpen(false);
+        return true;
+      }
+      return false;
+    });
+    const unregGuestBack = registerBackHandler('cashier-guest-pack', 105, () => {
+      if (!user && pendingGuestPkg && Array.isArray(loadedPackages) && loadedPackages.length > 0) {
+        setPendingGuestPkg(null);
+        setTab('store');
+        setMsg({ type: '', text: '' });
+        scrollBodyTop();
+        return true;
+      }
+      return false;
+    });
+    const unregModal = registerBackHandler('cashier-modal', 95, () => {
+      onCloseRef.current?.();
+      return true;
+    });
+    return () => {
+      unregGuide();
+      unregGuestBack();
+      unregModal();
+    };
+  }, [isOpen, guideOpen, user, pendingGuestPkg, loadedPackages, scrollBodyTop]);
 
   const refresh = useCallback(async () => {
     if (!api.hasSession()) {
@@ -1078,6 +1110,41 @@ function StorePanel({
   useEffect(() => {
     scrollBodyTop?.();
   }, [step, active, autoBuyScreen, completedPayment, scrollBodyTop]);
+
+  // Step-by-step Android/Browser Back navigation through Checkout screens:
+  // BuyCryptoDrawer -> Step 3 (Active Payment / Completed) -> Step 2 (Express Checkout) -> Step 1 (Coin Store Grid)
+  useEffect(() => {
+    return registerBackHandler('cashier-store-step', 112, () => {
+      if (autoBuyScreen) {
+        setAutoBuyScreen(null);
+        setStep(2);
+        return true;
+      }
+      if (completedPayment) {
+        setCompletedPayment(null);
+        setActive(null);
+        setStatus(null);
+        setProviderStatus(null);
+        setStep(1);
+        return true;
+      }
+      if (active || step === 3) {
+        if (poll.current) clearInterval(poll.current);
+        setActive(null);
+        setStatus(null);
+        setProviderStatus(null);
+        setStep(2);
+        return true;
+      }
+      if (step === 2) {
+        setDeclineRecovery(null);
+        setCheckoutError('');
+        setStep(1);
+        return true;
+      }
+      return false;
+    });
+  }, [autoBuyScreen, completedPayment, active, step]);
 
   const handleSucceeded = useCallback((payment) => {
     if (!payment || creditedRef.current.has(payment.id)) return;
