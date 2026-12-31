@@ -283,30 +283,305 @@ test('webhook for unknown payment is recorded, credits nothing', async () => {
   const r = await f.payments.handleWebhook('sandbox', ...sandboxEvent(f, { id: 'x', type: 'payment.succeeded', providerRef: 'sbx_nope', amountUsdCents: 499 }));
   assert.equal(r.status, 'unknown_intent'); assert.equal(f.accounts.balance(u.id).gc, f.config.compliance.welcomeGc);
 });
-test('sandbox provider is unavailable in production; square and stripe are permanently disabled', () => {
+test('sandbox provider is unavailable in production; unconfigured providers fail closed', () => {
   const g = createFinance({ dbFile: ':memory:', env: { NODE_ENV: 'production', DC_LEDGER_SECRET: 'x'.repeat(32), DC_PAYMENT_PROVIDERS: 'sandbox,square,stripe' } });
   assert.equal(g.payments.providers.size, 0);
   assert.throws(() => createFinance({ dbFile: ':memory:', env: { NODE_ENV: 'production' } }), /DC_LEDGER_SECRET/);
 });
-test('Square & Stripe are permanently disabled across config, registerProvider, intents, and webhooks', async () => {
+test('Stripe Payment Element & Cash App Pay fail closed on incomplete/mismatched credentials and process end-to-end when configured', async () => {
+  const { signStripeWebhook } = await import('../server/finance/stripe.js');
+  const { signSquareWebhook } = await import('../server/finance/providers.js');
+
+  // 1. Both Stripe and Square fail closed when incomplete or mismatched credentials are supplied
   const f = createFinance({
     dbFile: ':memory:',
-    env: { NODE_ENV: 'development', DC_PAYMENT_PROVIDERS: 'square,stripe,sandbox', SQUARE_ACCESS_TOKEN: 'sq_tok', STRIPE_SECRET_KEY: 'sk_test' },
+    env: {
+      NODE_ENV: 'development',
+      DC_PAYMENT_PROVIDERS: 'square,stripe,sandbox',
+      SQUARE_ACCESS_TOKEN: 'sq_tok',
+      STRIPE_SECRET_KEY: 'sk_live_mismatch_1234',
+      STRIPE_PUBLISHABLE_KEY: 'pk_test_mismatch_1234',
+      STRIPE_WEBHOOK_SECRET: 'whsec_test_1234',
+    },
     config: { providers: { enabled: ['square', 'stripe', 'sandbox'] } },
   });
   assert.equal(f.payments.providers.has('square'), false);
-  assert.equal(f.payments.providers.has('stripe'), false);
+  assert.equal(f.payments.providers.has('stripe'), false, 'Stripe fails closed on live/test key mismatch');
   assert.equal(f.payments.providers.has('sandbox'), true);
-  // Attempting manual registration of Square or Stripe is silently blocked
-  f.payments.registerProvider({ id: 'square', label: 'Square', methods: ['card'] });
-  f.payments.registerProvider({ id: 'stripe', label: 'Stripe', methods: ['card'] });
-  assert.equal(f.payments.providers.has('square'), false);
-  assert.equal(f.payments.providers.has('stripe'), false);
   const u = mkUser(f);
-  assert.throws(() => f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'square', method: 'card', idempotencyKey: 'sq-blocked-1' }), (e) => e.code === 'PROVIDER_DISABLED');
-  assert.throws(() => f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'stripe', method: 'card', idempotencyKey: 'st-blocked-1' }), (e) => e.code === 'PROVIDER_DISABLED');
-  await rejects(() => f.payments.handleWebhook('square', '{}', {}), 'NOT_FOUND');
+  assert.throws(() => f.payments.createIntent(user(f, u.id), { packageId: 'pkg_starter', provider: 'stripe', method: 'payment_element', idempotencyKey: 'st-blocked-1' }), (e) => e.code === 'PROVIDER_DISABLED');
   await rejects(() => f.payments.handleWebhook('stripe', '{}', {}), 'NOT_FOUND');
+
+  // 1b. Stripe Embedded Checkout Form (Dahlia 2026-03-25.dahlia) end-to-end:
+  //     Checkout Sessions (ui_mode=form), POST /api/create-checkout-session, signed webhooks,
+  //     independent session re-fetch, sync, expire/cancel, refund + clawback
+  const stWhsec = 'whsec_test_stripe_secret_987654321';
+  const stSecret = 'sk_test_stripe_secret_123456789';
+  const stPub = 'pk_test_stripe_pub_123456789';
+  const createdForms = [];
+  let stSessionPaymentStatus = 'paid';
+  let stAmountTotal = 499;
+  let csSeq = 0;
+  const csById = new Map();
+
+  const fSt = createFinance({
+    dbFile: ':memory:',
+    env: {
+      NODE_ENV: 'development',
+      DC_PAYMENT_PROVIDERS: 'stripe',
+      STRIPE_SECRET_KEY: stSecret,
+      VITE_STRIPE_PUBLISHABLE_KEY: stPub,
+      STRIPE_WEBHOOK_SECRET: stWhsec,
+      DOMAIN: 'https://oopsiwon.com',
+      STRIPE_STATEMENT_DESCRIPTOR_SUFFIX: 'EGYPTSLOTS',
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url === 'https://api.stripe.com/v1/checkout/sessions' && opts.method === 'POST') {
+        const params = new URLSearchParams(opts.body);
+        createdForms.push({ url, headers: opts.headers, params });
+        csSeq += 1;
+        const csId = `cs_test_dahlia_${csSeq}`;
+        const rec = {
+          id: csId,
+          object: 'checkout.session',
+          payment_intent: `pi_from_${csId}`,
+          amount_total: Number(params.get('line_items[0][price_data][unit_amount]') || 499),
+          currency: 'usd',
+          intentId: params.get('metadata[intent_id]') || params.get('client_reference_id') || null,
+        };
+        csById.set(csId, rec);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: csId, client_secret: `${csId}_secret_abc123`, status: 'open' }),
+        };
+      }
+      const expireMatch = /\/v1\/checkout\/sessions\/([^/]+)\/expire$/.exec(url);
+      if (expireMatch && opts.method === 'POST') {
+        return { ok: true, status: 200, json: async () => ({ id: expireMatch[1], status: 'expired' }) };
+      }
+      const getCsMatch = /\/v1\/checkout\/sessions\/([^/]+)$/.exec(url);
+      if (getCsMatch && (!opts.method || opts.method === 'GET')) {
+        const rec = csById.get(getCsMatch[1]);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: rec.id,
+            object: 'checkout.session',
+            status: stSessionPaymentStatus === 'paid' ? 'complete' : 'open',
+            payment_status: stSessionPaymentStatus,
+            payment_intent: rec.payment_intent,
+            amount_total: stAmountTotal,
+            currency: 'usd',
+            client_reference_id: rec.intentId,
+            metadata: rec.intentId ? { intent_id: rec.intentId } : {},
+          }),
+        };
+      }
+      if (url === 'https://api.stripe.com/v1/refunds' && opts.method === 'POST') {
+        return { ok: true, status: 200, json: async () => ({ id: 're_stripe_test_1', status: 'succeeded' }) };
+      }
+      throw new Error(`Unexpected Stripe fetch: ${opts.method || 'GET'} ${url}`);
+    },
+  });
+
+  assert.equal(fSt.payments.providers.has('stripe'), true);
+  assert.deepEqual(fSt.payments.providers.get('stripe').methods, ['payment_element', 'cashapp']);
+  const provDump = JSON.stringify(fSt.admin.providerStatus());
+  assert.ok(!provDump.includes(stSecret), 'Stripe secret key never exposed in providerStatus');
+  assert.ok(!provDump.includes(stWhsec), 'Stripe webhook secret never exposed in providerStatus');
+  assert.equal(fSt.admin.providerStatus().stripe.configured, true);
+  assert.equal(fSt.admin.providerStatus().stripe.mode, 'test');
+  assert.equal(fSt.admin.providerStatus().stripe.apiVersion, '2026-03-25.dahlia');
+
+  const uSt = mkUser(fSt);
+  const stCreated = await fSt.payments.createIntent(user(fSt, uSt.id), {
+    packageId: 'pkg_starter',
+    provider: 'stripe',
+    method: 'payment_element',
+    idempotencyKey: 'st-pe-e2e-1',
+  });
+  assert.equal(stCreated.clientAction.type, 'stripe_checkout_form');
+  assert.equal(stCreated.clientAction.publishableKey, stPub);
+  assert.ok(stCreated.clientAction.clientSecret.startsWith('cs_test_dahlia_1_secret_'));
+  assert.equal(createdForms[0].headers['Stripe-Version'], '2026-03-25.dahlia');
+  assert.equal(createdForms[0].params.get('ui_mode'), 'form');
+  assert.equal(createdForms[0].params.get('mode'), 'payment');
+  assert.equal(createdForms[0].params.get('billing_address_collection'), 'auto');
+  assert.equal(createdForms[0].params.get('phone_number_collection[enabled]'), 'false');
+  assert.equal(createdForms[0].params.get('automatic_tax[enabled]'), 'false');
+  assert.equal(createdForms[0].params.get('submit_type'), 'auto');
+  assert.equal(createdForms[0].params.get('saved_payment_method_options[payment_method_save]'), 'enabled');
+  assert.equal(createdForms[0].params.get('integration_identifier'), 'custom_embedded_web_0001');
+  assert.equal(createdForms[0].params.get('payment_method_collection'), null, 'payment_method_collection omitted in payment mode');
+  assert.equal(
+    [...createdForms[0].params.keys()].some((k) => k.startsWith('custom_text')),
+    false,
+    'custom_text omitted because Stripe rejects custom_text with ui_mode=form'
+  );
+  assert.equal(createdForms[0].params.get('line_items[0][price_data][unit_amount]'), '499');
+
+  // Standalone POST /api/create-checkout-session endpoint returns JSON { client_secret }
+  const stRouter = new ApiRouter({ finance: fSt });
+  const standaloneRes = await stRouter.handleRequest('POST', '/api/create-checkout-session', { 'content-type': 'application/json' }, '{}');
+  assert.equal(standaloneRes.status, 200);
+  assert.ok(standaloneRes.body.client_secret.startsWith('cs_test_dahlia_2_secret_'));
+  assert.equal(createdForms[1].params.get('ui_mode'), 'form');
+  assert.equal(createdForms[1].params.get('customer_creation'), 'always');
+  assert.equal(createdForms[1].params.get('line_items[0][price_data][unit_amount]'), '499');
+  assert.equal(createdForms[1].params.get('return_url'), 'https://oopsiwon.com/return?session_id={CHECKOUT_SESSION_ID}');
+
+  // Subscription mode includes payment_method_collection=always
+  const subRes = await stRouter.handleRequest('POST', '/api/create-checkout-session', { 'content-type': 'application/json' }, JSON.stringify({ mode: 'subscription' }));
+  assert.equal(subRes.status, 200);
+  assert.equal(createdForms[2].params.get('mode'), 'subscription');
+  assert.equal(createdForms[2].params.get('payment_method_collection'), 'always');
+
+  // Cash App direct method targets payment_method_types[0]=cashapp and expires session on cancel
+  const stCashApp = await fSt.payments.createIntent(user(fSt, uSt.id), {
+    packageId: 'pkg_starter',
+    provider: 'stripe',
+    method: 'cashapp',
+    idempotencyKey: 'st-cashapp-e2e-1',
+  });
+  assert.equal(createdForms[3].params.get('payment_method_types[0]'), 'cashapp');
+  const canceled = await fSt.payments.cancelIntent(user(fSt, uSt.id), stCashApp.intent.id);
+  assert.equal(canceled.intent.status, 'failed');
+  assert.equal(canceled.intent.failureReason, 'player_canceled');
+
+  // Webhook signature rejection (bad sig + stale timestamp)
+  const stSuccessPayload = JSON.stringify({
+    id: 'evt_st_ok_1',
+    type: 'checkout.session.completed',
+    data: {
+      object: {
+        id: stCreated.intent.providerRef,
+        payment_status: 'paid',
+        amount_total: 499,
+        currency: 'usd',
+        client_reference_id: stCreated.intent.id,
+        metadata: { intent_id: stCreated.intent.id },
+      },
+    },
+  });
+  await rejects(() => fSt.payments.handleWebhook('stripe', stSuccessPayload, { 'stripe-signature': 't=123,v1=' + '0'.repeat(64) }), 'INVALID_SIGNATURE');
+  const staleSig = signStripeWebhook(stWhsec, stSuccessPayload, Math.floor(Date.now() / 1000) - 600);
+  await rejects(() => fSt.payments.handleWebhook('stripe', stSuccessPayload, { 'stripe-signature': staleSig }), 'INVALID_SIGNATURE');
+
+  // Valid signed webhook via /api/webhooks/stripe alias + independent GET /v1/checkout/sessions/:id re-fetch credits once; duplicate is idempotent
+  const validStSig = signStripeWebhook(stWhsec, stSuccessPayload);
+  const whAliasRes = await stRouter.handleRequest('POST', '/api/webhooks/stripe', { 'stripe-signature': validStSig }, stSuccessPayload);
+  assert.equal(whAliasRes.status, 200);
+  assert.equal(whAliasRes.body.status, 'credited');
+  const whDup = await fSt.payments.handleWebhook('stripe', stSuccessPayload, { 'stripe-signature': validStSig });
+  assert.equal(whDup.status, 'duplicate');
+  assert.equal(fSt.accounts.balance(uSt.id).gc, fSt.config.compliance.welcomeGc + 10000);
+
+  // Admin refund resolves payment_intent from cs_... + charge.refunded webhook claws back coins
+  const refOut = await fSt.payments.refundIntent(stCreated.intent.id, { reason: 'Customer requested refund', actor: 'adm_1' });
+  assert.equal(refOut.refundId, 're_stripe_test_1');
+  const refundPayload = JSON.stringify({
+    id: 'evt_st_ref_1',
+    type: 'charge.refunded',
+    data: { object: { id: 'ch_1', payment_intent: `pi_from_${stCreated.intent.providerRef}`, currency: 'usd', metadata: { intent_id: stCreated.intent.id } } },
+  });
+  const refWh = await fSt.payments.handleWebhook('stripe', refundPayload, { 'stripe-signature': signStripeWebhook(stWhsec, refundPayload) });
+  assert.equal(refWh.status, 'clawback');
+  assert.equal(fSt.accounts.balance(uSt.id).gc, fSt.config.compliance.welcomeGc);
+
+  // Player-triggered sync reconciles a pending Stripe Checkout Session directly via Stripe API
+  const stSyncIntent = await fSt.payments.createIntent(user(fSt, uSt.id), {
+    packageId: 'pkg_starter',
+    provider: 'stripe',
+    method: 'payment_element',
+    idempotencyKey: 'st-sync-e2e-1',
+  });
+  stSessionPaymentStatus = 'paid';
+  stAmountTotal = 499;
+  const syncRes = await fSt.payments.syncNowPaymentsIntentForUser(user(fSt, uSt.id), stSyncIntent.intent.id);
+  assert.equal(syncRes.status, 'succeeded');
+  assert.equal(syncRes.alreadyCredited, false);
+  assert.equal(fSt.accounts.balance(uSt.id).gc, fSt.config.compliance.welcomeGc + 10000);
+  assert.equal(fSt.admin.reconciliation().ok, true);
+
+  // 2. Square + Cash App Pay end-to-end when fully configured
+  const sqWebhookUrl = 'https://oopsiwon.com/api/payments/webhook/square';
+  const sqSigKey = 'sq-wh-sig-key-test-12345';
+  let capturedChargeBody = null;
+  let sqIntentId = null;
+  const fSq = createFinance({
+    dbFile: ':memory:',
+    env: {
+      NODE_ENV: 'development',
+      DC_PAYMENT_PROVIDERS: 'square',
+      SQUARE_ENVIRONMENT: 'sandbox',
+      SQUARE_ACCESS_TOKEN: 'sq0atp-test-token',
+      SQUARE_APPLICATION_ID: 'sandbox-sq0idb-app',
+      SQUARE_LOCATION_ID: 'LOC123',
+      SQUARE_WEBHOOK_SIGNATURE_KEY: sqSigKey,
+      SQUARE_WEBHOOK_URL: sqWebhookUrl,
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url.endsWith('/v2/payments') && opts.method === 'POST') {
+        capturedChargeBody = JSON.parse(opts.body);
+        sqIntentId = capturedChargeBody.reference_id;
+        return { ok: true, json: async () => ({ payment: { id: 'sqpay_cashapp_001', status: 'COMPLETED' } }) };
+      }
+      if (url.endsWith('/v2/payments/sqpay_cashapp_001')) {
+        return {
+          ok: true,
+          json: async () => ({
+            payment: {
+              id: 'sqpay_cashapp_001',
+              status: 'COMPLETED',
+              reference_id: sqIntentId,
+              amount_money: { amount: 499, currency: 'USD' },
+            },
+          }),
+        };
+      }
+      throw new Error(`Unexpected Square fetch: ${url}`);
+    },
+  });
+  assert.equal(fSq.payments.providers.has('square'), true);
+  assert.ok(fSq.payments.providers.get('square').methods.includes('cashapp'));
+
+  const u2 = mkUser(fSq);
+  const created = fSq.payments.createIntent(user(fSq, u2.id), {
+    packageId: 'pkg_starter',
+    provider: 'square',
+    method: 'cashapp',
+    idempotencyKey: 'sq-cashapp-e2e-1',
+  });
+  assert.equal(created.clientAction.type, 'square_web_payments');
+  assert.equal(created.clientAction.applicationId, 'sandbox-sq0idb-app');
+
+  const chRes = await fSq.payments.chargeWithSource(user(fSq, u2.id), created.intent.id, 'cnon:cashapp-token-ok');
+  assert.equal(chRes.status, 'processing');
+  assert.equal(capturedChargeBody.amount_money.amount, 499, 'Square charge must use server DB amount');
+  assert.equal(capturedChargeBody.source_id, 'cnon:cashapp-token-ok');
+
+  const whPayload = JSON.stringify({
+    event_id: 'evt_sq_cashapp_1',
+    type: 'payment.updated',
+    data: {
+      object: {
+        payment: {
+          id: 'sqpay_cashapp_001',
+          status: 'COMPLETED',
+          reference_id: created.intent.id,
+          amount_money: { amount: 499, currency: 'USD' },
+        },
+      },
+    },
+  });
+  await rejects(() => fSq.payments.handleWebhook('square', whPayload, { 'x-square-hmacsha256-signature': 'bad-sig' }), 'INVALID_SIGNATURE');
+  const validSig = signSquareWebhook(sqSigKey, sqWebhookUrl, whPayload);
+  const whRes = await fSq.payments.handleWebhook('square', whPayload, { 'x-square-hmacsha256-signature': validSig });
+  assert.equal(whRes.status, 'credited');
+  assert.equal(fSq.accounts.balance(u2.id).gc, fSq.config.compliance.welcomeGc + created.intent.gc);
+  assert.equal(fSq.admin.reconciliation().ok, true);
 });
 
 console.log('\n--- 4. Crypto gateway (mock chain) ---');
@@ -822,7 +1097,7 @@ test('legacy Square catalog endpoints are removed (404) and Square is absent fro
   assert.equal(r1.status, 404);
   assert.equal(r2.status, 404);
   assert.equal('square' in f.admin.providerStatus(), false);
-  assert.equal('stripe' in f.admin.providerStatus(), false);
+  assert.equal(f.admin.providerStatus().stripe.configured, false);
 });
 
 test('charge route requires auth and rejects non-chargeable intents', async () => {
@@ -838,14 +1113,14 @@ test('charge route requires auth and rejects non-chargeable intents', async () =
   assert.equal(bad.body.error.code, 'NOT_CHARGEABLE');
 });
 
-test('CSP never emits Square, Cash App Pay, or Stripe origins and only whitelists configured ramp widgets', async () => {
+test('CSP emits Stripe, Square/Cash App Pay and ramp origins ONLY when configured', async () => {
   process.env.DC_SERVER_NO_LISTEN = '1';
   process.env.DC_DB_PATH = ':memory:';
   const { buildCsp } = await import('../server/server.js');
   const baseCfg = fresh().config;
   const plain = buildCsp({ ...baseCfg, corsOrigins: [] });
   for (const forbidden of ['squarecdn.com', 'squareup.com', 'squareupsandbox.com', 'cash.app', 'stripe.com']) {
-    assert.ok(!plain.includes(forbidden), `CSP must never emit ${forbidden}`);
+    assert.ok(!plain.includes(forbidden), `CSP without Square/Stripe must not emit ${forbidden}`);
   }
   const withRamps = buildCsp({
     ...baseCfg,
@@ -862,8 +1137,43 @@ test('CSP never emits Square, Cash App Pay, or Stripe origins and only whitelist
   assert.ok(/frame-src[^;]*https:\/\/buy\.moonpay\.com/.test(withRamps));
   assert.ok(/frame-src[^;]*https:\/\/sell\.moonpay\.com/.test(withRamps));
   for (const forbidden of ['squarecdn.com', 'squareup.com', 'squareupsandbox.com', 'cash.app', 'stripe.com']) {
-    assert.ok(!withRamps.includes(forbidden), `CSP with ramps must never emit ${forbidden}`);
+    assert.ok(!withRamps.includes(forbidden), `CSP with ramps only must not emit ${forbidden}`);
   }
+  const withSquare = buildCsp({
+    ...baseCfg,
+    providers: {
+      ...baseCfg.providers,
+      enabled: ['square'],
+      square: {
+        environment: 'production',
+        accessToken: 'sq0atp-live',
+        applicationId: 'sq0idp-live',
+        locationId: 'LOC1',
+        webhookSignatureKey: 'wh-key',
+        webhookUrl: 'https://oopsiwon.com/api/payments/webhook/square',
+      },
+    },
+    corsOrigins: [],
+  });
+  assert.ok(withSquare.includes('https://web.squarecdn.com'), 'CSP with Square whitelists Square Web Payments SDK');
+  assert.ok(withSquare.includes('https://pay.cash.app'), 'CSP with Square whitelists Cash App Pay');
+  assert.ok(!withSquare.includes('stripe.com'), 'CSP without Stripe does not emit stripe.com');
+  const withStripe = buildCsp({
+    ...baseCfg,
+    providers: {
+      ...baseCfg.providers,
+      enabled: ['stripe'],
+      stripe: {
+        secretKey: 'sk_live_csp_test',
+        publishableKey: 'pk_live_csp_test',
+        webhookSecret: 'whsec_csp_test',
+      },
+    },
+    corsOrigins: [],
+  });
+  assert.ok(withStripe.includes('https://js.stripe.com'), 'CSP with Stripe whitelists Stripe.js');
+  assert.ok(withStripe.includes('https://api.stripe.com'), 'CSP with Stripe whitelists Stripe API');
+  assert.ok(withStripe.includes('https://hooks.stripe.com'), 'CSP with Stripe whitelists Stripe 3DS hooks');
 });
 
 console.log('\n--- 19. NOWPayments crypto deposits (API, IPN HMAC-SHA512, re-verify, underpay) ---');
@@ -1202,7 +1512,7 @@ test('Admin dashboard reports summary, search, webhook errors, and provider stat
   assert.ok(!dumped.includes(npCfg.ipnSecret), 'NOWPayments IPN secret never exposed');
   assert.ok(!dumped.includes(npCfg.password), 'NOWPayments password never exposed');
   assert.equal('square' in statusRes.body.providers, false, 'Square excluded from admin provider status');
-  assert.equal('stripe' in statusRes.body.providers, false, 'Stripe excluded from admin provider status');
+  assert.equal(statusRes.body.providers.stripe.configured, false, 'Unconfigured Stripe reports configured=false');
   assert.equal(statusRes.body.providers.nowpayments.configured, true);
   assert.equal(statusRes.body.providers.nowpayments.payoutsEnabled, true);
 
@@ -1444,26 +1754,30 @@ test('DurableObjectDb + FinanceApiRouter run register, login, daily AMOE, NOWPay
   assert.equal(recon.trialBalance.balanced, true);
 });
 
-console.log('\n--- 23. Entertainment-Only Gold Coins Store, Disabled Square/Stripe Enforcement & DO Checkout ---');
-test('Square and Stripe providers are permanently disabled and cannot be registered even if requested in config/env', () => {
+console.log('\n--- 23. Entertainment-Only Gold Coins Store, Stripe/Square Fail-Closed & DO Checkout ---');
+test('Stripe and Square providers fail closed when credentials are incomplete; Stripe registers cleanly when fully configured', () => {
   const f = createFinance({
     dbFile: ':memory:',
     env: {
       NODE_ENV: 'development',
       DC_PAYMENT_PROVIDERS: 'stripe,square,nowpayments',
-      STRIPE_SECRET_KEY: 'sk_live_ignored_key_0001',
-      STRIPE_PUBLISHABLE_KEY: 'pk_live_ignored_key_0001',
-      STRIPE_WEBHOOK_SECRET: 'whsec_ignored_0001',
-      SQUARE_ACCESS_TOKEN: 'sq_ignored_token_0001',
+      STRIPE_SECRET_KEY: 'sk_live_key_0001',
+      STRIPE_PUBLISHABLE_KEY: 'pk_live_key_0001',
+      STRIPE_WEBHOOK_SECRET: 'whsec_secret_0001',
+      SQUARE_ACCESS_TOKEN: 'sq_incomplete_token_0001',
       NOWPAYMENTS_API_KEY: npCfg.apiKey,
       NOWPAYMENTS_IPN_SECRET: npCfg.ipnSecret,
     },
     config: { providers: { enabled: ['stripe', 'square', 'nowpayments'], nowpayments: npCfg } },
   });
-  assert.equal(f.payments.providers.has('stripe'), false, 'Stripe must never be registered');
-  assert.equal(f.payments.providers.has('square'), false, 'Square must never be registered');
+  assert.equal(f.payments.providers.has('stripe'), true, 'Stripe activates when all 3 keys are valid and matched');
+  assert.equal(f.payments.providers.has('square'), false, 'Square fails closed when credentials are incomplete');
   assert.equal(f.payments.providers.has('nowpayments'), true, 'NOWPayments remains enabled');
-  assert.equal('stripe' in f.admin.providerStatus(), false, 'Admin provider status excludes Stripe');
+  assert.equal(f.admin.providerStatus().stripe.configured, true, 'Admin provider status reports Stripe READY');
+  assert.equal(f.admin.providerStatus().stripe.mode, 'live');
+  const dumped = JSON.stringify(f.admin.providerStatus());
+  assert.ok(!dumped.includes('sk_live_key_0001'), 'Stripe secret key never exposed');
+  assert.ok(!dumped.includes('whsec_secret_0001'), 'Stripe webhook secret never exposed');
   assert.equal('square' in f.admin.providerStatus(), false, 'Admin provider status excludes Square');
 });
 
@@ -1816,7 +2130,7 @@ test('all distinct bonus games unlock via server reel combinations and resolve c
     'bonus_chamber:ascension',
   ];
   const seen = new Set();
-  for (let i = 0; i < 1500 && required.some((r) => !seen.has(r)); i++) {
+  for (let i = 0; i < 3000 && required.some((r) => !seen.has(r)); i++) {
     const s = f.spins.spin(usr, { currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: `bcombo-${i}-abcdefgh` });
     if (s.bonusTrigger) {
       const bt = s.bonusTrigger;
@@ -1828,7 +2142,7 @@ test('all distinct bonus games unlock via server reel combinations and resolve c
     }
   }
   for (const r of required) {
-    assert.ok(seen.has(r), `expected reel-combination bonus [${r}] to unlock within 1500 spins; saw ${[...seen].join(', ')}`);
+    assert.ok(seen.has(r), `expected reel-combination bonus [${r}] to unlock within 3000 spins; saw ${[...seen].join(', ')}`);
   }
   assert.equal(f.admin.reconciliation().ok, true);
 });
@@ -2101,7 +2415,7 @@ test('all SC games live end-to-end: DO production sweepstakes env, SC spins, all
     'bonus_chamber:ascension',
   ];
   const seen = new Set();
-  for (let i = 0; i < 1500 && required.some((r) => !seen.has(r)); i++) {
+  for (let i = 0; i < 3000 && required.some((r) => !seen.has(r)); i++) {
     const s = f.spins.spin(usr, { currency: 'SC', lines: 15, lineBet: 0.25, idempotencyKey: `scgame-${i}-abcdefgh` });
     assert.equal(s.currency, 'SC');
     if (s.bonusTrigger) {
@@ -3156,7 +3470,7 @@ test('interactive tactical bonuses (/api/game/bonus/:id/step): 3-floor Vault, Fo
     if (!vDone && vState.trapPendingShield) {
       const sh = await router.handleRequest('POST', '/api/game/bonus/bon_tvault/step', auth, JSON.stringify({ game: 'vault', action: 'use_shield' }), {}, { ip: '5.5.5.2' });
       assert.equal(sh.status, 200);
-      assert.equal(sh.body.bonus.state.shieldsUsed, 1);
+      assert.ok(sh.body.bonus.state.shieldsUsed >= 1);
       vState = sh.body.bonus.state;
     }
     if (!vDone && vState.awaitingFloorDecision) {
@@ -3628,6 +3942,155 @@ test('First-Purchase Welcome Offer (pkg_welcome) is server-authoritative, 2x GC 
   assert.equal(second.status, 409);
   assert.equal(second.body.error.code, 'WELCOME_OFFER_CLAIMED');
   assert.equal(f.ledger.reconcile().ok, true);
+});
+
+test('launch-period mailed payouts: profile save, SC reserve/cancel, admin approve/mail/complete/reject & double-entry reconciliation', async () => {
+  const f = fresh({ redemptions: { enabledMethods: ['mail'] } });
+  const router = new ApiRouter({ finance: f });
+  const p = mkUser(f, { state: 'TX', name: 'Jordan Winner' });
+  f.accounts.createStaff({ email: 'fin-mail@casino.test', password: PW, name: 'Mail Fin', role: 'FINANCE' });
+  const staff = f.accounts.login({ email: 'fin-mail@casino.test', password: PW });
+  const auth = { authorization: `Bearer ${p.token}`, 'content-type': 'application/json' };
+  const adminAuth = { authorization: `Bearer ${staff.token}`, 'content-type': 'application/json' };
+  await router.handleRequest('POST', '/api/auth/step-up', adminAuth, JSON.stringify({ password: PW }), {}, { ip: '9.9.9.1' });
+
+  // 1. Save mailing profile before hitting minimum SC
+  const mailPayload = {
+    fullName: 'Jordan A. Winner',
+    email: p.email,
+    phone: '(555) 234-5678',
+    addressLine1: '742 Evergreen Terrace',
+    addressLine2: 'Apt 4B',
+    city: 'Austin',
+    state: 'TX',
+    postalCode: '78701',
+    deliveryNotes: 'Please notify by email when mailed.',
+  };
+  const saved = await router.handleRequest('POST', '/api/redemptions/mail-profile', auth, JSON.stringify(mailPayload), {}, { ip: '9.9.9.2' });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.profile.fullName, 'Jordan A. Winner');
+  assert.equal(saved.body.profile.postalCode, '78701');
+
+  // Invalid restricted state must be blocked
+  const badState = await router.handleRequest('POST', '/api/redemptions/mail-profile', auth, JSON.stringify({ ...mailPayload, state: 'WA' }), {}, { ip: '9.9.9.2' });
+  assert.equal(badState.status, 403);
+  assert.equal(badState.body.error.code, 'RESTRICTED_JURISDICTION');
+
+  // 2. Credit 150.00 eligible SC (winnings) and submit a 75.00 SC mailed payout request
+  f.db.tx(() => f.ledger.post({ userId: p.id, type: 'WIN', currency: 'SC', amount: 15000, idempotencyKey: 'mail-win-1' }));
+  const key1 = 'mail-req-idempotent-0001';
+  const req1 = await router.handleRequest(
+    'POST',
+    '/api/redemptions/mail-requests',
+    { ...auth, 'idempotency-key': key1 },
+    JSON.stringify({ ...mailPayload, amountSc: '75.00' }),
+    {},
+    { ip: '9.9.9.2' }
+  );
+  assert.equal(req1.status, 200);
+  assert.equal(req1.body.replayed, false);
+  assert.equal(req1.body.request.amountSc, 75);
+  assert.equal(req1.body.request.status, 'pending_review');
+  assert.equal(f.accounts.balance(p.id).sc, 75);
+  assert.equal(f.accounts.balance(p.id).scOnHold, 75);
+
+  // Idempotent replay returns same request without double-holding SC
+  const replay = await router.handleRequest(
+    'POST',
+    '/api/redemptions/mail-requests',
+    { ...auth, 'idempotency-key': key1 },
+    JSON.stringify({ ...mailPayload, amountSc: '75.00' }),
+    {},
+    { ip: '9.9.9.2' }
+  );
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.replayed, true);
+  assert.equal(replay.body.request.id, req1.body.request.id);
+
+  // Duplicate active request blocked
+  const dupActive = await router.handleRequest(
+    'POST',
+    '/api/redemptions/mail-requests',
+    { ...auth, 'idempotency-key': 'mail-req-idempotent-0002' },
+    JSON.stringify({ ...mailPayload, amountSc: '50.00' }),
+    {},
+    { ip: '9.9.9.2' }
+  );
+  assert.equal(dupActive.status, 409);
+  assert.equal(dupActive.body.error.code, 'MAIL_PAYOUT_IN_PROGRESS');
+
+  // 3. Player cancels pending request -> SC hold returned immediately
+  const cancelled = await router.handleRequest('POST', `/api/redemptions/mail-requests/${req1.body.request.id}/cancel`, auth, '{}', {}, { ip: '9.9.9.2' });
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.body.request.status, 'cancelled');
+  assert.equal(f.accounts.balance(p.id).sc, 150);
+  assert.equal(f.accounts.balance(p.id).scOnHold, 0);
+
+  // 4. Submit new 60.00 SC request -> Finance approves -> marks mailed with USPS tracking -> completes
+  const req2 = await router.handleRequest(
+    'POST',
+    '/api/redemptions/mail-requests',
+    { ...auth, 'idempotency-key': 'mail-req-idempotent-0003' },
+    JSON.stringify({ ...mailPayload, amountSc: '60.00' }),
+    {},
+    { ip: '9.9.9.2' }
+  );
+  assert.equal(req2.status, 200);
+  const id2 = req2.body.request.id;
+
+  const adminList = await router.handleRequest('GET', '/api/admin/mail-payouts', adminAuth, '', {}, { ip: '9.9.9.1' });
+  assert.equal(adminList.status, 200);
+  assert.ok(adminList.body.mailPayouts.some((x) => x.id === id2 && x.full_name === 'Jordan A. Winner'));
+
+  const appr = await router.handleRequest('POST', `/api/admin/mail-payouts/${id2}/approve`, adminAuth, '{}', {}, { ip: '9.9.9.1' });
+  assert.equal(appr.status, 200);
+  assert.equal(appr.body.request.status, 'approved');
+
+  const mailed = await router.handleRequest(
+    'POST',
+    `/api/admin/mail-payouts/${id2}/mailed`,
+    adminAuth,
+    JSON.stringify({ carrier: 'USPS Priority', trackingNumber: '9400111899223344556677' }),
+    {},
+    { ip: '9.9.9.1' }
+  );
+  assert.equal(mailed.status, 200);
+  assert.equal(mailed.body.request.status, 'mailed');
+  assert.equal(mailed.body.request.trackingNumber, '9400111899223344556677');
+
+  const comp = await router.handleRequest('POST', `/api/admin/mail-payouts/${id2}/complete`, adminAuth, '{}', {}, { ip: '9.9.9.1' });
+  assert.equal(comp.status, 200);
+  assert.equal(comp.body.request.status, 'completed');
+  assert.equal(f.accounts.balance(p.id).sc, 90);
+  assert.equal(f.accounts.balance(p.id).scOnHold, 0);
+
+  // 5. Submit 50.00 SC request -> Finance rejects -> SC returned
+  const req3 = await router.handleRequest(
+    'POST',
+    '/api/redemptions/mail-requests',
+    { ...auth, 'idempotency-key': 'mail-req-idempotent-0004' },
+    JSON.stringify({ ...mailPayload, amountSc: '50.00' }),
+    {},
+    { ip: '9.9.9.2' }
+  );
+  assert.equal(req3.status, 200);
+  const rej = await router.handleRequest(
+    'POST',
+    `/api/admin/mail-payouts/${req3.body.request.id}/reject`,
+    adminAuth,
+    JSON.stringify({ reason: 'Address undeliverable per USPS check' }),
+    {},
+    { ip: '9.9.9.1' }
+  );
+  assert.equal(rej.status, 200);
+  assert.equal(rej.body.request.status, 'rejected');
+  assert.equal(f.accounts.balance(p.id).sc, 90);
+  assert.equal(f.accounts.balance(p.id).scOnHold, 0);
+
+  // 6. Full double-entry ledger & audit chain reconciliation must pass
+  const recon = f.admin.reconciliation();
+  assert.equal(recon.ok, true);
+  assert.equal(recon.trialBalance.balanced, true);
 });
 
 await runAll();

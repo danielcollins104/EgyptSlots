@@ -17,7 +17,7 @@
 import { MUSIC_TRACKS, MIX_BUS_GAINS } from './audioManifest.js';
 import { ambientMusicEngine } from './ambientMusicEngine.js';
 
-const SPECIAL_MODES = new Set(['bonus', 'free_spins', 'jackpot']);
+const SPECIAL_MODES = new Set(['bonus', 'bonus_celestial', 'free_spins', 'jackpot']);
 
 export class MusicManager {
   constructor({ volumeController, assetLoader }) {
@@ -134,11 +134,14 @@ export class MusicManager {
       }
     } catch (_) {}
 
-    // Sync special Web Audio bus
+    // Sync special Web Audio bus (including mono accessibility downmix)
     if (this.specialBusGain && this.ctx) {
       const now = this.ctx.currentTime || 0;
       const target = this._getSpecialTargetGain();
       try {
+        this.specialBusGain.channelCount = state.monoMix ? 1 : 2;
+        this.specialBusGain.channelCountMode = state.monoMix ? 'explicit' : 'max';
+        this.specialBusGain.channelInterpretation = 'speakers';
         if (typeof this.specialBusGain.gain.setTargetAtTime === 'function') {
           this.specialBusGain.gain.setTargetAtTime(target, now, 0.06);
         } else {
@@ -262,8 +265,18 @@ export class MusicManager {
         src.loop = true;
 
         const gain = this.ctx.createGain();
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.linearRampToValueAtTime(1.0, now + Math.max(0.08, fadeSec));
+        const dur = Math.max(0.08, fadeSec);
+        if (typeof gain.gain.setValueCurveAtTime === 'function') {
+          // Equal-power sine fade-in curve avoids perceived volume dip during crossfades
+          const curve = new Float32Array(17);
+          for (let i = 0; i < curve.length; i++) {
+            curve[i] = Math.max(0.0001, Math.sin((i / (curve.length - 1)) * Math.PI * 0.5));
+          }
+          gain.gain.setValueCurveAtTime(curve, now, dur);
+        } else {
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(1.0, now + dur);
+        }
 
         src.connect(gain);
         gain.connect(this.specialBusGain);

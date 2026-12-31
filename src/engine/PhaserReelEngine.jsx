@@ -822,7 +822,10 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
 
   useImperativeHandle(ref, () => ({
     instantStop: () => {
-      engineRef.current?.instantStop?.();
+      return Boolean(engineRef.current?.instantStop?.());
+    },
+    isSpinning: () => {
+      return Boolean(engineRef.current?.isSpinning?.());
     },
     startSpin: (targetGrid, targetExpanded, isTurbo = false, spinMeta = null) => {
       engineRef.current?.startSpin?.(targetGrid, targetExpanded, isTurbo, spinMeta);
@@ -1564,6 +1567,13 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       const plannedRare = plannedRareCellsByCol[reel.colIndex];
       const hasSpecialSlam = reel.hasSpecialSlam;
       const hasSpecial = reel.hasSpecial;
+      const hasHighSymbol =
+        !hasSpecial &&
+        !hasSpecialSlam &&
+        Array.isArray(reel.targetSymbols) &&
+        reel.targetSymbols.some(
+          (s) => s && (s.isWild || s.tier === 'high' || s.id === 'pharaoh' || s.id === 'cleopatra' || s.id === 'scarab')
+        );
 
       if (hasSpecialSlam) {
         const hitOrder = illuminatedTiles.length + 1;
@@ -1577,7 +1587,12 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
         audioManager.spin.onReelStopped(reel.colIndex, { hasSpecial: true, hasSpecialSlam: true, hitOrder });
       } else {
         tactileImpact.onReelStop(reel.colIndex, hasSpecial, { isTurbo: reel.isTurbo });
-        audioManager.spin.onReelStopped(reel.colIndex, { hasSpecial, hasSpecialSlam: false, hitOrder: 1 });
+        audioManager.spin.onReelStopped(reel.colIndex, {
+          hasSpecial,
+          hasSpecialSlam: false,
+          hasHighSymbol,
+          hitOrder: 1,
+        });
       }
       experienceEventManager.emit('exp:reel_stop', {
         col: reel.colIndex,
@@ -1793,7 +1808,9 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       if (reels.every((r) => r.state === 'IDLE')) {
         clearActiveAnticipation();
         activeAnticipation.currentBreathScale = 1.0;
-        audioManager.spin.onAllReelsStopped();
+        try {
+          audioManager.spin.onAllReelsStopped();
+        } catch {}
         if (callbacksRef.current.onSpinComplete) {
           callbacksRef.current.onSpinComplete();
         }
@@ -1932,7 +1949,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     // Instant Slam Stop: immediately stops all spinning reels with zero delay
     const instantStop = () => {
       const isAnySpinning = reels.some((r) => r.state !== 'IDLE');
-      if (!isAnySpinning) return;
+      if (!isAnySpinning) return false;
       anticipationDirector.onSlamStop();
       soundEngine.stopAnticipationRiser({ resolve: 'abort' });
       ambientMusicEngine.clearSuspense?.();
@@ -1977,6 +1994,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
       if (callbacksRef.current.onSpinComplete) {
         callbacksRef.current.onSpinComplete();
       }
+      return true;
     };
 
     // =========================================================================
@@ -3050,7 +3068,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
                     y: r * ROW_H + ROW_H / 2,
                   }))
                 : allPts.slice(0, activeWin.matchCount);
-            const activeLineColor = visualFeedbackEngine.getPaylineColor(activeWin.line.color, activeWinIdx);
+            const activeLineColor = visualFeedbackEngine.getPaylineColor(activeWin.line.color, winIdx);
 
             // Subtle dashed path for the full 5-reel payline template
             if (activeWin.matchCount < COLS) {
@@ -3159,6 +3177,7 @@ const PhaserReelEngine = memo(forwardRef(function PhaserReelEngine({
     engineRef.current = {
       startSpin,
       instantStop,
+      isSpinning: () => reels.some((r) => r.state !== 'IDLE'),
       markDirty,
       triggerTileCascade,
       fastForwardCascade,

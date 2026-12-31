@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import PsdGoldNumber from './PsdGoldNumber';
+import GuardianMotionVideo from './GuardianMotionVideo';
 import { CASINO_BRAND, THEME_COPY } from '../config/slotConfig';
 import { soundEngine } from '../audio/soundEngine';
 import { audioManager } from '../audio/AudioManager';
@@ -431,27 +432,32 @@ export default function BigWinPopup({
   const [surgeCount, setSurgeCount] = useState(0);
   const [screenFlash, setScreenFlash] = useState(false);
   const [shareFeedback, setShareFeedback] = useState('');
+  const [unisonSyncEpoch, setUnisonSyncEpoch] = useState(1);
   const animFrameRef = useRef(null);
   const leftWingRef = useRef(null);
   const rightWingRef = useRef(null);
 
   useEffect(() => {
     if (!winCoins || winCoins <= 0) return;
+    setUnisonSyncEpoch((ep) => ep + 1);
     const preset = activeStage === 'ultra' ? 'climax' : 'bigWin';
     const timer = setTimeout(() => {
       guardianAcrobatics.playDualCombo(leftWingRef.current, rightWingRef.current, preset, {
         intensity: activeStage === 'ultra' ? 1.1 : 0.95,
-        staggerMs: 90,
+        staggerMs: 0,
       });
     }, 120);
     return () => clearTimeout(timer);
   }, [winCoins, activeStage]);
 
+  const isConfirmedJackpot = Boolean(jackpotWin && jackpotWin.tierId);
   const safeBet = betAmount > 0 ? betAmount : 1;
   const finalRatio = winCoins / safeBet;
   const finalMultiplier = Math.max(1, Math.round(finalRatio));
 
-  const targetTier = finalRatio >= 60 ? 'ultra' : finalRatio >= 30 ? 'mega' : 'big';
+  const targetTier = isConfirmedJackpot
+    ? (jackpotWin.tierId === 'grand' || jackpotWin.tierId === 'major' ? 'ultra' : jackpotWin.tierId === 'minor' ? 'mega' : 'big')
+    : (finalRatio >= 60 ? 'ultra' : finalRatio >= 30 ? 'mega' : 'big');
 
   const triggerStageFlash = useCallback(() => {
     setScreenFlash(true);
@@ -468,9 +474,9 @@ export default function BigWinPopup({
       setActiveStage(targetTier);
       setIsRollComplete(true);
       triggerStageFlash();
-      soundEngine.playButtonClick(760);
+      audioManager.playUiClick();
     } else {
-      soundEngine.playButtonClick(640);
+      audioManager.playUiClick();
       onClose?.();
     }
   }, [isRollComplete, currencyMode, winCoins, targetTier, triggerStageFlash, onClose]);
@@ -483,11 +489,15 @@ export default function BigWinPopup({
     triggerStageFlash();
 
     try {
-      soundEngine.playWinCelebration(targetTier);
+      // Outcome celebration fanfare is already fired once by AudioManager.rewards.playOutcome()
+      // on spin completion; layer only a warm luxury gold sparkle on popup reveal.
       audioManager.rewards.playGoldSparkle();
     } catch (_) {}
 
-    const duration = targetTier === 'ultra' ? 3800 : targetTier === 'mega' ? 3000 : 2100;
+    const tierDuration = isConfirmedJackpot && Number.isFinite(jackpotWin?.celebrationDurationMs)
+      ? Math.max(2200, Math.min(7000, jackpotWin.celebrationDurationMs))
+      : (targetTier === 'ultra' ? 3800 : targetTier === 'mega' ? 3000 : 2100);
+    const duration = tierDuration;
     const start = performance.now();
     let lastRenderedVal = -1;
     let lastTickTime = 0;
@@ -549,7 +559,7 @@ export default function BigWinPopup({
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     };
-  }, [winCoins, currencyMode, targetTier, safeBet, triggerStageFlash]);
+  }, [winCoins, currencyMode, targetTier, safeBet, triggerStageFlash, isConfirmedJackpot, jackpotWin?.celebrationDurationMs]);
 
   if (!winCoins || winCoins <= 0) return null;
 
@@ -561,7 +571,6 @@ export default function BigWinPopup({
       ? CASINO_BRAND.megaWinNeonImage || '/assets/neon/mega_win_royal_gold.webp'
       : '/assets/symbols/high/high_scarab_no_frame.png';
 
-  const isConfirmedJackpot = Boolean(jackpotWin && jackpotWin.tierId);
   const stageMeta = isConfirmedJackpot
     ? {
         ribbon: `👑 VERIFIED ${String(jackpotWin.tierLabel || jackpotWin.tierName || 'ROYAL').toUpperCase()} JACKPOT 👑`,
@@ -634,42 +643,78 @@ export default function BigWinPopup({
           handleFastForwardOrClose();
         }}
       >
-        {/* Flanking Apex Overcharged Guardians (Lord Anubis Left, Queen Bastet Right) */}
+        {/* Flanking Synchronized Unison-Dancing Guardians (Lord Anubis Left, Queen Bastet Right) */}
         <div className="bigwin-guardians-flank" aria-hidden="true">
-          <div className="bigwin-guardian-wing guardian-left">
-            <img
-              ref={leftWingRef}
-              src="/assets/characters/anubis_apex_overcharged.webp"
-              alt=""
-              className="bigwin-guardian-statue"
-              draggable={false}
+          <div className="bigwin-guardian-wing guardian-left" ref={leftWingRef}>
+            <GuardianMotionVideo
+              guardian="anubis"
+              stage={4}
+              unisonMode={isConfirmedJackpot || activeStage === 'ultra' || activeStage === 'mega' ? 'badtimes' : 'street'}
+              syncEpoch={unisonSyncEpoch}
+              alt="Lord Anubis Unison Celebration Dance"
+              className="bigwin-guardian-video"
+              fallback={
+                <img
+                  src="/assets/characters/anubis_apex_overcharged.webp"
+                  alt=""
+                  className="bigwin-guardian-statue"
+                  draggable={false}
+                />
+              }
             />
           </div>
-          <div className="bigwin-guardian-wing guardian-right">
-            <img
-              ref={rightWingRef}
-              src="/assets/characters/bastet_apex_overcharged.webp"
-              alt=""
-              className="bigwin-guardian-statue"
-              draggable={false}
+          <div className="bigwin-guardian-wing guardian-right" ref={rightWingRef}>
+            <GuardianMotionVideo
+              guardian="bastet"
+              stage={4}
+              unisonMode={isConfirmedJackpot || activeStage === 'ultra' || activeStage === 'mega' ? 'badtimes' : 'street'}
+              syncEpoch={unisonSyncEpoch}
+              alt="Queen Bastet Unison Celebration Dance"
+              className="bigwin-guardian-video"
+              fallback={
+                <img
+                  src="/assets/characters/bastet_apex_overcharged.webp"
+                  alt=""
+                  className="bigwin-guardian-statue"
+                  draggable={false}
+                />
+              }
             />
           </div>
         </div>
 
-        {/* 3-Stage Escalation Progression Bar */}
-        <div className="bigwin-escalation-stepper" aria-hidden="true">
-          <span className={`esc-pill ${activeStage === 'big' || activeStage === 'mega' || activeStage === 'ultra' ? 'lit' : ''}`}>
-            I • BIG WIN
-          </span>
-          <span className="esc-arrow">▸</span>
-          <span className={`esc-pill ${activeStage === 'mega' || activeStage === 'ultra' ? 'lit mega-lit' : ''}`}>
-            II • MEGA WIN
-          </span>
-          <span className="esc-arrow">▸</span>
-          <span className={`esc-pill ${activeStage === 'ultra' ? 'lit ultra-lit' : ''}`}>
-            III • COLOSSAL ULTRA
-          </span>
-        </div>
+        {/* Escalation Progression Bar (4-Tier Jackpot Hierarchy vs. Standard 3-Stage Win) */}
+        {isConfirmedJackpot ? (
+          <div className="bigwin-escalation-stepper" aria-hidden="true">
+            {['mini', 'minor', 'major', 'grand'].map((tid, idx) => {
+              const wonIdx = ['mini', 'minor', 'major', 'grand'].indexOf(jackpotWin.tierId);
+              const isLit = idx <= wonIdx;
+              const isExact = tid === jackpotWin.tierId;
+              return (
+                <React.Fragment key={tid}>
+                  {idx > 0 && <span className="esc-arrow">▸</span>}
+                  <span className={`esc-pill ${isLit ? 'lit' : ''} ${isExact ? 'ultra-lit' : ''}`}>
+                    {tid.toUpperCase()}
+                  </span>
+                </React.Fragment>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="bigwin-escalation-stepper" aria-hidden="true">
+            <span className={`esc-pill ${activeStage === 'big' || activeStage === 'mega' || activeStage === 'ultra' ? 'lit' : ''}`}>
+              I • BIG WIN
+            </span>
+            <span className="esc-arrow">▸</span>
+            <span className={`esc-pill ${activeStage === 'mega' || activeStage === 'ultra' ? 'lit mega-lit' : ''}`}>
+              II • MEGA WIN
+            </span>
+            <span className="esc-arrow">▸</span>
+            <span className={`esc-pill ${activeStage === 'ultra' ? 'lit ultra-lit' : ''}`}>
+              III • COLOSSAL ULTRA
+            </span>
+          </div>
+        )}
 
         {/* Top Crown Ribbon */}
         <div className={`bigwin-casino-ribbon ribbon-${activeStage}`}>

@@ -2083,6 +2083,256 @@ console.log('\n--- Testing Causal Evidence-Based Anticipation Engine ---');
 }
 
 // ----------------------------------------------------------------------------
+// COHESIVE PHARAOH'S MOMENTUM & ETHICAL CONVERSION ORCHESTRATOR VERIFICATION
+// ----------------------------------------------------------------------------
+console.log('\n--- Testing Cohesive Pharaoh Momentum & Ethical Conversion Engine ---');
+{
+  const {
+    engagementOrchestrator,
+    computeMomentumState,
+    ENGAGEMENT_PHASES,
+    CONVERSION_POLICY,
+  } = await import('../src/experience/EngagementOrchestrator.js');
+
+  // 1. Free claimable rewards always outrank paid/upgrade prompts
+  const claimState = computeMomentumState({
+    canClaimDaily: true,
+    dailyReward: { gc: 2000, sc: 1 },
+    scAllowed: true,
+    currencyMode: 'SC',
+    sweepsCoins: 42,
+    sessionSpins: 12,
+  });
+  assert(
+    claimState.primaryGoal.kind === 'claim_daily' &&
+      claimState.primaryGoal.isClaimable === true &&
+      claimState.claimableTotal >= 1,
+    'Momentum Engine prioritizes free claimable Daily Bonus ahead of all promotional cues'
+  );
+
+  // 2. Zeigarnik Incomplete Relic Set (3/4) & Proximal Daily Decree (45/50) feed AnticipationDirector
+  const zeigarnikState = computeMomentumState({
+    sessionSpins: 15,
+    relicAlbumView: {
+      shards: 40,
+      forgeCost: 100,
+      sets: [{ id: 'duat', title: 'Duat Relics', ownedCount: 3, totalCount: 4, completed: false, masteryClaimed: false }],
+    },
+    missionsView: {
+      claimableCount: 0,
+      list: [{ id: 'spin_50', activeTitle: 'SPIN MASTER I', progress: 45, activeTarget: 50, complete: false, claimed: false, activeReward: { gc: 2000 } }],
+      royalPass: {
+        isPremium: false,
+        premiumCostGc: 15000,
+        passXp: 950,
+        nextTierXp: 1600,
+        currentTier: 3,
+        maxTier: 15,
+        tiers: [
+          { tier: 1, unlocked: true, premiumClaimed: false },
+          { tier: 2, unlocked: true, premiumClaimed: false },
+        ],
+      },
+    },
+    goldCoins: 20000,
+  });
+  assert(
+    zeigarnikState.anticipationMeta.relicsNearSet === true &&
+      zeigarnikState.anticipationMeta.missionNearComplete === true &&
+      zeigarnikState.primaryGoal.kind === 'relic_near_set' &&
+      zeigarnikState.conversionCue?.kind === 'royal_pass_value',
+    'Momentum Engine feeds relicsNearSet/missionNearComplete into AnticipationDirector and surfaces Royal Pass value cue'
+  );
+
+  // 3. Honest SC Cashout Bridge appears ONLY when scAllowed && SC mode near $50
+  const scBridgeOn = computeMomentumState({
+    currencyMode: 'SC',
+    scAllowed: true,
+    sweepsCoins: 42.5,
+    sessionSpins: 20,
+  });
+  const scBridgeBlocked = computeMomentumState({
+    currencyMode: 'SC',
+    scAllowed: false,
+    sweepsCoins: 42.5,
+    sessionSpins: 20,
+  });
+  assert(
+    scBridgeOn.conversionCue?.kind === 'cashout_bridge' &&
+      scBridgeBlocked.conversionCue?.kind !== 'cashout_bridge',
+    'SC Cashout Bridge cue activates near $50 SC only when SC mode is legally permitted'
+  );
+
+  // 4. Ethical Breather prompt triggers on 45+ min continuous play or voluntary spin goal
+  const breatherState = computeMomentumState({
+    sessionSpins: 50,
+    sessionElapsedSec: CONVERSION_POLICY.breatherSuggestionMinutes * 60,
+  });
+  assert(
+    breatherState.honestSession.suggestBreather === true,
+    'Ethical Breather check-in triggers after extended continuous play'
+  );
+
+  // 5. Anti-LDW accounting & Anti-Loss-Chasing / Anti-Nag Conversion Gate
+  engagementOrchestrator.reset();
+  const baseTime = 1_700_000_000_000;
+  // First 5 spins protect onboarding (no proactive popups)
+  for (let i = 0; i < 5; i++) {
+    engagementOrchestrator.recordSpinResolution({ winAmount: 200, betAmount: 100, nowMs: baseTime + i * 2000 });
+  }
+  assert(
+    engagementOrchestrator.canShowProactiveOffer('hot_streak', { nowMs: baseTime + 15000 }).blockReason ===
+      'onboarding_protected',
+    'Ethical Conversion Gate blocks proactive popups during first 5 onboarding spins'
+  );
+
+  // Partial return (LDW: win 30 on 100 bet) MUST reset winStreak and block loss-chasing popups
+  const ldwRes = engagementOrchestrator.recordSpinResolution({
+    winAmount: 30,
+    betAmount: 100,
+    nowMs: baseTime + 20000,
+  });
+  assert(
+    ldwRes.outcome.category === 'partial_return' &&
+      ldwRes.winStreak === 0 &&
+      engagementOrchestrator.canShowProactiveOffer('hot_streak', { nowMs: baseTime + 21000 }).blockReason ===
+        'anti_loss_chasing_guard',
+    'Anti-LDW classifier prevents partial returns from inflating win streaks or triggering paid popups'
+  );
+
+  // Net win after spin #6 allows proactive offer when not in high flow streak, then enforces 4-min cooldown & session cap
+  engagementOrchestrator.recordSpinResolution({ winAmount: 250, betAmount: 100, nowMs: baseTime + 25000 });
+  assert(
+    engagementOrchestrator.canShowProactiveOffer('hot_streak', { flowStreak: 4, nowMs: baseTime + 26000 })
+      .blockReason === 'flow_zone_protected',
+    'Ethical Conversion Gate protects active flow streaks (flowStreak >= 3) from interruption'
+  );
+  assert(
+    engagementOrchestrator.canShowProactiveOffer('hot_streak', { flowStreak: 1, nowMs: baseTime + 26000 }).allowed ===
+      true,
+    'Ethical Conversion Gate permits proactive offer at genuine positive momentum beat'
+  );
+  engagementOrchestrator.markProactiveOfferShown(baseTime + 26000);
+  assert(
+    engagementOrchestrator.canShowProactiveOffer('post_big_win', { nowMs: baseTime + 60000 }).blockReason ===
+      'cooldown_active',
+    'Ethical Conversion Gate enforces 4-minute anti-nag cooldown between proactive offers'
+  );
+  engagementOrchestrator.markProactiveOfferShown(baseTime + 300000);
+  assert(
+    engagementOrchestrator.canShowProactiveOffer('post_big_win', { nowMs: baseTime + 900000 }).blockReason ===
+      'session_cap_reached',
+    'Ethical Conversion Gate enforces max 2 proactive offers per session'
+  );
+  engagementOrchestrator.reset();
+
+  // 6. Cross-module wiring & honest LowBalanceOfferModal verification
+  const lowBalSrc = fs.readFileSync(path.join(rootDir, 'src/components/LowBalanceOfferModal.jsx'), 'utf8');
+  const expMgrSrc = fs.readFileSync(path.join(rootDir, 'src/experience/ExperienceEventManager.js'), 'utf8');
+  const appMomentumSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  const stripSrc = fs.readFileSync(path.join(rootDir, 'src/components/PharaohMomentumStrip.jsx'), 'utf8');
+  const missionsPanelSrc = fs.readFileSync(path.join(rootDir, 'src/components/MissionsPanel.jsx'), 'utf8');
+
+  assert(
+    !lowBalSrc.includes('Math.random()') && lowBalSrc.includes('grandPoolAmount') && lowBalSrc.includes('JACKPOT_TIERS'),
+    'LowBalanceOfferModal uses honest server-synced Grand Jackpot pool (zero fabricated client ticks)'
+  );
+  assert(
+    expMgrSrc.includes('tactileImpact') && expMgrSrc.includes('tactileImpact.onBonusTrigger'),
+    'ExperienceEventManager bridges slotEventBus events directly into native tactileImpactPlugin'
+  );
+  assert(
+    appMomentumSrc.includes('PharaohMomentumStrip') &&
+      appMomentumSrc.includes('engagementOrchestrator') &&
+      appMomentumSrc.includes('computeMomentumState') &&
+      appMomentumSrc.includes('relicsNearSet') &&
+      appMomentumSrc.includes('missionNearComplete') &&
+      stripSrc.includes('onCycleComfortProfile') &&
+      missionsPanelSrc.includes('initialTab'),
+    'App.jsx, PharaohMomentumStrip, and MissionsPanel unify all 13 engagement & conversion pillars'
+  );
+}
+
+// ----------------------------------------------------------------------------
+// 36. PROGRESSIVE GUARDIAN CHOREOGRAPHY, UNOBSTRUCTED VIEW & JACKPOT UNISON
+// ----------------------------------------------------------------------------
+console.log('\n--- 36. Testing Progressive Guardian Choreography & Unobstructed Fireball Cleanup ---');
+{
+  const {
+    GUARDIAN_SEQUENCES,
+    STAGE_PLAYLISTS,
+    UNISON_DANCE_MODES,
+    getStagePlaylist,
+    getUnisonSequence,
+  } = await import('../src/config/guardianChoreography.js');
+  const appChoreoSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  const motionVideoSrc = fs.readFileSync(path.join(rootDir, 'src/components/GuardianMotionVideo.jsx'), 'utf8');
+  const bigWinChoreoSrc = fs.readFileSync(path.join(rootDir, 'src/components/BigWinPopup.jsx'), 'utf8');
+
+  // 1. Legacy obstructing fireball/orb/static-eye overlays removed from full-size guardians
+  assert(
+    !appChoreoSrc.includes('guardian-power-orb') &&
+      !appChoreoSrc.includes('guardian-hand-flame') &&
+      !appChoreoSrc.includes('guardian-blue-aura') &&
+      !appChoreoSrc.includes('guardian-divine-eyes'),
+    'Legacy obstructing fireball, power-orb, blue-aura, and static eye overlays removed from guardian pedestals'
+  );
+
+  // 2. Progressive stage playlists unlock increasingly intricate Tai Chi, Street Flow, and Apex sequences
+  const anubisS1 = getStagePlaylist('anubis', 1);
+  const anubisS2 = getStagePlaylist('anubis', 2);
+  const anubisS3 = getStagePlaylist('anubis', 3);
+  const anubisS4 = getStagePlaylist('anubis', 4);
+  const bastetS4 = getStagePlaylist('bastet', 4);
+  assert(
+    anubisS1.length === 1 &&
+      anubisS2[0].id === 'taichi_liquid' &&
+      anubisS3[0].id === 'street_flow' &&
+      anubisS4[0].id === 'apex_overdrive' &&
+      anubisS4.length === 4 &&
+      bastetS4[0].id === 'apex_overdrive' &&
+      bastetS4.length === 4 &&
+      Object.keys(STAGE_PLAYLISTS.anubis).length === 4,
+    'Progressive Stage 1-4 playlists escalate from foundational flow -> Tai Chi Liquid -> Urban Street Flow -> Apex Overdrive'
+  );
+
+  // 3. Synchronized BAD TIMES unison jackpot choreography configured & wired
+  const unisonA = getUnisonSequence('anubis', 'badtimes');
+  const unisonB = getUnisonSequence('bastet', 'badtimes');
+  assert(
+    UNISON_DANCE_MODES.badtimes &&
+      unisonA.sequence.id === 'unison_badtimes' &&
+      unisonB.sequence.id === 'unison_badtimes' &&
+      unisonA.playbackRate === unisonB.playbackRate &&
+      appChoreoSrc.includes("triggerGuardianUnisonDance('badtimes'") &&
+      bigWinChoreoSrc.includes('GuardianMotionVideo') &&
+      motionVideoSrc.includes('syncEpoch'),
+    'Jackpot & occasional unison dance ("BAD TIMES") wired in lockstep across App.jsx, GuardianMotionVideo, and BigWinPopup'
+  );
+
+  // 4. All 10 guardian choreography WebM + MP4 video assets exist on disk and are non-empty
+  const allSeqAssets = [
+    ...Object.values(GUARDIAN_SEQUENCES.anubis),
+    ...Object.values(GUARDIAN_SEQUENCES.bastet),
+  ];
+  const missingAssets = [];
+  for (const seq of allSeqAssets) {
+    for (const rel of [seq.webm, seq.mp4]) {
+      const fullPath = path.join(rootDir, 'public', rel.replace(/^\//, ''));
+      if (!fs.existsSync(fullPath) || fs.statSync(fullPath).size < 10000) {
+        missingAssets.push(rel);
+      }
+    }
+  }
+  assert(
+    missingAssets.length === 0,
+    `All ${allSeqAssets.length * 2} guardian choreography video assets (.webm + .mp4) exist and are non-empty${
+      missingAssets.length ? ` (missing: ${missingAssets.join(', ')})` : ''
+    }`
+  );
+}
+
+// ----------------------------------------------------------------------------
 // SUMMARY REPORT
 // ----------------------------------------------------------------------------
 console.log('\n======================================================');

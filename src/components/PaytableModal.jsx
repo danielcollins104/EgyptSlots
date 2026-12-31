@@ -432,10 +432,73 @@ export default function PaytableModal({
                       );
                     })}
                   </div>
+                  <div style={{ marginTop: 14, overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem', color: '#e2e8f0' }}>
+                      <thead>
+                        <tr style={{ borderBottom: '1px solid rgba(255,215,0,0.28)', color: '#fde047', textAlign: 'right' }}>
+                          <th style={{ textAlign: 'left', padding: '6px 8px' }}>Tier (at Current Bet)</th>
+                          <th style={{ padding: '6px 8px' }}>100 Spins</th>
+                          <th style={{ padding: '6px 8px' }}>500 Spins</th>
+                          <th style={{ padding: '6px 8px' }}>1,000 Spins</th>
+                          <th style={{ padding: '6px 8px' }}>5,000 Spins</th>
+                          <th style={{ padding: '6px 8px' }}>10,000 Spins</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {summary.tiers.map((t) => (
+                          <tr key={`hz-${t.id}`} style={{ borderBottom: '1px solid rgba(148,163,184,0.14)', textAlign: 'right' }}>
+                            <td style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 700 }}>{t.name}</td>
+                            {[100, 500, 1000, 5000, 10000].map((n) => (
+                              <td key={n} style={{ padding: '6px 8px', fontVariantNumeric: 'tabular-nums' }}>
+                                {((t.hitProbabilities?.[n] || 0) * 100).toFixed(2)}%
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                   <p className="pf-section-desc" style={{ marginTop: 12, fontSize: '0.78rem', opacity: 0.9 }}>
-                    <strong>Expected vs. Guaranteed Frequency Disclosure:</strong> Each spin is statistically independent and memoryless. Past spins never change future odds, and no jackpot ever becomes &ldquo;due.&rdquo; Even after playing the expected number of spins (<em>1/p</em>), the probability of having hit at least once is approximately <strong>63.2%</strong> — never 100%. Progressive cap overflows route 100% into the tier&apos;s re-seed reservoir.
+                    <strong>Expected vs. Guaranteed Frequency Disclosure:</strong> Each spin is statistically independent and memoryless. Past spins never change future odds, and no jackpot ever becomes &ldquo;due.&rdquo; Even after playing the expected number of spins (<em>1/p</em>), the probability of having hit at least once is approximately <strong>63.2%</strong> — never 100%. Progressive cap overflows route 100% into the tier&apos;s player overflow reservoir and roll forward on top of the fresh house-funded seed on the next hit.
                   </p>
                 </div>
+
+                {jackpotHistory.myWins.length > 0 && (
+                  <div className="pf-verifier-card">
+                    <div className="pf-section-head">
+                      <h3>🧾 My Verified Jackpot Prize Confirmations</h3>
+                      <span className="pf-audit-badge">{jackpotHistory.myWins.length} Personal Receipts</span>
+                    </div>
+                    <div className="pf-receipts-list">
+                      {jackpotHistory.myWins.slice(0, 15).map((w) => (
+                        <div key={`my-${w.id}`} className="pf-receipt-item">
+                          <div className="pf-receipt-main">
+                            <div>
+                              <strong>{w.tierLabel} ({String(w.type || '').toUpperCase()})</strong>
+                              <div className="pf-receipt-meta">
+                                Confirmation: <code>{w.confirmationCode}</code> • Spin: <code>{w.spinId}</code> • Epoch #{w.epoch} / Nonce #{w.nonce}
+                              </div>
+                              <div className="pf-receipt-meta">
+                                Bet: {w.currency === 'SC' ? `$${Number(w.bet).toFixed(2)} SC` : `${Math.round(w.bet).toLocaleString()} GC`}
+                                {w.type === 'progressive' && (
+                                  <>
+                                    {' '}• Seed: {w.currency === 'SC' ? `$${Number(w.seedAmount).toFixed(2)}` : `${Math.round(w.seedAmount).toLocaleString()} GC`} + Progressive: {w.currency === 'SC' ? `$${Number(w.progressiveAmount).toFixed(2)}` : `${Math.round(w.progressiveAmount).toLocaleString()} GC`}
+                                  </>
+                                )}
+                                {' '}• {new Date(w.createdAt).toLocaleString()}
+                              </div>
+                            </div>
+                            <div className="pf-receipt-actions">
+                              <span className="pf-receipt-win">
+                                {w.currency === 'SC' ? `$${Number(w.payout).toFixed(2)} SC` : `${Math.round(w.payout).toLocaleString()} GC`}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="pf-verifier-card">
                   <div className="pf-section-head">

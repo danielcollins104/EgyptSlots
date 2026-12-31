@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import { installEgyptPerf } from './polish/egyptPerf.js';
+import { isChunkLoadError, triggerChunkRecoveryReload } from './utils/lazyWithRetry.js';
 import './polish/egyptPolish.css';
 import './styles/design-system.css';
 
@@ -31,6 +32,9 @@ class ErrorBoundary extends React.Component {
   componentDidCatch(error, errorInfo) {
     hidePrebootSplashOnError();
     console.error('App ErrorBoundary caught:', error, errorInfo);
+    if (isChunkLoadError(error)) {
+      triggerChunkRecoveryReload();
+    }
   }
 
   handleClearSessionAndReload = () => {
@@ -139,6 +143,14 @@ class ErrorBoundary extends React.Component {
 }
 
 installEgyptPerf();
+
+// Auto-recover cleanly if a Vite preloaded/dynamic chunk fails (e.g. stale tab across a deploy)
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event?.preventDefault?.();
+    triggerChunkRecoveryReload();
+  });
+}
 
 // Tag macOS Electron frameless window so topbar adds clean traffic-light clearance
 if (typeof window !== 'undefined' && window.electronPlatform?.platform === 'darwin') {

@@ -10,7 +10,7 @@ import {
   Star,
   Coins,
 } from 'lucide-react';
-import { soundEngine } from '../audio/soundEngine';
+import { audioManager } from '../audio/AudioManager';
 import { BONUS_CONFIG } from '../config/slotConfig';
 
 export default function CollectorCelebrationModal({
@@ -32,20 +32,18 @@ export default function CollectorCelebrationModal({
       return;
     }
 
-    // Play majestic fanfare
-    soundEngine.playCollectorFullFanfare();
-
     // Staggered cascade illumination of all 36 jewel pips
+    // (Collection completed fanfare is already triggered once by audioManager in App.jsx)
     let pip = 0;
     const pipInterval = setInterval(() => {
       pip += 2;
       if (pip >= 36) {
         setActivePipCount(36);
         clearInterval(pipInterval);
-        soundEngine.playBonusPick(true);
+        audioManager.rewards.playMetallicChime();
       } else {
         setActivePipCount(pip);
-        soundEngine.playCoinTick(pip / 36);
+        audioManager.rewards.playCoinCollect(pip / 36);
       }
     }, 45);
 
@@ -71,8 +69,7 @@ export default function CollectorCelebrationModal({
   if (!isOpen) return null;
 
   const handleProceed = () => {
-    soundEngine.playButtonClick(720);
-    soundEngine.playBonusTrigger();
+    audioManager.playUiClick();
     if (timerRef.current) clearInterval(timerRef.current);
     if (onEnterBonus) {
       onEnterBonus();

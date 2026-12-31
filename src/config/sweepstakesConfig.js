@@ -146,8 +146,8 @@ export const SWEEPSTAKES_CONFIG = {
       badge: 'FREE PROMOTIONAL SC',
       tagline: 'Includes 5 free promotional SC',
       vipPerk: '⚡ Instant VIP Guest Status',
-      image: '/assets/store/pkg_coins_stack.jpg',
-      relicArt: '/assets/store/pkg_coins_stack.jpg',
+      image: '/assets/store/pkg_starter.jpg',
+      relicArt: '/assets/store/pkg_starter.jpg',
       auraClass: 'tier-sapphire',
       savings: 'Includes 5 free SC',
     },
@@ -163,8 +163,8 @@ export const SWEEPSTAKES_CONFIG = {
       badge: 'FREE PROMOTIONAL SC',
       tagline: 'Includes 10 free promotional SC',
       vipPerk: '🔥 2× Scarab Meter Boost',
-      image: '/assets/store/pkg_coins_stack.jpg',
-      relicArt: '/assets/store/pkg_coins_stack.jpg',
+      image: '/assets/store/pkg_bronze.jpg',
+      relicArt: '/assets/store/pkg_bronze.jpg',
       auraClass: 'tier-emerald',
       savings: 'Includes 10 free SC',
     },
@@ -180,8 +180,8 @@ export const SWEEPSTAKES_CONFIG = {
       badge: 'FREE PROMOTIONAL SC',
       tagline: 'Includes 20 free promotional SC',
       vipPerk: '👑 Priority Fast-Track Payouts',
-      image: '/assets/store/pkg_coins_pile.jpg',
-      relicArt: '/assets/store/pkg_coins_pile.jpg',
+      image: '/assets/store/pkg_silver.jpg',
+      relicArt: '/assets/store/pkg_silver.jpg',
       auraClass: 'tier-gold-popular',
       savings: 'Includes 20 free SC',
     },
@@ -197,8 +197,8 @@ export const SWEEPSTAKES_CONFIG = {
       badge: 'FREE PROMOTIONAL SC',
       tagline: 'Includes 50 free promotional SC',
       vipPerk: '💎 Instant Cashout Threshold Ready',
-      image: '/assets/store/pkg_coins_hoard.jpg',
-      relicArt: '/assets/store/pkg_coins_hoard.jpg',
+      image: '/assets/store/pkg_gold.jpg',
+      relicArt: '/assets/store/pkg_gold.jpg',
       auraClass: 'tier-amethyst',
       savings: 'Includes 50 free SC',
     },
@@ -214,8 +214,8 @@ export const SWEEPSTAKES_CONFIG = {
       badge: 'FREE PROMOTIONAL SC',
       tagline: 'Includes 100 free promotional SC',
       vipPerk: '🌟 Dedicated VIP Host & Max Limits',
-      image: '/assets/store/pkg_coins_hoard.jpg',
-      relicArt: '/assets/store/pkg_coins_hoard.jpg',
+      image: '/assets/store/pkg_diamond.jpg',
+      relicArt: '/assets/store/pkg_diamond.jpg',
       auraClass: 'tier-ruby-whale',
       savings: 'Includes 100 free SC',
     },
@@ -235,8 +235,8 @@ export const SWEEPSTAKES_CONFIG = {
     badge: 'FREE PROMOTIONAL SC',
     tagline: 'Includes 250 free promotional SC',
     vipPerk: '☀️ 1-Hour Express Prize Redemptions',
-    image: '/assets/store/pkg_coins_hoard.jpg',
-    relicArt: '/assets/store/pkg_coins_hoard.jpg',
+    image: '/assets/store/pkg_imperial.jpg',
+    relicArt: '/assets/store/pkg_imperial.jpg',
     auraClass: 'tier-imperial-sun',
     savings: 'Includes 250 free SC',
   },
@@ -255,8 +255,8 @@ export const SWEEPSTAKES_CONFIG = {
       badge: '1:1 FREE PROMOTIONAL SC',
       tagline: 'Free promotional SC equal to package price',
       vipPerk: '⚡ VIP concierge access',
-      image: '/assets/store/pkg_coins_hoard.jpg',
-      relicArt: '/assets/store/pkg_coins_hoard.jpg',
+      image: '/assets/store/pkg_sovereign.jpg',
+      relicArt: '/assets/store/pkg_sovereign.jpg',
       auraClass: 'tier-amethyst',
       savings: 'Free SC equal to package price',
       tierName: 'Sovereign',
@@ -273,8 +273,8 @@ export const SWEEPSTAKES_CONFIG = {
       badge: '1:1 FREE PROMOTIONAL SC',
       tagline: 'Free promotional SC equal to package price',
       vipPerk: '⚡ VIP concierge access',
-      image: '/assets/store/pkg_coins_hoard.jpg',
-      relicArt: '/assets/store/pkg_coins_hoard.jpg',
+      image: '/assets/store/pkg_pharaoh.jpg',
+      relicArt: '/assets/store/pkg_pharaoh.jpg',
       auraClass: 'tier-gold-popular',
       savings: 'Free SC equal to package price',
       tierName: 'Pharaoh',
@@ -291,8 +291,8 @@ export const SWEEPSTAKES_CONFIG = {
       badge: '1:1 FREE PROMOTIONAL SC',
       tagline: 'Free promotional SC equal to package price',
       vipPerk: '⚡ VIP concierge access',
-      image: '/assets/store/pkg_coins_hoard.jpg',
-      relicArt: '/assets/store/pkg_coins_hoard.jpg',
+      image: '/assets/store/pkg_emperor.jpg',
+      relicArt: '/assets/store/pkg_emperor.jpg',
       auraClass: 'tier-ruby-whale',
       savings: 'Free SC equal to package price',
       tierName: 'Emperor',
@@ -308,7 +308,8 @@ export const SWEEPSTAKES_CONFIG = {
       goldCoins: 30000,
       freeSweepsCoins: 10,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/9.99',
-      image: '/assets/store/pkg_coins_stack.jpg',
+      image: '/assets/store/pkg_bronze.jpg',
+      relicArt: '/assets/store/pkg_bronze.jpg',
       badge: 'FREE PROMOTIONAL SC',
       tagline: 'Includes 10 free promotional SC',
       savings: 'Includes 10 free SC',
@@ -320,7 +321,8 @@ export const SWEEPSTAKES_CONFIG = {
       goldCoins: 75000,
       freeSweepsCoins: 20,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/19.99',
-      image: '/assets/store/pkg_coins_pile.jpg',
+      image: '/assets/store/pkg_silver.jpg',
+      relicArt: '/assets/store/pkg_silver.jpg',
       badge: 'FREE PROMOTIONAL SC',
       tagline: 'Includes 20 free promotional SC',
       savings: 'Includes 20 free SC',
@@ -333,7 +335,8 @@ export const SWEEPSTAKES_CONFIG = {
       goldCoins: 210000,
       freeSweepsCoins: 50,
       cashAppPaymentLink: 'https://cash.app/$Daniel-Collins-168/49.99',
-      image: '/assets/store/pkg_coins_pile.jpg',
+      image: '/assets/store/pkg_gold.jpg',
+      relicArt: '/assets/store/pkg_gold.jpg',
       badge: 'FREE PROMOTIONAL SC',
       tagline: 'Includes 50 free promotional SC',
       savings: 'Includes 50 free SC',
@@ -406,6 +409,25 @@ export function calculateCustomPackage(amountUsd) {
     num >= 100 ? 4000 : num >= 50 ? 3500 : num >= 20 ? 3000 : num >= 10 ? 2500 : 2000;
   const goldCoins = Math.round(num * gcPerDollar);
 
+  const tierImage =
+    num >= 50000
+      ? '/assets/store/pkg_emperor.jpg'
+      : num >= 10000
+      ? '/assets/store/pkg_pharaoh.jpg'
+      : num >= 5000
+      ? '/assets/store/pkg_sovereign.jpg'
+      : num >= 249
+      ? '/assets/store/pkg_imperial.jpg'
+      : num >= 99
+      ? '/assets/store/pkg_diamond.jpg'
+      : num >= 49
+      ? '/assets/store/pkg_gold.jpg'
+      : num >= 19
+      ? '/assets/store/pkg_silver.jpg'
+      : num >= 9
+      ? '/assets/store/pkg_bronze.jpg'
+      : '/assets/store/pkg_starter.jpg';
+
   return {
     id: `pkg_custom_${num}`,
     priceUsd: num,
@@ -416,6 +438,8 @@ export function calculateCustomPackage(amountUsd) {
     tagline: `Includes ${freeSweepsCoins} free promotional SC`,
     savings: null,
     isCustom: true,
+    image: tierImage,
+    relicArt: tierImage,
     cashAppPaymentLink: getCashAppPaymentLink(num),
   };
 }

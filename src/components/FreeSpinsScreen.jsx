@@ -373,7 +373,7 @@ export default function FreeSpinsScreen({
         triggerStageImpact();
         try {
           soundEngine.playThunderStrike?.();
-          soundEngine.playBonusTrigger?.();
+          audioManager.bonus.playFeatureCue('vault_pick_special');
         } catch (_) {}
       }
 
@@ -419,7 +419,6 @@ export default function FreeSpinsScreen({
         setWinningCells(winCoordSet);
         setTotalCardPulse(true);
         triggerStageImpact();
-        soundEngine.playWin(false);
 
         const popId = Date.now();
         const winPopRevealTm = setTimeout(() => {
@@ -469,7 +468,6 @@ export default function FreeSpinsScreen({
       if (retriggeredSpins > 0) {
         totalAwardedRef.current = serverSpins.length;
         setTotalSpinsAwarded(serverSpins.length);
-        soundEngine.playBonusTrigger();
         audioManager.rewards.playMultiplierActivated(retriggeredSpins);
         setRetriggerBanner(`☀️ ${scatterCount}× SUN GOD RA SCATTERS! +${retriggeredSpins} EXTRA FREE SPINS!`);
       }
@@ -485,7 +483,6 @@ export default function FreeSpinsScreen({
         isSpinningRef.current = false;
         const doneTm = setTimeout(() => {
           setIsCompleted(true);
-          soundEngine.playWin(true);
           audioManager.rewards.playSpecialEventCompleted();
         }, isFast ? 700 : 950);
         spinTimeoutsRef.current.push(doneTm);
@@ -506,7 +503,7 @@ export default function FreeSpinsScreen({
   executeAutoSpinRef.current = executeAutoSpin;
 
   const handleFinishAndCollect = useCallback(() => {
-    soundEngine.playWin(true);
+    audioManager.playUiClick();
     const meta = serverBonusMetaRef.current;
     onCompleteRef.current?.({
       totalWin: meta?.totalWin ?? 0,
@@ -694,7 +691,7 @@ export default function FreeSpinsScreen({
             type="button"
             className={`bonus-autoplay-toggle-pill ${isBlacklightActive ? 'autoplay-on' : 'autoplay-off'}`}
             onClick={() => {
-              soundEngine.playButtonClick?.(isBlacklightActive ? 880 : 680);
+              audioManager.playUiClick();
               if (isBlacklightSession) return;
               setTurboBonus((prev) => !prev);
             }}

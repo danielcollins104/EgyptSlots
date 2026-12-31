@@ -13,6 +13,9 @@ import { fileURLToPath } from 'node:url';
 
 import {
   MIX_LEVELS_DB,
+  REVERB_SEND_LEVELS,
+  AUDIO_PROFILES,
+  DYNAMIC_RANGE_MODES,
   MUSIC_TRACKS,
   AMBIENCE_TRACK,
   SFX_POOLS,
@@ -26,6 +29,7 @@ import { RewardAudioController, classifyRewardTier, REWARD_TIERS } from '../src/
 import { MusicManager } from '../src/audio/MusicManager.js';
 import { AmbientAudioController } from '../src/audio/AmbientAudioController.js';
 import { BonusAudioController } from '../src/audio/BonusAudioController.js';
+import { audioCaptionBus, CAPTION_CATEGORIES } from '../src/audio/AudioCaptionBus.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -80,6 +84,7 @@ class MockAudioContext {
     this.createdPanners = [];
     this.createdCompressors = [];
     this.createdFilters = [];
+    this.createdConvolvers = [];
     this.suspendedCount = 0;
     this.resumedCount = 0;
   }
@@ -87,7 +92,29 @@ class MockAudioContext {
   resume() { this.state = 'running'; this.resumedCount++; return Promise.resolve(); }
   close() { this.state = 'closed'; return Promise.resolve(); }
   createGain() {
-    return { gain: makeParam(1), connect() {}, disconnect() {} };
+    return {
+      gain: makeParam(1),
+      channelCount: 2,
+      channelCountMode: 'max',
+      channelInterpretation: 'speakers',
+      connect() {},
+      disconnect() {},
+    };
+  }
+  createBuffer(channels, length, sampleRate) {
+    const chData = Array.from({ length: channels }, () => new Float32Array(length));
+    return {
+      numberOfChannels: channels,
+      length,
+      sampleRate,
+      duration: length / sampleRate,
+      getChannelData: (c) => chData[c],
+    };
+  }
+  createConvolver() {
+    const conv = { buffer: null, normalize: true, connect() {}, disconnect() {} };
+    this.createdConvolvers.push(conv);
+    return conv;
   }
   createBiquadFilter() {
     const f = { type: 'lowpass', frequency: makeParam(1000), Q: makeParam(0.7), connect() {}, disconnect() {} };
@@ -138,7 +165,7 @@ console.log('================================================================\n'
 // ----------------------------------------------------------------------------
 console.log('--- 1. Audio Library Disk Integrity & Mixing Targets ---');
 const allFiles = getAllManifestAudioFiles();
-assert(allFiles.length >= 60, `Manifest declares complete audio library (${allFiles.length} assets)`);
+assert(allFiles.length >= 91, `Manifest declares complete audio library (${allFiles.length} assets, 100% checklist parity)`);
 let missingCount = 0;
 let zeroByteCount = 0;
 for (const relUrl of allFiles) {
@@ -166,9 +193,18 @@ assert(
   'Mixing levels match Phase 8 relative dB hierarchy (-20/-15/-12/-10/-8/-6 dB)'
 );
 assert(SFX_POOLS.uiClick.files.length >= 5, 'UI click pool has 5+ anti-fatigue variations');
-assert(SFX_POOLS.reelStop.files.length === 5, 'Reel stop pool has 5 column-specific variations');
-assert(SFX_POOLS.coinCollect.files.length >= 4, 'Coin collection pool has 4+ variations');
-assert(Object.keys(MUSIC_TRACKS).length >= 5, 'Music catalog includes Main, Alt, VIP, Bonus, Free Spins & Jackpot tracks');
+assert(SFX_POOLS.spinInit.files.length >= 4, 'Spin initiation pool has 4+ variations');
+assert(SFX_POOLS.reelSpinLoop.files.length >= 3, 'Reel spinning loop pool has 3+ variations');
+assert(SFX_POOLS.reelStop.files.length >= 8, 'Reel stop pool has 8+ anti-fatigue variations');
+assert(SFX_POOLS.winSmall.files.length >= 4, 'Small net win pool has 4+ variations');
+assert(SFX_POOLS.winMedium.files.length >= 4, 'Medium net win pool has 4+ variations');
+assert(SFX_POOLS.winLarge.files.length >= 3, 'Large net win pool has 3+ variations');
+assert(SFX_POOLS.bonusActivate.files.length >= 3, 'Bonus activation pool has 3+ variations');
+assert(SFX_POOLS.freeSpinsActivate.files.length >= 2, 'Free spins transition pool has 2+ variations');
+assert(SFX_POOLS.coinCollect.files.length >= 8, 'Coin collection pool has 8+ variations');
+assert(SFX_POOLS.menuNav.files.length >= 4, 'Menu transition pool has 4+ variations');
+assert(SFX_POOLS.achievementUnlocked.files.length >= 3, 'Achievement completion pool has 3+ variations');
+assert(Object.keys(MUSIC_TRACKS).length >= 7, 'Music catalog includes Main, Alt, VIP, Bonus Chamber, Bonus Celestial, Free Spins & Jackpot tracks');
 
 // ----------------------------------------------------------------------------
 // 2. STRICT NET-RESULT REWARD CLASSIFICATION (SCENARIOS 2-8)
@@ -252,6 +288,57 @@ try {
   // Master mastering graph checks
   assert(ctx.createdCompressors.length >= 2, 'Master SFX bus wires Soft-Knee Compressor + Brickwall Limiter');
   assert(ctx.createdFilters.length >= 1, 'Master SFX bus wires Silk Lowpass Filter');
+  assert(
+    ctx.createdConvolvers.length === 1 && sfx.reverbConvolver?.buffer?.numberOfChannels === 2,
+    'Master SFX bus builds stereo Luxury Salon Convolution Reverb with calibrated per-bus sends'
+  );
+  assert(
+    Object.keys(AUDIO_PROFILES).length === 3 && Object.keys(DYNAMIC_RANGE_MODES).length === 3 && REVERB_SEND_LEVELS.button === 0,
+    '3 Audio Arrangement Profiles, 3 DRC modes, and dry-button reverb sends declared'
+  );
+
+  // Accessibility: Audio Profile switching, Dynamic Range Night Mode, Mono Downmix, Visual Captions
+  volume.setAudioProfile('velvet_lounge');
+  sfx.syncVolumes();
+  assert(sfx.warmthFilter.frequency.lastTarget === AUDIO_PROFILES.velvet_lounge.warmthLowpassHz, 'Switching to Velvet Lounge updates warmth filter smoothly to 1450 Hz');
+
+  volume.setDynamicRangeMode('night');
+  sfx.syncVolumes();
+  assert(sfx.compressor.ratio.lastTarget > AUDIO_PROFILES.velvet_lounge.compressorRatio, 'Night Dynamic Range Mode tightens compressor ratio for quiet/mobile play');
+
+  const pannersBeforeMono = ctx.createdPanners.length;
+  volume.setMonoMix(true);
+  sfx.syncVolumes();
+  assert(sfx.masterGain.channelCount === 1 && sfx.masterGain.channelCountMode === 'explicit', 'Mono Downmix collapses master SFX output to single-channel mono');
+  spin.onReelStopped(0, { hasHighSymbol: true });
+  assert(ctx.createdPanners.length === pannersBeforeMono, 'Mono Downmix bypasses stereo panner offsets for unilateral hearing accessibility');
+  volume.setMonoMix(false);
+  volume.setAudioProfile('grand_vegas');
+  volume.setDynamicRangeMode('standard');
+  sfx.syncVolumes();
+  sfx.cooldowns.clear();
+
+  // Accessible Visual Sound Captions verification (honest anti-LDW semantics)
+  const capturedCaptions = [];
+  audioCaptionBus.setEnabled(true);
+  const unsubCap = audioCaptionBus.subscribe((c) => { if (c) capturedCaptions.push(c); });
+  rewards.playOutcome({ wager: 100, payout: 40 });
+  const ldwCaption = capturedCaptions[capturedCaptions.length - 1];
+  assert(
+    ldwCaption && ldwCaption.category === CAPTION_CATEGORIES.NEUTRAL && /Partial Return/i.test(ldwCaption.label),
+    'Visual Sound Captions honestly label partial returns as neutral (Below Wager), never Win'
+  );
+
+  // 4-Tier Jackpot Compositions (Mini / Minor / Major / Grand)
+  const miniJp = rewards.playOutcome({ wager: 100, payout: 2000, isJackpot: true, jackpotTier: 'mini' });
+  const miniCap = capturedCaptions[capturedCaptions.length - 1];
+  assert(miniJp.tier === REWARD_TIERS.MAJOR_JACKPOT && miniCap?.soundId === 'jackpotMini', 'Mini Jackpot routes to proportional jackpotMini composition');
+  const grandJp = rewards.playOutcome({ wager: 100, payout: 50000, isJackpot: true, jackpotTier: 'grand' });
+  const grandCap = capturedCaptions[capturedCaptions.length - 1];
+  assert(grandJp.tier === REWARD_TIERS.MAJOR_JACKPOT && grandCap?.soundId === 'jackpotGrand', 'Grand Jackpot routes to monumental jackpotGrand composition');
+  music.restoreMainMusic();
+  unsubCap();
+  audioCaptionBus.setEnabled(false);
 
   // Scenario 1: Starting a spin & event-driven reel sequencing
   spin.onSpinPressed();
@@ -296,6 +383,12 @@ try {
   assert(music.mode === 'main' && !music.isSpecialActive, 'Exiting bonus restores main background music smoothly');
   assert(ambience.isDucked === false, 'Casino ambience restores when bonus concludes');
 
+  // Scenario 8b: Secondary distinct bonus soundtrack (Celestial Overload / Guardian Climax)
+  bonus.enterBonus('celestial_overload');
+  assert(music.mode === 'bonus_celestial' && music.isSpecialActive, 'Scenario 8b: Celestial Overload routes to distinct bonus_celestial_overdrive_loop soundtrack');
+  bonus.exitBonus({ wonAmount: 800, betAmount: 100 });
+  assert(music.mode === 'main' && !music.isSpecialActive, 'Exiting Celestial Overload restores main background music smoothly');
+
   // Scenario 9: Entering Free Spins
   bonus.enterBonus('free_spins');
   assert(music.mode === 'free_spins' && music.isSpecialActive, 'Scenario 9: Free Spins transitions to high-energy free_spins_energy_loop');
@@ -333,6 +426,10 @@ try {
   volume.setMusicVolume(0.38);
   volume.setSfxVolume(0.77);
   volume.setAmbienceVolume(0.41);
+  volume.setAudioProfile('night_clarity');
+  volume.setDynamicRangeMode('night');
+  volume.setMonoMix(true);
+  volume.setVisualCaptions(true);
 
   const reloadedVolume = new VolumeController();
   const rs = reloadedVolume.getState();
@@ -341,8 +438,12 @@ try {
       rs.masterVolume === 0.62 &&
       rs.musicVolume === 0.38 &&
       rs.sfxVolume === 0.77 &&
-      rs.ambienceVolume === 0.41,
-    'Scenario 12: Reloading VolumeController restores all sliders and keeps muted state muted'
+      rs.ambienceVolume === 0.41 &&
+      rs.audioProfile === 'night_clarity' &&
+      rs.dynamicRangeMode === 'night' &&
+      rs.monoMix === true &&
+      rs.visualCaptions === true,
+    'Scenario 12: Reloading VolumeController restores all sliders, mute state, profile, DRC, mono & captions'
   );
   const rawStored = mockLocalStorage.getItem(AUDIO_SETTINGS_STORAGE_KEY);
   assert(Boolean(rawStored && JSON.parse(rawStored).masterMuted === true), 'Persisted JSON payload in localStorage matches saved state');

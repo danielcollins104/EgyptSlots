@@ -62,13 +62,13 @@ const REEL_STOP_BASS = [
   HARMONIC_SCALE.A3,
 ];
 
-// Pure stationary harmonic bell notes when a special symbol lands on a reel
+// Warm mid-register harmonic bell notes when a special symbol lands (never shrill/high-pitched)
 const REEL_SPECIAL_BELL = [
-  HARMONIC_SCALE.C5,
-  HARMONIC_SCALE.D5,
-  HARMONIC_SCALE.E5,
-  HARMONIC_SCALE.G5,
-  HARMONIC_SCALE.C6,
+  HARMONIC_SCALE.C4,
+  HARMONIC_SCALE.D4,
+  HARMONIC_SCALE.E4,
+  HARMONIC_SCALE.G4,
+  HARMONIC_SCALE.A4,
 ];
 
 class SoundEngine {
@@ -130,12 +130,12 @@ class SoundEngine {
     try {
       const now = this.ctx.currentTime;
 
-      // 1. Master Warmth Filter: Rolls off harsh frequencies above 3.2 kHz
-      //    so zero ear-piercing transients ever reach desktop speakers or headphones
+      // 1. Master Deep Warmth Filter: Rolls off frequencies above 1.1 kHz
+      //    so zero high-pitched or twangy transients ever reach speakers or headphones
       this.masterFilter = this.ctx.createBiquadFilter();
       this.masterFilter.type = 'lowpass';
-      this.masterFilter.frequency.setValueAtTime(3200, now);
-      this.masterFilter.Q.setValueAtTime(0.65, now);
+      this.masterFilter.frequency.setValueAtTime(1100, now);
+      this.masterFilter.Q.setValueAtTime(0.6, now);
 
       // 2. Soft-Knee Psychoacoustic Dynamics Limiter:
       //    Guarantees consistent, velvety loudness even during multi-line wins
@@ -230,16 +230,22 @@ class SoundEngine {
     }
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    const effectiveType = type === 'sawtooth' || type === 'square' ? 'triangle' : type;
-    const maxFreq = endFreq && endFreq > freq ? endFreq : freq;
-    // Pure sine waves have zero harmonics above their fundamental, so a lowpass filter >1.4x fundamental is a mathematical no-op
-    const needsFilter = effectiveType !== 'sine' || filterCutoff < maxFreq * 1.4;
-
-    osc.type = effectiveType;
-    osc.frequency.setValueAtTime(freq, startTime);
-    if (endFreq && endFreq > 20) {
-      osc.frequency.exponentialRampToValueAtTime(endFreq, startTime + duration * 0.85);
+    // Strictly pure sine waveform (eliminates triangle/sawtooth nasal twang)
+    const effectiveType = 'sine';
+    // Octave-fold any frequency above C5 (524 Hz) down into warm baritone/piano register
+    let safeFreq = Number(freq) || 261.63;
+    while (safeFreq > 524) safeFreq *= 0.5;
+    let safeEndFreq = endFreq && endFreq > 20 ? Number(endFreq) : null;
+    if (safeEndFreq) {
+      while (safeEndFreq > 524) safeEndFreq *= 0.5;
     }
+    const safeCutoff = Math.min(1150, filterCutoff);
+    const maxFreq = safeEndFreq && safeEndFreq > safeFreq ? safeEndFreq : safeFreq;
+    const needsFilter = safeCutoff < maxFreq * 1.4;
+
+    // Strictly stationary frequency (zero pitch-gliding / exponentialRamp 'twang' or 'boing')
+    osc.type = effectiveType;
+    osc.frequency.setValueAtTime(safeFreq, startTime);
 
     // Soft linear attack eliminates digital speaker click transients
     gain.gain.setValueAtTime(0.0005, startTime);
@@ -249,7 +255,7 @@ class SoundEngine {
     if (needsFilter) {
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(filterCutoff, startTime);
+      filter.frequency.setValueAtTime(safeCutoff, startTime);
       osc.connect(filter);
       filter.connect(gain);
       this.playVoice([osc, filter, gain], (startTime - this.ctx.currentTime) + duration + 0.03);
@@ -307,17 +313,16 @@ class SoundEngine {
     tactileImpact.onButtonClick();
     const now = this.ctx.currentTime;
 
-    // Ultra-soft felt/wood UI tap (non-fatiguing across long sessions)
-    const baseFreq = Math.min(440, Math.max(220, pitch * 0.6));
+    // Soft warm low-register leather/wood tap (stationary pitch, zero high-pitch twang)
+    const baseFreq = Math.min(220, Math.max(155, pitch * 0.34));
     this._playWarmNote({
       freq: baseFreq,
-      endFreq: baseFreq * 0.68,
       startTime: now,
-      duration: 0.042,
-      peakGain: 0.045,
+      duration: 0.036,
+      peakGain: 0.04,
       type: 'sine',
-      filterCutoff: 580,
-      attackSec: 0.004,
+      filterCutoff: 480,
+      attackSec: 0.005,
     });
   }
 
@@ -473,15 +478,20 @@ class SoundEngine {
     }
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    const effectiveType = type === 'sawtooth' || type === 'square' ? 'triangle' : type;
-    const maxFreq = endFreq && endFreq > freq ? endFreq : freq;
-    const needsFilter = effectiveType !== 'sine' || filterCutoff < maxFreq * 1.4;
-
-    osc.type = effectiveType;
-    osc.frequency.setValueAtTime(freq, startTime);
-    if (endFreq && endFreq > 20) {
-      osc.frequency.exponentialRampToValueAtTime(endFreq, startTime + duration * 0.85);
+    const effectiveType = 'sine';
+    let safeFreq = Number(freq) || 261.63;
+    while (safeFreq > 440) safeFreq *= 0.5;
+    let safeEndFreq = endFreq && endFreq > 20 ? Number(endFreq) : null;
+    if (safeEndFreq) {
+      while (safeEndFreq > 440) safeEndFreq *= 0.5;
     }
+    const safeCutoff = Math.min(900, filterCutoff);
+    const maxFreq = safeEndFreq && safeEndFreq > safeFreq ? safeEndFreq : safeFreq;
+    const needsFilter = safeCutoff < maxFreq * 1.4;
+
+    // Strictly stationary frequency (zero pitch-gliding / exponentialRamp 'twang' or 'boing')
+    osc.type = effectiveType;
+    osc.frequency.setValueAtTime(safeFreq, startTime);
 
     gain.gain.setValueAtTime(0.0005, startTime);
     gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(attackSec, duration * 0.25));
@@ -491,7 +501,7 @@ class SoundEngine {
     if (needsFilter) {
       const filter = nodes[1];
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(filterCutoff, startTime);
+      filter.frequency.setValueAtTime(safeCutoff, startTime);
       osc.connect(filter);
       filter.connect(gain);
     } else {
@@ -661,31 +671,8 @@ class SoundEngine {
    * when an organic anticipation reel misses — zero deceptive cheer, zero harsh buzzer.
    */
   playAnticipationExhale() {
-    if (this.muted || !this._canPlay('anticipationExhale', 280)) return;
-    this.init();
-    if (!this.ctx) return;
-
-    const now = this.ctx.currentTime;
-    this._playWarmNote({
-      freq: HARMONIC_SCALE.G4,
-      endFreq: HARMONIC_SCALE.D4,
-      startTime: now,
-      duration: 0.22,
-      peakGain: 0.034,
-      type: 'sine',
-      filterCutoff: 880,
-      attackSec: 0.016,
-    });
-    this._playWarmNote({
-      freq: HARMONIC_SCALE.C4,
-      endFreq: HARMONIC_SCALE.G3,
-      startTime: now + 0.02,
-      duration: 0.2,
-      peakGain: 0.024,
-      type: 'sine',
-      filterCutoff: 620,
-      attackSec: 0.018,
-    });
+    // Intentionally silent: avoids the two-pitched downward 'twang' sound on missed teases
+    return;
   }
 
   /**
@@ -880,34 +867,20 @@ class SoundEngine {
     tactileImpact.onSuspenseTick(safeStep, safeCol);
 
     const now = this.ctx.currentTime;
-    const baseFreq = (REEL_STOP_BASS[safeCol] || HARMONIC_SCALE.A3) * 2;
-    const tickFreq = Math.min(HARMONIC_SCALE.C6, baseFreq * Math.pow(1.0595, safeStep - 1));
-    const gain = 0.05 + progress * 0.075;
+    const baseFreq = REEL_STOP_BASS[safeCol] || HARMONIC_SCALE.C3;
+    const tickFreq = Math.min(HARMONIC_SCALE.G4, baseFreq * (1 + progress * 0.45));
+    const gain = 0.045 + progress * 0.045;
 
-    // Wooden clave tock, rising in pitch with each tick
+    // Warm low felt heartbeat pulse (stationary pitch, zero high-pitched twang or overtones)
     this._playWarmNote({
       freq: tickFreq,
-      endFreq: tickFreq * 0.82,
       startTime: now,
-      duration: 0.06,
+      duration: 0.055,
       peakGain: gain,
-      type: 'triangle',
-      filterCutoff: 900 + progress * 1600,
-      attackSec: 0.004,
+      type: 'sine',
+      filterCutoff: 620,
+      attackSec: 0.006,
     });
-
-    // Faint shimmering overtone that only emerges on the final ticks
-    if (progress > 0.45) {
-      this._playWarmNote({
-        freq: tickFreq * 2,
-        startTime: now + 0.008,
-        duration: 0.05,
-        peakGain: gain * 0.4,
-        type: 'sine',
-        filterCutoff: 2400,
-        attackSec: 0.005,
-      });
-    }
   }
 
   initTickBuffers() {
@@ -1298,32 +1271,7 @@ class SoundEngine {
       });
     });
 
-    // Warm harmonic celesta shimmers (kept strictly in C-Major pentatonic, < 1600 Hz)
-    const shimmerNotes = [
-      HARMONIC_SCALE.G5,
-      HARMONIC_SCALE.A5,
-      HARMONIC_SCALE.C6,
-      HARMONIC_SCALE.D6,
-      HARMONIC_SCALE.E6,
-    ];
-    let shimmerCount = 0;
-    if (tier === 'ultra' || tier === 'colossal') shimmerCount = 6;
-    else if (tier === 'mega') shimmerCount = 4;
-    else if (tier === 'big') shimmerCount = 3;
-    else if (tier === 'nice' || tier === 'super') shimmerCount = 2;
-
-    for (let c = 0; c < shimmerCount; c++) {
-      const sFreq = shimmerNotes[c % shimmerNotes.length];
-      this._playWarmNote({
-        freq: sFreq,
-        startTime: now + 0.14 + c * 0.075,
-        duration: 0.18,
-        peakGain: 0.035,
-        type: 'sine',
-        filterCutoff: 2000,
-        attackSec: 0.01,
-      });
-    }
+    // High-pitched shimmer loop intentionally disabled to keep reward audio warm and fatigue-free
   }
 
   playWin(isBigWin = false) {

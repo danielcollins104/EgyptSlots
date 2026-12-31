@@ -89,7 +89,21 @@ export default function AdminFinanceConsole({ isOpen, onClose }) {
         setData({ wallets: w.wallets || [], onramps: onr.orders || [], offramps: off.orders || [] });
         return;
       }
-      const paths = { redemptions: 'redemptions', failed: 'failed-payments', crypto: 'crypto-transfers', reconciliation: 'reconciliation', audit: 'audit' };
+      if (which === 'retention') {
+        setData(await api.admin.get('analytics/retention'));
+        return;
+      }
+      if (which === 'events_promos') {
+        const [ev, pr] = await Promise.all([api.admin.get('events'), api.admin.get('promos')]);
+        setData({ events: ev.events || [], promos: pr.promos || [] });
+        return;
+      }
+      if (which === 'config_mod') {
+        const [cfg, flg] = await Promise.all([api.admin.get('config'), api.admin.get('community/flagged')]);
+        setData({ ...cfg, flagged: flg.messages || [] });
+        return;
+      }
+      const paths = { redemptions: 'redemptions', mail_payouts: 'mail-payouts', failed: 'failed-payments', crypto: 'crypto-transfers', jackpots: 'jackpots/health', reconciliation: 'reconciliation', audit: 'audit' };
       setData(await api.admin.get(paths[which]));
     } catch (e) { flash('err', errText(e)); }
   }, [tab, purchaseQuery, purchaseStatus]);
@@ -134,13 +148,19 @@ export default function AdminFinanceConsole({ isOpen, onClose }) {
   }
 
   const canFinance = ['FINANCE', 'ADMIN'].includes(me.role);
+  const canAdmin = me.role === 'ADMIN';
   const tabs = [
     ['overview', 'Overview & Providers'],
+    ['retention', 'Retention & Satisfaction'],
+    ['events_promos', 'Events & Promos'],
+    ['config_mod', 'Config & Moderation'],
     ['embedded', 'Embedded Wallets & Ramps'],
     ['purchases', 'Purchases'],
+    ['mail_payouts', 'Mail Payouts'],
     ['redemptions', 'Redemptions'],
     ['failed', 'Failed / Disputed'],
     ['crypto', 'On-Chain Transfers'],
+    ['jackpots', 'Jackpot Reserves'],
     ['player', 'Player'],
     ['reconciliation', 'Reconciliation'],
     ['audit', 'Audit Trail'],
@@ -156,6 +176,9 @@ export default function AdminFinanceConsole({ isOpen, onClose }) {
         <div className="ad-body">
           {msg.s && <div className={msg.t === 'ok' ? 'ad-ok' : 'ad-err'}>{msg.s}</div>}
           {tab === 'overview' && data?.summary && <Overview data={data} act={act} canFinance={canFinance} />}
+          {tab === 'retention' && data?.analytics && <RetentionAnalyticsTab analytics={data.analytics} />}
+          {tab === 'events_promos' && data?.events && <EventsPromosTab data={data} act={act} canAdmin={canAdmin} />}
+          {tab === 'config_mod' && data?.config && <ConfigModerationTab data={data} act={act} canFinance={canFinance} canAdmin={canAdmin} />}
           {tab === 'embedded' && data?.wallets && <EmbeddedWalletsTab data={data} act={act} canFinance={canFinance} />}
           {tab === 'purchases' && data?.purchases && (
             <Purchases
@@ -169,9 +192,11 @@ export default function AdminFinanceConsole({ isOpen, onClose }) {
               canFinance={canFinance}
             />
           )}
+          {tab === 'mail_payouts' && data?.mailPayouts && <MailPayouts rows={data.mailPayouts} act={act} canFinance={canFinance} />}
           {tab === 'redemptions' && data?.redemptions && <Redemptions rows={data.redemptions} act={act} canFinance={canFinance} />}
           {tab === 'failed' && data?.payments && <Simple rows={data.payments} cols={['id', 'user_id', 'provider', 'method', 'amount_usd_cents', 'status', 'failure_reason', 'updated_at']} money={['amount_usd_cents']} />}
           {tab === 'crypto' && data?.transfers && <CryptoTransfers rows={data.transfers} act={act} canFinance={canFinance} />}
+          {tab === 'jackpots' && data?.jackpots && <JackpotHealthTab health={data.jackpots} />}
           {tab === 'reconciliation' && data?.report && <Recon r={data.report} />}
           {tab === 'audit' && data?.audit && <Simple rows={data.audit} cols={['seq', 'created_at', 'actor_id', 'actor_role', 'action', 'target_type', 'target_id', 'details']} />}
           {tab === 'player' && <Player me={me} act={act} flash={flash} playerId={playerId} setPlayerId={setPlayerId} />}
@@ -225,6 +250,14 @@ function Overview({ data, act, canFinance }) {
       <table className="ad-table">
         <thead><tr><th>Provider</th><th>Env</th><th>Status</th><th>Details</th></tr></thead>
         <tbody>
+          {p.stripe && (
+            <tr>
+              <td><b>Stripe</b></td>
+              <td>{p.stripe.mode} ({p.stripe.apiVersion})</td>
+              <td><span className={`ad-badge ${p.stripe.configured && p.stripe.enabled ? 'ok' : p.stripe.enabled ? 'warn' : 'off'}`}>{p.stripe.configured && p.stripe.enabled ? 'READY' : p.stripe.enabled ? 'INCOMPLETE' : 'OFF'}</span></td>
+              <td>Methods: {(p.stripe.methods || []).join(', ') || 'none'} · PubKey:{p.stripe.hasPublishableKey ? '✓' : '✗'} · SecretKey:{p.stripe.hasSecretKey ? '✓' : '✗'} · Webhook:{p.stripe.hasWebhookSecret ? '✓' : '✗'}</td>
+            </tr>
+          )}
           <tr>
             <td><b>NOWPayments (Deposits)</b></td>
             <td>{p.nowpayments.environment}</td>
@@ -341,6 +374,26 @@ function Purchases({ rows, q, setQ, status, setStatus, onSearch, act, canFinance
                 <td>{r.status}{r.failure_reason && <div className="ad-flag">{r.failure_reason}</div>}</td>
                 <td>{new Date(r.created_at).toLocaleString()}</td>
                 <td>
+                  {canFinance && r.status === 'succeeded' && (r.provider === 'stripe' || r.provider === 'square') && r.provider_ref && (
+                    <button
+                      className="ad-btn red"
+                      onClick={() => {
+                        const label = r.provider === 'stripe' ? 'Stripe' : 'Square';
+                        const reason = window.prompt(`Refund reason (recorded in ${label} & audit log):`);
+                        if (reason) act(() => api.admin.post(`payments/${r.id}/refund`, { reason }), `Refund initiated with ${label}.`);
+                      }}
+                    >
+                      Refund
+                    </button>
+                  )}
+                  {canFinance && r.provider === 'stripe' && r.provider_ref && ['pending', 'expired', 'review'].includes(r.status) && (
+                    <button
+                      className="ad-btn blue"
+                      onClick={() => act(() => api.admin.post(`payments/${r.id}/stripe/sync`, {}), 'Stripe payment status synced.')}
+                    >
+                      ↻ Sync Stripe
+                    </button>
+                  )}
                   {canFinance && r.provider === 'nowpayments' && r.provider_ref && ['pending', 'expired', 'review'].includes(r.status) && (
                     <button
                       className="ad-btn blue"
@@ -348,6 +401,117 @@ function Purchases({ rows, q, setQ, status, setStatus, onSearch, act, canFinance
                     >
                       ↻ Sync NOWPayments
                     </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+function MailPayouts({ rows, act, canFinance }) {
+  const [carrier, setCarrier] = useState({});
+  const [tracking, setTracking] = useState({});
+  const post = (id, a, body, label) => act(() => api.admin.post(`mail-payouts/${id}/${a}`, body), label || `Mail payout ${a} recorded.`);
+  const reason = (label) => window.prompt(`${label} — enter reason (5+ chars):`);
+  return (
+    <div>
+      {canFinance && (
+        <div className="ad-row" style={{ justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className="ad-btn gray"
+            onClick={() => act(async () => {
+              const res = await api.admin.get('export/transactions?type=mail_payouts');
+              triggerCsvDownload(res.filename || 'mail_payouts.csv', res.csv || '');
+            }, 'Mail payouts CSV exported.')}
+          >
+            Export Mail Payouts CSV
+          </button>
+        </div>
+      )}
+      {!rows.length ? <p>No mailed payout requests yet.</p> : (
+        <table className="ad-table">
+          <thead>
+            <tr>
+              <th>Created</th>
+              <th>Player / KYC</th>
+              <th>Amount</th>
+              <th>Payee &amp; Mailing Address</th>
+              <th>Status / Dispatch</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>
+                  {new Date(r.created_at).toLocaleString()}
+                  <div className="ad-mono">{r.id}</div>
+                </td>
+                <td>
+                  {r.account_email || r.email}
+                  <div className="ad-mono">{r.user_id}</div>
+                  <span className="ad-flag">KYC: {r.kyc_status || 'none'}</span>
+                </td>
+                <td><b>{usd(r.amount_sc_cents)}</b></td>
+                <td>
+                  <div><b>{r.full_name}</b></div>
+                  <div>{r.address_line1}{r.address_line2 ? `, ${r.address_line2}` : ''}</div>
+                  <div>{r.city}, {r.state} {r.postal_code}</div>
+                  <div style={{ fontSize: '.78rem', opacity: 0.85 }}>{r.email}{r.phone ? ` · ${r.phone}` : ''}</div>
+                  {r.delivery_notes && <div className="ad-flag">Note: {r.delivery_notes}</div>}
+                </td>
+                <td>
+                  <b>{r.status}</b>
+                  {r.carrier && <div>{r.carrier}{r.tracking_number ? `: ${r.tracking_number}` : ''}</div>}
+                  {r.mailed_at && <div style={{ fontSize: '.74rem' }}>Mailed: {new Date(r.mailed_at).toLocaleDateString()}</div>}
+                  {r.reason && <div className="ad-flag">{r.reason}</div>}
+                </td>
+                <td>
+                  {canFinance && (
+                    <>
+                      {r.status === 'pending_review' && (
+                        <button className="ad-btn" onClick={() => post(r.id, 'approve', {}, 'Mail payout approved.')}>Approve</button>
+                      )}{' '}
+                      {['pending_review', 'approved'].includes(r.status) && (
+                        <div className="ad-row" style={{ marginTop: 4 }}>
+                          <input
+                            className="ad-in"
+                            style={{ width: 90 }}
+                            placeholder="Carrier"
+                            value={carrier[r.id] ?? 'USPS'}
+                            onChange={(e) => setCarrier({ ...carrier, [r.id]: e.target.value })}
+                          />
+                          <input
+                            className="ad-in"
+                            style={{ width: 150 }}
+                            placeholder="Tracking # (optional)"
+                            value={tracking[r.id] || ''}
+                            onChange={(e) => setTracking({ ...tracking, [r.id]: e.target.value })}
+                          />
+                          <button
+                            className="ad-btn blue"
+                            onClick={() => post(r.id, 'mailed', { carrier: carrier[r.id] || 'USPS', trackingNumber: tracking[r.id] || '' }, 'Marked as mailed.')}
+                          >
+                            Mark Mailed
+                          </button>
+                        </div>
+                      )}
+                      {['approved', 'mailed'].includes(r.status) && (
+                        <button className="ad-btn" style={{ marginTop: 4 }} onClick={() => post(r.id, 'complete', {}, 'Mail payout marked completed and ledger settled.')}>
+                          Mark Completed
+                        </button>
+                      )}{' '}
+                      {['pending_review', 'approved'].includes(r.status) && (
+                        <button className="ad-btn red" style={{ marginTop: 4 }} onClick={() => { const x = reason('Reject mail payout'); if (x) post(r.id, 'reject', { reason: x }, 'Mail payout rejected & SC returned.'); }}>
+                          Reject
+                        </button>
+                      )}
+                    </>
                   )}
                 </td>
               </tr>
@@ -568,6 +732,228 @@ function Player({ me, act, flash, playerId, setPlayerId }) {
           )}</h4>
           <Simple rows={led} cols={['created_at', 'type', 'currency', 'bucket', 'amount', 'balance_before', 'balance_after', 'ref_id']} />
         </>
+      )}
+    </div>
+  );
+}
+
+function JackpotHealthTab({ health }) {
+  const sc = health?.currencies?.SC;
+  const gc = health?.currencies?.GC;
+  const fmtCur = (val, cur) =>
+    cur === 'SC'
+      ? `$${Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} SC`
+      : `${Math.round(Number(val || 0)).toLocaleString('en-US')} GC`;
+
+  return (
+    <div>
+      <div className="ad-kpis">
+        <div className="ad-kpi"><small>Config Version</small><strong style={{ fontSize: '0.95rem' }}>{health?.version}</strong></div>
+        <div className="ad-kpi"><small>SC Accrued Prog. Liability</small><strong>{fmtCur(sc?.totalAccruedProgressiveLiability, 'SC')}</strong></div>
+        <div className="ad-kpi"><small>SC Recommended Launch Reserve</small><strong>{fmtCur(sc?.totalRecommendedLaunchReserve, 'SC')}</strong></div>
+        <div className="ad-kpi"><small>GC Accrued Prog. Liability</small><strong>{fmtCur(gc?.totalAccruedProgressiveLiability, 'GC')}</strong></div>
+      </div>
+
+      {['SC', 'GC'].map((cur) => {
+        const block = health?.currencies?.[cur];
+        if (!block) return null;
+        return (
+          <div key={cur} style={{ marginBottom: 18 }}>
+            <h4>{cur === 'SC' ? 'Sweeps Coins (SC — Redeemable Liability)' : 'Gold Coins (GC — Social Economy)'}</h4>
+            <table className="ad-table">
+              <thead>
+                <tr>
+                  <th>Tier</th>
+                  <th>Type</th>
+                  <th>Live Pool</th>
+                  <th>Seed</th>
+                  <th>Accrued Liability</th>
+                  <th>Overflow Reservoir</th>
+                  <th>Reserve Accrual Net</th>
+                  <th>Rec. Launch Reserve</th>
+                  <th>Total Wagered</th>
+                  <th>Total Paid</th>
+                  <th>Hits</th>
+                  <th>Realized / Th. RTP</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(block.tiers || []).map((t) => (
+                  <tr key={`${cur}-${t.tierId}`}>
+                    <td><strong>{String(t.tierId || '').toUpperCase()}</strong></td>
+                    <td>{t.type}</td>
+                    <td>{fmtCur(t.currentPool, cur)}</td>
+                    <td>{fmtCur(t.seed, cur)}</td>
+                    <td>{fmtCur(t.accruedProgressiveLiability, cur)}</td>
+                    <td>{fmtCur(t.overflowReservoir, cur)}</td>
+                    <td>{fmtCur(t.reserveAccrualNet, cur)}</td>
+                    <td>{fmtCur(t.recommendedLaunchReserve, cur)}</td>
+                    <td>{fmtCur(t.totalWagered, cur)}</td>
+                    <td>{fmtCur(t.totalPaid, cur)}</td>
+                    <td>{t.hitCount}</td>
+                    <td>{t.realizedRtpPct.toFixed(3)}% / {t.theoreticalRtpPct.toFixed(3)}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+
+      <h4>Recent Verified Jackpot Awards ({(health?.recentWinners || []).length})</h4>
+      <Simple
+        rows={health?.recentWinners || []}
+        cols={['createdAt', 'confirmationCode', 'winnerAlias', 'currency', 'tierLabel', 'type', 'payout', 'seedAmount', 'progressiveAmount']}
+      />
+    </div>
+  );
+}
+
+function RetentionAnalyticsTab({ analytics }) {
+  const t = analytics?.totals || {};
+  const r = analytics?.retention || {};
+  const f = analytics?.featureAdoption || {};
+  const m = analytics?.monetizationHealth || {};
+  const s = analytics?.satisfaction || {};
+
+  return (
+    <div>
+      <p style={{ color: '#8b949e', fontSize: '.82rem', marginTop: 0 }}>{analytics?.methodologyNote}</p>
+      <div className="ad-kpis">
+        <div className="ad-kpi"><small>Registered Players</small><strong>{t.registeredPlayers || 0}</strong></div>
+        <div className="ad-kpi"><small>Tutorial Completion</small><strong>{t.tutorialCompletionRatePct || 0}%</strong></div>
+        <div className="ad-kpi"><small>Game Launches</small><strong>{t.gameLaunches || 0}</strong></div>
+        <div className="ad-kpi"><small>D1 Retention</small><strong>{r.d1?.ratePct || 0}%</strong></div>
+        <div className="ad-kpi"><small>D7 Retention</small><strong>{r.d7?.ratePct || 0}%</strong></div>
+        <div className="ad-kpi"><small>D30 Retention</small><strong>{r.d30?.ratePct || 0}%</strong></div>
+        <div className="ad-kpi"><small>Purchase Conversion</small><strong>{m.purchaseConversionRatePct || 0}%</strong></div>
+        <div className="ad-kpi"><small>Refund / Dispute Rate</small><strong>{m.refundDisputeRatePct || 0}%</strong></div>
+        <div className="ad-kpi"><small>Satisfaction Avg (1–5)</small><strong>{s.averageRating ?? 'N/A'} ({s.responses || 0})</strong></div>
+      </div>
+
+      <h4>Feature Adoption</h4>
+      <div className="ad-kpis">
+        <div className="ad-kpi"><small>Achievements Completed</small><strong>{f.achievementsCompleted || 0}</strong></div>
+        <div className="ad-kpi"><small>Relics Collected</small><strong>{f.collectionItemsEarned || 0}</strong></div>
+        <div className="ad-kpi"><small>Collection Sets Done</small><strong>{f.collectionSetsCompleted || 0}</strong></div>
+        <div className="ad-kpi"><small>Event Participants</small><strong>{f.eventParticipants || 0}</strong></div>
+        <div className="ad-kpi"><small>Accepted Friendships</small><strong>{f.activeFriendships || 0}</strong></div>
+        <div className="ad-kpi"><small>Cosmetic Gifts Sent</small><strong>{f.cosmeticGiftsSent || 0}</strong></div>
+        <div className="ad-kpi"><small>RG Limits Configured</small><strong>{f.rgLimitsConfigured || 0}</strong></div>
+      </div>
+
+      <h4>Recent Player Satisfaction Feedback ({(s.recentFeedback || []).length})</h4>
+      <Simple
+        rows={s.recentFeedback || []}
+        cols={['created_at', 'alias', 'rating', 'category', 'lifecycle_stage', 'comment']}
+      />
+    </div>
+  );
+}
+
+function EventsPromosTab({ data, act, canAdmin }) {
+  const [evForm, setEvForm] = useState({ type: 'weekend', title: '', subtitle: '', description: '', communityGoal: 0, status: 'active' });
+  const [prForm, setPrForm] = useState({ code: '', title: '', description: '', gcAmount: 1000, xpAmount: 100, maxRedemptions: 500 });
+
+  return (
+    <div>
+      <h4>Live &amp; Scheduled Modular Events ({data.events.length})</h4>
+      {canAdmin && (
+        <div className="ad-row" style={{ background: '#161b22', padding: 10, borderRadius: 8 }}>
+          <select className="ad-in" value={evForm.type} onChange={(e) => setEvForm({ ...evForm, type: e.target.value })}>
+            {['weekend', 'seasonal', 'themed_machine', 'collection', 'achievement_challenge', 'community', 'tournament'].map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
+          <input className="ad-in" placeholder="Event title" value={evForm.title} onChange={(e) => setEvForm({ ...evForm, title: e.target.value })} />
+          <input className="ad-in" placeholder="Subtitle" value={evForm.subtitle} onChange={(e) => setEvForm({ ...evForm, subtitle: e.target.value })} />
+          <input className="ad-in" type="number" placeholder="Community Goal (0 if n/a)" value={evForm.communityGoal} onChange={(e) => setEvForm({ ...evForm, communityGoal: Number(e.target.value) })} />
+          <button
+            className="ad-btn blue"
+            onClick={() => act(() => api.admin.post('events', evForm), 'Event saved & audited.')}
+          >
+            Save Event
+          </button>
+        </div>
+      )}
+      <Simple rows={data.events} cols={['id', 'type', 'title', 'status', 'participantsCount', 'community_progress', 'community_goal']} />
+
+      <h4 style={{ marginTop: 18 }}>Promotional Campaigns ({data.promos.length})</h4>
+      {canAdmin && (
+        <div className="ad-row" style={{ background: '#161b22', padding: 10, borderRadius: 8 }}>
+          <input className="ad-in" placeholder="CODE (e.g. SPRING26)" value={prForm.code} onChange={(e) => setPrForm({ ...prForm, code: e.target.value.toUpperCase() })} />
+          <input className="ad-in" placeholder="Campaign Title" value={prForm.title} onChange={(e) => setPrForm({ ...prForm, title: e.target.value })} />
+          <input className="ad-in" type="number" placeholder="GC Amount" value={prForm.gcAmount} onChange={(e) => setPrForm({ ...prForm, gcAmount: Number(e.target.value) })} />
+          <input className="ad-in" type="number" placeholder="XP Amount" value={prForm.xpAmount} onChange={(e) => setPrForm({ ...prForm, xpAmount: Number(e.target.value) })} />
+          <button
+            className="ad-btn"
+            onClick={() => act(() => api.admin.post('promos', prForm), 'Promo code saved & audited.')}
+          >
+            Save Promo
+          </button>
+        </div>
+      )}
+      <Simple rows={data.promos} cols={['code', 'title', 'gc_amount', 'xp_amount', 'redemption_count', 'max_redemptions', 'active']} />
+    </div>
+  );
+}
+
+function ConfigModerationTab({ data, act, canFinance, canAdmin }) {
+  const [cfgKey, setCfgKey] = useState('rewards.daily');
+  const [cfgCat, setCfgCat] = useState('rewards');
+  const [cfgJson, setCfgJson] = useState('{"baseGc": 750, "baseXp": 60, "baseShards": 25}');
+
+  return (
+    <div>
+      <h4>Non-RNG Game, Reward, Cosmetic &amp; Achievement Configuration</h4>
+      <p style={{ color: '#8b949e', fontSize: '.8rem', marginTop: 0 }}>
+        Authoritative RNG, RTP, and payout odds are immutable and rejected if targeted here.
+      </p>
+      {canAdmin && (
+        <div className="ad-row" style={{ background: '#161b22', padding: 10, borderRadius: 8 }}>
+          <input className="ad-in" value={cfgKey} onChange={(e) => setCfgKey(e.target.value)} placeholder="Config key" />
+          <select className="ad-in" value={cfgCat} onChange={(e) => setCfgCat(e.target.value)}>
+            {['game', 'rewards', 'cosmetics', 'achievements', 'social', 'promo'].map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+          <input className="ad-in" style={{ flex: 1, minWidth: 220 }} value={cfgJson} onChange={(e) => setCfgJson(e.target.value)} placeholder="JSON object" />
+          <button
+            className="ad-btn blue"
+            onClick={() => act(() => api.admin.post('config', { key: cfgKey, category: cfgCat, value: JSON.parse(cfgJson) }), 'Configuration updated & logged.')}
+          >
+            Save Config
+          </button>
+        </div>
+      )}
+      <Simple
+        rows={(data.config || []).map((c) => ({ ...c, value: JSON.stringify(c.value) }))}
+        cols={['key', 'category', 'value', 'updatedBy', 'updatedAt']}
+      />
+
+      <h4 style={{ marginTop: 18 }}>Community Moderation Queue ({(data.flagged || []).length})</h4>
+      {(data.flagged || []).length === 0 ? (
+        <p style={{ color: '#8b949e' }}>No reported or flagged community messages.</p>
+      ) : (
+        <table className="ad-table">
+          <thead><tr><th>Alias</th><th>Message</th><th>Reports</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+            {data.flagged.map((m) => (
+              <tr key={m.id}>
+                <td>{m.author_alias}</td>
+                <td>{m.body}</td>
+                <td>{m.reports_count}</td>
+                <td>{m.moderation_status}</td>
+                <td>
+                  {canFinance && (
+                    <div className="ad-row" style={{ margin: 0 }}>
+                      <button className="ad-btn" onClick={() => act(() => api.admin.post(`community/${m.id}/moderate`, { status: 'approved' }), 'Message approved.')}>Approve</button>
+                      <button className="ad-btn red" onClick={() => act(() => api.admin.post(`community/${m.id}/moderate`, { status: 'removed' }), 'Message removed.')}>Remove</button>
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </div>
   );

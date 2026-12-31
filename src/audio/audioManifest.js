@@ -30,6 +30,83 @@ export const MIX_BUS_GAINS = Object.freeze({
   celebration: dbToGain(MIX_LEVELS_DB.celebration),
 });
 
+// Phase 4: Calibrated Salon Convolution Reverb Send Levels per Bus
+export const REVERB_SEND_LEVELS = Object.freeze({
+  button: 0.0,       // Tactile UI stays dry & immediate
+  reel: 0.06,        // Subtle cabinet body resonance
+  win: 0.16,         // Warm velvet lounge bloom on genuine net wins
+  bonus: 0.24,       // Expansive chamber acoustics on bonus events
+  celebration: 0.30, // Luxurious Las Vegas hall tail on major wins & jackpots
+});
+
+// Phase 2 & 6: Testable Audio Arrangement Profiles (A/B/C Player Testing & Personalization)
+export const AUDIO_PROFILES = Object.freeze({
+  grand_vegas: {
+    id: 'grand_vegas',
+    label: 'Grand Vegas Studio',
+    subtitle: 'Balanced luxury clarity, subtle salon reverb & stereo stage',
+    warmthLowpassHz: 2600,
+    warmthQ: 0.65,
+    reverbWetScale: 1.0,
+    compressorThreshold: -16.0,
+    compressorKnee: 16.0,
+    compressorRatio: 3.8,
+    limiterThreshold: -1.8,
+    stereoWidth: 1.0,
+  },
+  velvet_lounge: {
+    id: 'velvet_lounge',
+    label: 'Velvet Lounge',
+    subtitle: 'Ultra-warm low-fatigue 1.45 kHz silk roll-off for marathon play',
+    warmthLowpassHz: 1450,
+    warmthQ: 0.6,
+    reverbWetScale: 0.68,
+    compressorThreshold: -17.5,
+    compressorKnee: 18.0,
+    compressorRatio: 3.5,
+    limiterThreshold: -2.0,
+    stereoWidth: 0.85,
+  },
+  night_clarity: {
+    id: 'night_clarity',
+    label: 'Night / Clarity',
+    subtitle: 'Compressed dynamic range & dry signal clarity for mobile/quiet play',
+    warmthLowpassHz: 2100,
+    warmthQ: 0.55,
+    reverbWetScale: 0.25,
+    compressorThreshold: -22.0,
+    compressorKnee: 12.0,
+    compressorRatio: 6.0,
+    limiterThreshold: -3.2,
+    stereoWidth: 0.5,
+  },
+});
+
+// Phase 4 & 5: Dynamic Range Management Overrides
+export const DYNAMIC_RANGE_MODES = Object.freeze({
+  standard: {
+    id: 'standard',
+    label: 'Standard',
+    thresholdOffsetDb: 0,
+    ratioScale: 1.0,
+    limiterOffsetDb: 0,
+  },
+  night: {
+    id: 'night',
+    label: 'Night / Quiet',
+    thresholdOffsetDb: -6.0,
+    ratioScale: 1.55,
+    limiterOffsetDb: -1.5,
+  },
+  wide: {
+    id: 'wide',
+    label: 'Wide Cinema',
+    thresholdOffsetDb: 3.0,
+    ratioScale: 0.72,
+    limiterOffsetDb: 0.4,
+  },
+});
+
 // Phase 3A: Background Music Context Tracks
 export const MUSIC_TRACKS = Object.freeze({
   main: {
@@ -59,8 +136,16 @@ export const MUSIC_TRACKS = Object.freeze({
   bonus: {
     id: 'bonus',
     title: 'Royal Bonus Chamber',
-    subtitle: 'Bonus Round Luxury Groove',
+    subtitle: 'Bonus Round Luxury Groove (D Minor)',
     src: '/assets/audio/music/bonus_chamber_loop.mp3',
+    loop: true,
+    usesAdaptiveBed: false,
+  },
+  bonus_celestial: {
+    id: 'bonus_celestial',
+    title: 'Celestial Temple Overdrive',
+    subtitle: 'Guardian & Boss Bonus Suite (E Minor)',
+    src: '/assets/audio/music/bonus_celestial_overdrive_loop.mp3',
     loop: true,
     usesAdaptiveBed: false,
   },
@@ -149,6 +234,8 @@ export const SFX_POOLS = Object.freeze({
     files: [
       '/assets/audio/sfx/menu_nav_01.mp3',
       '/assets/audio/sfx/menu_nav_02.mp3',
+      '/assets/audio/sfx/menu_nav_03.mp3',
+      '/assets/audio/sfx/menu_nav_04.mp3',
     ],
   },
   settingsToggle: {
@@ -174,6 +261,7 @@ export const SFX_POOLS = Object.freeze({
       '/assets/audio/sfx/spin_init_01.mp3',
       '/assets/audio/sfx/spin_init_02.mp3',
       '/assets/audio/sfx/spin_init_03.mp3',
+      '/assets/audio/sfx/spin_init_04.mp3',
     ],
   },
   reelAccel: {
@@ -194,7 +282,11 @@ export const SFX_POOLS = Object.freeze({
     preload: 'critical',
     loop: true,
     maxDetuneCents: 0,
-    files: ['/assets/audio/sfx/reel_spin_loop.mp3'],
+    files: [
+      '/assets/audio/sfx/reel_spin_loop.mp3',
+      '/assets/audio/sfx/reel_spin_loop_02.mp3',
+      '/assets/audio/sfx/reel_spin_loop_03.mp3',
+    ],
   },
   reelStop: {
     bus: 'reel',
@@ -208,6 +300,20 @@ export const SFX_POOLS = Object.freeze({
       '/assets/audio/sfx/reel_stop_03.mp3',
       '/assets/audio/sfx/reel_stop_04.mp3',
       '/assets/audio/sfx/reel_stop_05.mp3',
+      '/assets/audio/sfx/reel_stop_06.mp3',
+      '/assets/audio/sfx/reel_stop_07.mp3',
+      '/assets/audio/sfx/reel_stop_08.mp3',
+    ],
+  },
+  symbolLandHigh: {
+    bus: 'reel',
+    priority: 3,
+    cooldownMs: 35,
+    preload: 'critical',
+    maxDetuneCents: 14,
+    files: [
+      '/assets/audio/sfx/symbol_land_high_01.mp3',
+      '/assets/audio/sfx/symbol_land_high_02.mp3',
     ],
   },
   symbolLandSpecial: {
@@ -260,6 +366,7 @@ export const SFX_POOLS = Object.freeze({
       '/assets/audio/sfx/win_small_01.mp3',
       '/assets/audio/sfx/win_small_02.mp3',
       '/assets/audio/sfx/win_small_03.mp3',
+      '/assets/audio/sfx/win_small_04.mp3',
     ],
   },
   winMedium: {
@@ -272,6 +379,7 @@ export const SFX_POOLS = Object.freeze({
       '/assets/audio/sfx/win_medium_01.mp3',
       '/assets/audio/sfx/win_medium_02.mp3',
       '/assets/audio/sfx/win_medium_03.mp3',
+      '/assets/audio/sfx/win_medium_04.mp3',
     ],
   },
   winLarge: {
@@ -283,7 +391,24 @@ export const SFX_POOLS = Object.freeze({
     files: [
       '/assets/audio/sfx/win_large_01.mp3',
       '/assets/audio/sfx/win_large_02.mp3',
+      '/assets/audio/sfx/win_large_03.mp3',
     ],
+  },
+  jackpotMini: {
+    bus: 'celebration',
+    priority: 8,
+    cooldownMs: 400,
+    preload: 'bonus',
+    maxDetuneCents: 0,
+    files: ['/assets/audio/sfx/jackpot_mini.mp3'],
+  },
+  jackpotMinor: {
+    bus: 'celebration',
+    priority: 9,
+    cooldownMs: 450,
+    preload: 'bonus',
+    maxDetuneCents: 0,
+    files: ['/assets/audio/sfx/jackpot_minor.mp3'],
   },
   jackpotMajor: {
     bus: 'celebration',
@@ -293,6 +418,14 @@ export const SFX_POOLS = Object.freeze({
     maxDetuneCents: 0,
     files: ['/assets/audio/sfx/jackpot_major.mp3'],
   },
+  jackpotGrand: {
+    bus: 'celebration',
+    priority: 11,
+    cooldownMs: 600,
+    preload: 'bonus',
+    maxDetuneCents: 0,
+    files: ['/assets/audio/sfx/jackpot_grand.mp3'],
+  },
 
   // Bonus, Free Spins, Multiplier, Achievement & Collection Events
   bonusActivate: {
@@ -301,7 +434,11 @@ export const SFX_POOLS = Object.freeze({
     cooldownMs: 350,
     preload: 'gameplay',
     maxDetuneCents: 0,
-    files: ['/assets/audio/sfx/bonus_activate.mp3'],
+    files: [
+      '/assets/audio/sfx/bonus_activate.mp3',
+      '/assets/audio/sfx/bonus_activate_02.mp3',
+      '/assets/audio/sfx/bonus_activate_03.mp3',
+    ],
   },
   freeSpinsActivate: {
     bus: 'bonus',
@@ -309,7 +446,10 @@ export const SFX_POOLS = Object.freeze({
     cooldownMs: 350,
     preload: 'gameplay',
     maxDetuneCents: 0,
-    files: ['/assets/audio/sfx/free_spins_activate.mp3'],
+    files: [
+      '/assets/audio/sfx/free_spins_activate.mp3',
+      '/assets/audio/sfx/free_spins_activate_02.mp3',
+    ],
   },
   multiplierActivate: {
     bus: 'bonus',
@@ -325,7 +465,11 @@ export const SFX_POOLS = Object.freeze({
     cooldownMs: 300,
     preload: 'bonus',
     maxDetuneCents: 0,
-    files: ['/assets/audio/sfx/achievement_unlocked.mp3'],
+    files: [
+      '/assets/audio/sfx/achievement_unlocked.mp3',
+      '/assets/audio/sfx/achievement_unlocked_02.mp3',
+      '/assets/audio/sfx/achievement_unlocked_03.mp3',
+    ],
   },
   collectionCompleted: {
     bus: 'celebration',
@@ -356,6 +500,10 @@ export const SFX_POOLS = Object.freeze({
       '/assets/audio/sfx/coin_collect_02.mp3',
       '/assets/audio/sfx/coin_collect_03.mp3',
       '/assets/audio/sfx/coin_collect_04.mp3',
+      '/assets/audio/sfx/coin_collect_05.mp3',
+      '/assets/audio/sfx/coin_collect_06.mp3',
+      '/assets/audio/sfx/coin_collect_07.mp3',
+      '/assets/audio/sfx/coin_collect_08.mp3',
     ],
   },
   metallicChime: {

@@ -8,13 +8,26 @@
 //  4. Slam stop / Final reel settles -> immediately fades out reelSpinLoop
 // ============================================================================
 
+import { audioCaptionBus, CAPTION_CATEGORIES } from './AudioCaptionBus.js';
+
 const REEL_STEREO_PAN = [-0.42, -0.21, 0, 0.21, 0.42];
+const REEL_COLUMN_PITCH = [0.95, 0.975, 1.0, 1.025, 1.05];
+// Maps each column to a distinct pair inside the 8-variation reelStop pool so
+// every reel ascends subtly left-to-right AND alternates textures across spins.
+const REEL_COLUMN_VARIATION_PAIRS = [
+  [0, 5],
+  [1, 6],
+  [2, 7],
+  [3, 5],
+  [4, 7],
+];
 
 export class SpinAudioController {
   constructor({ sfxManager }) {
     this.sfxManager = sfxManager;
     this.isSpinLoopActive = false;
     this.stoppedReelsCount = 0;
+    this.spinCounter = 0;
     this.spinSequenceLog = [];
   }
 
@@ -34,9 +47,13 @@ export class SpinAudioController {
   /** Step 2-4: Spin confirmed & reels begin moving. */
   onSpinInitiated({ isTurbo = false } = {}) {
     this.stoppedReelsCount = 0;
-    this._record('spin_initiated', { isTurbo });
+    this.spinCounter++;
+    this._record('spin_initiated', { isTurbo, spinCounter: this.spinCounter });
 
-    this.sfxManager.play('spinInit', { volume: 0.82 });
+    this.sfxManager.playLayered([
+      { poolName: 'spinInit', volume: 0.82 },
+      { poolName: 'reelAccel', volume: isTurbo ? 0.5 : 0.65, delaySec: 0.035 },
+    ]);
 
     // Start silky, low-fatigue continuous reel spin bed
     const started = this.sfxManager.startLoop('reel_spin', 'reelSpinLoop', {
@@ -48,20 +65,35 @@ export class SpinAudioController {
   }
 
   /** Step 5-9: Individual reel locks into final position. */
-  onReelStopped(colIndex = 0, { hasSpecial = false, hasSpecialSlam = false, hitOrder = 1 } = {}) {
+  onReelStopped(
+    colIndex = 0,
+    { hasSpecial = false, hasSpecialSlam = false, hasHighSymbol = false, hitOrder = 1 } = {}
+  ) {
     const safeCol = Math.max(0, Math.min(4, Number(colIndex) || 0));
     const pan = REEL_STEREO_PAN[safeCol] ?? 0;
     this.stoppedReelsCount++;
-    this._record('reel_stopped', { colIndex: safeCol, hasSpecial, hasSpecialSlam });
+    this._record('reel_stopped', { colIndex: safeCol, hasSpecial, hasSpecialSlam, hasHighSymbol });
 
-    // Column-aligned pentatonic reel-stop variation with subtle stereo positioning
+    // Column-aligned 8-variation anti-fatigue reel-stop with subtle stereo & pitch progression
+    const pair = REEL_COLUMN_VARIATION_PAIRS[safeCol] || [safeCol, safeCol];
+    const variationIdx = pair[this.spinCounter % pair.length];
     this.sfxManager.play('reelStop', {
-      variationIndex: safeCol,
+      variationIndex: variationIdx,
       pan,
+      playbackRate: REEL_COLUMN_PITCH[safeCol] ?? 1.0,
       volume: 0.95,
       cooldownMs: 18,
       cooldownKey: `reelStop_col_${safeCol}`,
     });
+
+    // Warm resonant bronze accent for premium/wild high-value symbol landings
+    if (hasHighSymbol && !hasSpecial && !hasSpecialSlam) {
+      this.sfxManager.play('symbolLandHigh', {
+        pan: pan * 0.7,
+        volume: 0.74,
+        cooldownMs: 35,
+      });
+    }
 
     // Crystalline gold bell accent for Scatter / Wild / Guardian Awakener symbols
     if (hasSpecial || hasSpecialSlam) {
@@ -71,6 +103,14 @@ export class SpinAudioController {
         pan: pan * 0.75,
         volume: hasSpecialSlam ? 1.0 : 0.78,
         cooldownMs: 30,
+      });
+      audioCaptionBus.emit({
+        label: `Special Symbol Landed (Reel ${safeCol + 1})`,
+        detail: hitOrder >= 2 ? `Scatter harmonic step ${hitOrder}` : 'Golden resonance bell',
+        category: CAPTION_CATEGORIES.BONUS,
+        soundId: 'symbolLandSpecial',
+        ttlMs: 1600,
+        priority: 2,
       });
     }
 

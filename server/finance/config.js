@@ -154,12 +154,31 @@ export function loadConfig(env = process.env, overrides = {}) {
     },
 
     providers: {
-      // 'sandbox' is hard-disabled in production; 'square' and 'stripe' are permanently disabled
-      // because their seller agreements prohibit dual-currency sweepstakes casinos.
-      enabled: list(env.DC_PAYMENT_PROVIDERS, isProd ? [] : ['sandbox'])
-        .map((p) => p.toLowerCase())
-        .filter((p) => p !== 'square' && p !== 'stripe'),
+      // 'sandbox' is hard-disabled in production.
+      // 'stripe' (Card, Apple Pay, Google Pay, Cash App Pay & Link via Payment Element) and
+      // 'square' (Cash App Pay + Card / Apple Pay / Google Pay) activate only when listed + configured.
+      enabled: list(env.DC_PAYMENT_PROVIDERS, isProd ? [] : ['sandbox']).map((p) => p.toLowerCase()),
       sandboxWebhookSecret: env.DC_SANDBOX_WEBHOOK_SECRET || (isProd ? null : 'dev-only-sandbox-webhook-secret'),
+      stripe: {
+        secretKey: env.STRIPE_SECRET_KEY ? String(env.STRIPE_SECRET_KEY).trim() : null,
+        publishableKey: (env.VITE_STRIPE_PUBLISHABLE_KEY || env.STRIPE_PUBLISHABLE_KEY)
+          ? String(env.VITE_STRIPE_PUBLISHABLE_KEY || env.STRIPE_PUBLISHABLE_KEY).trim()
+          : null,
+        webhookSecret: env.STRIPE_WEBHOOK_SECRET ? String(env.STRIPE_WEBHOOK_SECRET).trim() : null,
+        apiVersion: env.STRIPE_API_VERSION ? String(env.STRIPE_API_VERSION).trim() : '2026-03-25.dahlia',
+        apiBase: String(env.STRIPE_API_BASE || 'https://api.stripe.com').trim().replace(/\/+$/, ''),
+        domain: String(env.DOMAIN || (isProd ? 'https://oopsiwon.com' : 'http://localhost:3001')).trim().replace(/\/+$/, ''),
+        statementDescriptorSuffix: env.STRIPE_STATEMENT_DESCRIPTOR_SUFFIX || 'EGYPTSLOTS',
+      },
+      square: {
+        environment: String(env.SQUARE_ENVIRONMENT || (isProd ? 'production' : 'sandbox')).trim().toLowerCase(),
+        accessToken: env.SQUARE_ACCESS_TOKEN ? String(env.SQUARE_ACCESS_TOKEN).trim() : null,
+        applicationId: env.SQUARE_APPLICATION_ID ? String(env.SQUARE_APPLICATION_ID).trim() : null,
+        locationId: env.SQUARE_LOCATION_ID ? String(env.SQUARE_LOCATION_ID).trim() : null,
+        webhookSignatureKey: env.SQUARE_WEBHOOK_SIGNATURE_KEY ? String(env.SQUARE_WEBHOOK_SIGNATURE_KEY).trim() : null,
+        webhookUrl: env.SQUARE_WEBHOOK_URL ? String(env.SQUARE_WEBHOOK_URL).trim() : null,
+        apiVersion: String(env.SQUARE_API_VERSION || '2025-01-23').trim(),
+      },
       nowpayments: {
         environment: env.NOWPAYMENTS_ENVIRONMENT || (isProd ? 'production' : 'sandbox'),
         baseUrl: env.NOWPAYMENTS_BASE_URL || env.CRYPTO_GATEWAY_BASE_URL || null,

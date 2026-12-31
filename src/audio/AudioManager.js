@@ -23,6 +23,7 @@ import { AmbientAudioController } from './AmbientAudioController.js';
 import { SpinAudioController } from './SpinAudioController.js';
 import { RewardAudioController } from './RewardAudioController.js';
 import { BonusAudioController } from './BonusAudioController.js';
+import { audioCaptionBus } from './AudioCaptionBus.js';
 import { soundEngine } from './soundEngine.js';
 import { ambientMusicEngine } from './ambientMusicEngine.js';
 import { tactileImpact } from '../plugins/tactileImpactPlugin.js';
@@ -35,6 +36,7 @@ export class AudioManager {
     this._onFirstGesture = null;
 
     this.volume = new VolumeController();
+    this.captions = audioCaptionBus;
     this.loader = new AudioAssetLoader({ maxConcurrent: 4, fetchTimeoutMs: 7000 });
     this.music = new MusicManager({
       volumeController: this.volume,
@@ -75,6 +77,8 @@ export class AudioManager {
           soundEngine.playSpinStart?.();
         } else if (poolName === 'reelStop') {
           soundEngine.playReelStop?.(opts.variationIndex ?? 0, false);
+        } else if (poolName === 'symbolLandHigh') {
+          soundEngine.playReelStop?.(opts.variationIndex ?? 2, false);
         } else if (poolName === 'symbolLandSpecial') {
           soundEngine.playSpecialTileSlam?.(opts.variationIndex ?? 0, 1);
         } else if (poolName === 'outcomePartialReturn' || poolName === 'outcomeBreakEven') {
@@ -85,7 +89,12 @@ export class AudioManager {
           soundEngine.playWinCelebration?.('super');
         } else if (poolName === 'winLarge') {
           soundEngine.playWinCelebration?.('big');
-        } else if (poolName === 'jackpotMajor') {
+        } else if (
+          poolName === 'jackpotMini' ||
+          poolName === 'jackpotMinor' ||
+          poolName === 'jackpotMajor' ||
+          poolName === 'jackpotGrand'
+        ) {
           soundEngine.playWinCelebration?.('ultra');
         } else if (poolName === 'bonusActivate' || poolName === 'freeSpinsActivate') {
           soundEngine.playBonusTrigger?.();
@@ -127,6 +136,7 @@ export class AudioManager {
     this.sfx.syncVolumes();
     this.music.syncVolumes();
     this.ambience.syncVolumes();
+    this.captions.setEnabled(Boolean(settings.visualCaptions));
 
     // Immediately silence spin loop if muted mid-spin
     if (!sfxAudible) {
@@ -154,6 +164,25 @@ export class AudioManager {
       }
     };
     document.addEventListener('visibilitychange', this._onVisibilityChange);
+
+    // Respect OS / browser page lifecycle (mobile app switch / lock screen / Bluetooth route drop)
+    this._onPageHide = () => {
+      this.spin.stopAll();
+      if (this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    };
+    window.addEventListener('pagehide', this._onPageHide);
+
+    // Respect OS prefers-reduced-motion when respectSystemSettings is enabled
+    try {
+      const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+      if (mq && mq.matches && this.volume.getState().respectSystemSettings) {
+        if (this.volume.getState().dynamicRangeMode === 'wide') {
+          this.volume.setDynamicRangeMode('standard');
+        }
+      }
+    } catch (_) {}
 
     // Passive first-gesture unlock listener (respects browser autoplay policies)
     this._onFirstGesture = () => {
@@ -270,6 +299,9 @@ export class AudioManager {
       activeVoices: this.sfx.activeVoices.size,
       activeLoops: this.sfx.activeLoops.size,
       activeBonusType: this.bonus.activeBonusType,
+      reverbActive: Boolean(this.sfx.reverbConvolver),
+      monoMix: Boolean(this.sfx.monoMix),
+      captionsEnabled: this.captions.isEnabled(),
     };
   }
 
@@ -282,6 +314,10 @@ export class AudioManager {
       document.removeEventListener('visibilitychange', this._onVisibilityChange);
       this._onVisibilityChange = null;
     }
+    if (this._onPageHide && typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', this._onPageHide);
+      this._onPageHide = null;
+    }
     if (this._onFirstGesture && typeof window !== 'undefined') {
       window.removeEventListener('pointerdown', this._onFirstGesture);
       window.removeEventListener('keydown', this._onFirstGesture);
@@ -292,4 +328,4 @@ export class AudioManager {
 }
 
 export const audioManager = new AudioManager();
-export { ambientMusicEngine, soundEngine };
+export { ambientMusicEngine, soundEngine, audioCaptionBus };

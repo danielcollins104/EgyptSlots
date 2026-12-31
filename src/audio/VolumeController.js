@@ -9,6 +9,9 @@
 
 export const AUDIO_SETTINGS_STORAGE_KEY = 'dc_casino_audio_settings_v1';
 
+const VALID_PROFILES = new Set(['grand_vegas', 'velvet_lounge', 'night_clarity']);
+const VALID_DR_MODES = new Set(['standard', 'night', 'wide']);
+
 export const DEFAULT_AUDIO_SETTINGS = Object.freeze({
   masterVolume: 0.85,
   musicVolume: 0.55,
@@ -18,6 +21,12 @@ export const DEFAULT_AUDIO_SETTINGS = Object.freeze({
   musicMuted: false,
   sfxMuted: false,
   ambienceMuted: false,
+  // Phase 4, 5 & 6: Audio Arrangement Profile & Accessibility Settings
+  audioProfile: 'grand_vegas',
+  dynamicRangeMode: 'standard',
+  monoMix: false,
+  visualCaptions: false,
+  respectSystemSettings: true,
 });
 
 function clamp01(val, fallback) {
@@ -51,6 +60,18 @@ export class VolumeController {
           musicMuted: Boolean(parsed.musicMuted),
           sfxMuted: Boolean(parsed.sfxMuted),
           ambienceMuted: Boolean(parsed.ambienceMuted),
+          audioProfile: VALID_PROFILES.has(parsed.audioProfile)
+            ? parsed.audioProfile
+            : DEFAULT_AUDIO_SETTINGS.audioProfile,
+          dynamicRangeMode: VALID_DR_MODES.has(parsed.dynamicRangeMode)
+            ? parsed.dynamicRangeMode
+            : DEFAULT_AUDIO_SETTINGS.dynamicRangeMode,
+          monoMix: Boolean(parsed.monoMix),
+          visualCaptions: Boolean(parsed.visualCaptions),
+          respectSystemSettings:
+            parsed.respectSystemSettings === undefined
+              ? DEFAULT_AUDIO_SETTINGS.respectSystemSettings
+              : Boolean(parsed.respectSystemSettings),
         };
         return;
       }
@@ -221,6 +242,54 @@ export class VolumeController {
   toggleAmbienceMute() {
     this.setAmbienceMuted(!this.state.ambienceMuted);
     return this.state.ambienceMuted;
+  }
+
+  setAudioProfile(profileId) {
+    if (!VALID_PROFILES.has(profileId) || this.state.audioProfile === profileId) return;
+    this.state.audioProfile = profileId;
+    this._persist();
+    this._emit();
+  }
+
+  setDynamicRangeMode(mode) {
+    if (!VALID_DR_MODES.has(mode) || this.state.dynamicRangeMode === mode) return;
+    this.state.dynamicRangeMode = mode;
+    this._persist();
+    this._emit();
+  }
+
+  setMonoMix(enabled) {
+    const next = Boolean(enabled);
+    if (this.state.monoMix === next) return;
+    this.state.monoMix = next;
+    this._persist();
+    this._emit();
+  }
+
+  toggleMonoMix() {
+    this.setMonoMix(!this.state.monoMix);
+    return this.state.monoMix;
+  }
+
+  setVisualCaptions(enabled) {
+    const next = Boolean(enabled);
+    if (this.state.visualCaptions === next) return;
+    this.state.visualCaptions = next;
+    this._persist();
+    this._emit();
+  }
+
+  toggleVisualCaptions() {
+    this.setVisualCaptions(!this.state.visualCaptions);
+    return this.state.visualCaptions;
+  }
+
+  setRespectSystemSettings(enabled) {
+    const next = Boolean(enabled);
+    if (this.state.respectSystemSettings === next) return;
+    this.state.respectSystemSettings = next;
+    this._persist();
+    this._emit();
   }
 
   resetDefaults() {

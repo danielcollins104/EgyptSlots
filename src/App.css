@@ -1658,45 +1658,47 @@ body {
   filter: drop-shadow(0 0 28px rgba(251, 191, 36, 1)) brightness(1.24) saturate(1.4) !important;
 }
 
-/* Stage 2+ Spinning Sacred Chakra Halo Ring & Stage 4+ Crown Halo */
+/* Stage 2+ Subtle Sacred Chakra Halo Ring & Stage 4+ Crown Halo (strictly behind character) */
 .guardian-stage-2-halo-ring {
   position: absolute;
   top: 10%;
   left: 50%;
-  width: 118px;
-  height: 118px;
-  margin-left: -59px;
+  width: 112px;
+  height: 112px;
+  margin-left: -56px;
   border-radius: 50%;
   pointer-events: none;
   z-index: 0;
-  border: 2px dashed rgba(0, 240, 255, 0.82);
-  box-shadow: 0 0 24px rgba(0, 240, 255, 0.65), inset 0 0 16px rgba(0, 240, 255, 0.4);
-  animation: stageHaloSpin 9s linear infinite;
+  opacity: 0.42;
+  border: 1.5px dashed rgba(0, 240, 255, 0.55);
+  box-shadow: 0 0 18px rgba(0, 240, 255, 0.35), inset 0 0 12px rgba(0, 240, 255, 0.22);
+  animation: stageHaloSpin 12s linear infinite;
 }
 
 .bastet-halo-ring {
-  border-color: rgba(251, 191, 36, 0.88);
-  box-shadow: 0 0 24px rgba(251, 191, 36, 0.7), inset 0 0 16px rgba(239, 68, 68, 0.45);
+  border-color: rgba(251, 191, 36, 0.58);
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.38), inset 0 0 12px rgba(239, 68, 68, 0.24);
   animation-direction: reverse;
 }
 
 .guardian-stage-4-crown-halo {
   position: absolute;
-  top: 2%;
+  top: 3%;
   left: 50%;
-  width: 148px;
-  height: 148px;
-  margin-left: -74px;
+  width: 142px;
+  height: 142px;
+  margin-left: -71px;
   border-radius: 50%;
   pointer-events: none;
   z-index: 0;
-  border: 3px solid rgba(255, 255, 255, 0.9);
-  box-shadow: 0 0 38px rgba(0, 240, 255, 0.95), 0 0 68px rgba(56, 189, 248, 0.8), inset 0 0 24px rgba(255, 255, 255, 0.75);
-  animation: stageHaloSpin 5s linear infinite reverse;
+  opacity: 0.48;
+  border: 2px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 0 26px rgba(0, 240, 255, 0.55), 0 0 48px rgba(56, 189, 248, 0.38), inset 0 0 16px rgba(255, 255, 255, 0.35);
+  animation: stageHaloSpin 7.5s linear infinite reverse;
 }
 
 .bastet-crown-halo {
-  box-shadow: 0 0 38px rgba(251, 191, 36, 0.98), 0 0 68px rgba(239, 68, 68, 0.85), inset 0 0 24px rgba(255, 255, 255, 0.75);
+  box-shadow: 0 0 26px rgba(251, 191, 36, 0.58), 0 0 48px rgba(239, 68, 68, 0.4), inset 0 0 16px rgba(255, 255, 255, 0.35);
 }
 
 @keyframes stageHaloSpin {
@@ -2161,7 +2163,9 @@ body {
   height: 100%;
   overflow: visible;
   will-change: transform, opacity;
-  filter: drop-shadow(0 0 12px rgba(0, 240, 255, 0.88));
+  opacity: 0.46;
+  mix-blend-mode: screen;
+  filter: drop-shadow(0 0 10px rgba(0, 240, 255, 0.65));
 }
 
 .guardian-acro-fx.acro-side-right .guardian-acro-svg {
@@ -2378,6 +2382,27 @@ body {
 .right-col .anubis-guardian-figure {
   animation: hypnoticPulseRight 4.9s cubic-bezier(0.42, 0.0, 0.58, 1.0) infinite;
   animation-delay: 1.1s;
+}
+
+/* Lockstep Unison Phase: Both guardians breathe and pulse in exact rhythmic sync during unison dances */
+.anubis-guardian-column.guardian-unison-sync .anubis-guardian-figure {
+  animation: hypnoticUnisonGroove 2.034s cubic-bezier(0.42, 0.0, 0.58, 1.0) infinite !important;
+  animation-delay: 0s !important;
+}
+
+@keyframes hypnoticUnisonGroove {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  25% {
+    transform: translateY(-4px) scale(1.018);
+  }
+  50% {
+    transform: translateY(-1px) scale(1.006);
+  }
+  75% {
+    transform: translateY(-6px) scale(1.024);
+  }
 }
 
 /* Hypnotic respiration: slow, undulating rhythm of divine levitation, chest expansion, and cosmic presence */
@@ -3179,14 +3204,18 @@ body {
   text-shadow: 0 0 10px #ff00ff, 0 2px 4px #000;
 }
 
-/* Fluid AI Martial Arts & Dance Guardian Motion Video */
+/* Fluid AI Martial Arts, Tai Chi, Liquid & Unison Dance Guardian Motion Video
+   Double-buffered crossfade host: zero blank flash, zero hard cuts, continuous flow */
 .guardian-motion-video-host {
   position: relative;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  display: grid;
+  place-items: end center;
   width: 100%;
   height: 100%;
+}
+
+.guardian-motion-video-host > * {
+  grid-area: 1 / 1;
 }
 
 .guardian-motion-video {
@@ -3197,21 +3226,39 @@ body {
   object-fit: contain;
   pointer-events: none;
   background: transparent;
-  transition: opacity 0.45s ease;
+  transition: opacity 0.65s cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: opacity;
 }
 
-.guardian-motion-video.is-loading {
-  position: absolute;
-  inset: 0;
+.guardian-motion-video.is-loading,
+.guardian-motion-video.is-standby-slot {
   opacity: 0;
+  z-index: 1;
 }
 
-.guardian-motion-video.is-ready {
+.guardian-motion-video.is-ready,
+.guardian-motion-video.is-active-slot {
   opacity: 1;
+  z-index: 2;
 }
 
 .guardian-motion-video.guardian-video-screen-fallback {
   mix-blend-mode: screen;
+}
+
+/* Unobstructed live unison dance videos flanking the Big Win / Jackpot Altar */
+.bigwin-guardian-wing .guardian-motion-video-host {
+  width: 100%;
+  height: auto;
+}
+
+.bigwin-guardian-wing .bigwin-guardian-video {
+  width: 100%;
+  height: auto;
+  max-height: clamp(240px, 46vh, 420px);
+  object-fit: contain;
+  mask-image: none;
+  -webkit-mask-image: none;
 }
 
 /* Hide static closed-eye overlay when live fluid motion video is playing */
@@ -3928,6 +3975,37 @@ body {
   height: 100%;
   object-fit: contain;
   display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+.psd-spin-button img,
+.psd-wing-btn img {
+  pointer-events: none !important;
+  user-select: none;
+}
+
+.spin-alert-toast {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 65;
+  max-width: 92%;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(15, 8, 30, 0.94);
+  border: 1.5px solid rgba(251, 191, 36, 0.85);
+  color: #fef08a;
+  font-size: clamp(0.7rem, 1.4vw, 0.84rem);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72), 0 0 16px rgba(251, 191, 36, 0.25);
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .spin-btn-icon {
@@ -27128,6 +27206,154 @@ dialog::backdrop {
 .audio-track-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.audio-settings-a11y-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(251, 191, 36, 0.22);
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.audio-a11y-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.audio-a11y-heading {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #fde68a;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.audio-pill-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.audio-option-pill {
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.audio-option-pill.active {
+  border-color: #fbbf24;
+  background: rgba(245, 158, 11, 0.24);
+  color: #fef3c7;
+}
+
+.audio-a11y-toggles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.audio-a11y-toggle-btn {
+  min-height: 46px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  font-size: 0.76rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.audio-a11y-toggle-btn.active {
+  border-color: #34d399;
+  background: rgba(16, 185, 129, 0.2);
+  color: #d1fae5;
+}
+
+/* Visual Sound Captions HUD (D/HoH & Muted Play Accessibility) */
+.audio-caption-hud {
+  position: fixed;
+  left: 50%;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 9600;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 420px);
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: rgba(9, 11, 22, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
+  color: #f8fafc;
+  backdrop-filter: blur(8px);
+}
+
+.audio-caption-hud.audio-caption-neutral {
+  border-color: rgba(148, 163, 184, 0.65);
+}
+
+.audio-caption-hud.audio-caption-jackpot {
+  border-color: #facc15;
+  background: rgba(36, 18, 6, 0.94);
+}
+
+.audio-caption-hud.audio-caption-bonus {
+  border-color: #38bdf8;
+}
+
+.audio-caption-hud.audio-caption-achievement {
+  border-color: #34d399;
+}
+
+.audio-caption-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.2);
+  color: #fde047;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.audio-caption-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.audio-caption-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #f8fafc;
+}
+
+.audio-caption-detail {
+  font-size: 0.68rem;
+  color: #cbd5e1;
 }
 
 .audio-settings-footer {

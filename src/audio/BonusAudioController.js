@@ -10,6 +10,8 @@
 //  5. Restores main background music smoothly when the bonus concludes
 // ============================================================================
 
+import { audioCaptionBus, CAPTION_CATEGORIES } from './AudioCaptionBus.js';
+
 export class BonusAudioController {
   constructor({ sfxManager, musicManager, rewardController, ambientController, assetLoader }) {
     this.sfxManager = sfxManager;
@@ -24,24 +26,64 @@ export class BonusAudioController {
   enterBonus(bonusType = 'bonus_chamber') {
     const type = String(bonusType || 'bonus_chamber').toLowerCase();
     const isFreeSpins = type === 'free_spins' || type === 'blacklight_turbo';
-    const musicMode = isFreeSpins ? 'free_spins' : 'bonus';
+    const isCelestial =
+      type === 'celestial_overload' || type === 'guardian_climax' || type === 'ascension';
+    const musicMode = isFreeSpins
+      ? 'free_spins'
+      : isCelestial
+      ? 'bonus_celestial'
+      : 'bonus';
 
     this.activeBonusType = type;
 
     // Preload bonus SFX tier lazily on demand
     this.assetLoader?.preloadTier?.('bonus')?.catch?.(() => {});
 
-    // 1. Duck ambience & smoothly transition main music -> bonus / free-spins music
+    // 1. Duck ambience & smoothly transition main music -> feature-specific bonus music
     this.ambientController?.setDucked(true);
     this.musicManager?.setMode(musicMode, { fadeSec: 0.65 });
 
     // 2. Play distinctive activation sound
     if (isFreeSpins) {
-      this.sfxManager.play('freeSpinsActivate', { volume: 1.0 });
+      this.sfxManager.playLayered([
+        { poolName: 'freeSpinsActivate', volume: 1.0 },
+        { poolName: 'musicTransition', volume: 0.68, delaySec: 0.1 },
+      ]);
+      audioCaptionBus.emit({
+        label: type === 'blacklight_turbo' ? 'Blacklight Turbo Spins Activated' : 'Free Spins Mode Activated',
+        detail: 'High-energy soundtrack transition',
+        category: CAPTION_CATEGORIES.BONUS,
+        soundId: 'freeSpinsActivate',
+        ttlMs: 3200,
+        priority: 4,
+      });
+    } else if (isCelestial) {
+      this.sfxManager.playLayered([
+        { poolName: 'bonusActivate', variationIndex: 1, volume: 1.0 },
+        { poolName: 'musicTransition', volume: 0.7, delaySec: 0.1 },
+      ]);
+      audioCaptionBus.emit({
+        label: 'Celestial Temple Bonus Entered',
+        detail: 'E-Minor orchestral overdrive soundtrack',
+        category: CAPTION_CATEGORIES.BONUS,
+        soundId: 'bonusActivate',
+        ttlMs: 3200,
+        priority: 4,
+      });
     } else {
-      this.sfxManager.play('bonusActivate', { volume: 1.0 });
+      this.sfxManager.playLayered([
+        { poolName: 'bonusActivate', volume: 1.0 },
+        { poolName: 'musicTransition', volume: 0.68, delaySec: 0.1 },
+      ]);
+      audioCaptionBus.emit({
+        label: 'Bonus Chamber Entered',
+        detail: 'Royal bonus soundtrack transition',
+        category: CAPTION_CATEGORIES.BONUS,
+        soundId: 'bonusActivate',
+        ttlMs: 3200,
+        priority: 4,
+      });
     }
-    this.sfxManager.play('musicTransition', { volume: 0.68, delaySec: 0.1 });
   }
 
   playFeatureCue(cueType, meta = {}) {

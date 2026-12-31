@@ -34,13 +34,49 @@ export function buildCsp(cfg = config) {
   // Google Identity Services (Sign in with Google button + One Tap), only when a client ID is configured.
   const hasGoogle = Boolean(cfg.google?.clientIds?.length);
   const gsi = hasGoogle ? 'https://accounts.google.com/gsi/' : '';
-  // Crypto On-Ramp / Off-Ramp embedded widgets (Coinbase Onramp/Offramp & MoonPay) + NMI Collect.js, only when configured.
-  // Square and Stripe are permanently disabled and never whitelisted in CSP.
+  // Crypto On-Ramp / Off-Ramp embedded widgets (Coinbase Onramp/Offramp & MoonPay), NMI Collect.js,
+  // Stripe Payment Element, and Square Web Payments SDK (Cash App Pay + Card / Apple Pay / Google Pay),
+  // ONLY when enabled and configured.
   const rampProviders = [...(cfg.onOffRamp?.enabledProviders || []), ...(cfg.onOffRamp?.enabledOffRampProviders || [])];
   const hasCoinbaseRamp = rampProviders.includes('coinbase') && Boolean(cfg.onOffRamp?.coinbase?.apiKeyName);
   const hasMoonPayRamp = rampProviders.includes('moonpay') && Boolean(cfg.onOffRamp?.moonpay?.publishableKey);
   const mpProd = cfg.onOffRamp?.moonpay?.environment === 'production';
   const hasNmi = (cfg.providers?.enabled || []).includes('nmi') && Boolean(cfg.providers?.nmi?.securityKey && cfg.providers?.nmi?.tokenizationKey);
+  const stCfg = cfg.providers?.stripe || {};
+  const hasStripe =
+    (cfg.providers?.enabled || []).includes('stripe') &&
+    /^(sk|rk)_(live|test)_/.test(String(stCfg.secretKey || '').trim()) &&
+    /^pk_(live|test)_/.test(String(stCfg.publishableKey || '').trim()) &&
+    /^whsec_/.test(String(stCfg.webhookSecret || '').trim()) &&
+    /^(sk|rk)_live_/.test(String(stCfg.secretKey || '').trim()) === String(stCfg.publishableKey || '').trim().startsWith('pk_live_');
+  const stripeScriptHosts = hasStripe ? ['https://js.stripe.com', 'https://*.js.stripe.com'] : [];
+  const stripeConnectHosts = hasStripe
+    ? ['https://api.stripe.com', 'https://r.stripe.com', 'https://q.stripe.com', 'https://m.stripe.network', 'https://link.com', 'https://*.link.com', 'https://api.cash.app', 'https://sandbox.api.cash.app']
+    : [];
+  const stripeFrameHosts = hasStripe
+    ? ['https://js.stripe.com', 'https://*.js.stripe.com', 'https://hooks.stripe.com', 'https://m.stripe.network', 'https://link.com', 'https://*.link.com', 'https://cash.app', 'https://*.cash.app']
+    : [];
+  const stripeImgHosts = hasStripe ? ['https://*.stripe.com', 'https://*.link.com', 'https://*.cash.app'] : [];
+  const sqCfg = cfg.providers?.square || {};
+  const hasSquare =
+    (cfg.providers?.enabled || []).includes('square') &&
+    Boolean(sqCfg.accessToken && sqCfg.applicationId && sqCfg.locationId && sqCfg.webhookSignatureKey && sqCfg.webhookUrl);
+  const sqProd = sqCfg.environment === 'production';
+  const sqScriptHosts = hasSquare
+    ? sqProd
+      ? ['https://web.squarecdn.com', 'https://pay.google.com', 'https://applepay.cdn-apple.com', 'https://kit.cash.app']
+      : ['https://sandbox.web.squarecdn.com', 'https://pay.google.com', 'https://applepay.cdn-apple.com', 'https://sandbox.kit.cash.app']
+    : [];
+  const sqConnectHosts = hasSquare
+    ? sqProd
+      ? ['https://pci-connect.squareup.com', 'https://connect.squareup.com', 'https://api.cash.app', 'https://pay.cash.app', 'https://pay.google.com']
+      : ['https://pci-connect.squareupsandbox.com', 'https://connect.squareupsandbox.com', 'https://sandbox.api.cash.app', 'https://sandbox.pay.cash.app', 'https://pay.google.com']
+    : [];
+  const sqFrameHosts = hasSquare
+    ? sqProd
+      ? ['https://web.squarecdn.com', 'https://connect.squareup.com', 'https://pay.cash.app', 'https://pay.google.com']
+      : ['https://sandbox.web.squarecdn.com', 'https://connect.squareupsandbox.com', 'https://sandbox.pay.cash.app', 'https://pay.google.com']
+    : [];
   let nmiOrigin = '';
   if (hasNmi) {
     try { nmiOrigin = new URL(cfg.providers.nmi.apiBase || 'https://secure.nmi.com').origin; } catch { nmiOrigin = 'https://secure.nmi.com'; }
@@ -50,6 +86,8 @@ export function buildCsp(cfg = config) {
     ...(hasCoinbaseRamp ? ['https://pay.coinbase.com'] : []),
     ...(hasMoonPayRamp ? (mpProd ? ['https://buy.moonpay.com', 'https://sell.moonpay.com'] : ['https://buy-sandbox.moonpay.com', 'https://sell-sandbox.moonpay.com', 'https://buy.moonpay.com', 'https://sell.moonpay.com']) : []),
     ...nmiWalletHosts,
+    ...stripeFrameHosts,
+    ...sqFrameHosts,
   ].join(' ');
   const scriptSrc = [
     "'self'",
@@ -57,16 +95,20 @@ export function buildCsp(cfg = config) {
     ...(hasGoogle ? ['https://accounts.google.com/gsi/client'] : []),
     ...(hasMoonPayRamp ? ['https://static.moonpay.com'] : []),
     ...nmiWalletHosts,
+    ...stripeScriptHosts,
+    ...sqScriptHosts,
     ...hashes,
     ...(handlerHashes.length ? ["'unsafe-hashes'", ...handlerHashes] : []),
   ].join(' ');
-  const imgSrc = ["'self'", 'data:', 'blob:', ...(hasGoogle ? ['https://*.googleusercontent.com'] : [])].join(' ');
+  const imgSrc = ["'self'", 'data:', 'blob:', ...(hasGoogle ? ['https://*.googleusercontent.com'] : []), ...stripeImgHosts, ...(hasSquare ? ['https://*.cash.app', 'https://*.squarecdn.com'] : [])].join(' ');
   const mpConnect = hasMoonPayRamp ? 'https://api.moonpay.com https://static.moonpay.com' : '';
+  const stConnect = stripeConnectHosts.join(' ');
+  const sqConnect = sqConnectHosts.join(' ');
   return [
     "default-src 'self'", `script-src ${scriptSrc}`,
-    `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com ${gsi ? 'https://accounts.google.com/gsi/style' : ''}`.trim(), "font-src 'self' data: https://fonts.gstatic.com",
+    `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com ${gsi ? 'https://accounts.google.com/gsi/style' : ''}`.trim(), `font-src 'self' data: https://fonts.gstatic.com${hasSquare ? ' https://square-fonts-production-f.squarecdn.com https://d1g145x70srn7h.cloudfront.net' : ''}`,
     `img-src ${imgSrc}`, "media-src 'self' data: blob:", "worker-src 'self' blob:",
-    `connect-src 'self' ${cfg.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')} ${gsi} ${rampFrames} ${mpConnect}`.replace(/\s+/g, ' ').trim(),
+    `connect-src 'self' ${cfg.corsOrigins.filter((o) => o.startsWith('https://')).join(' ')} ${gsi} ${rampFrames} ${mpConnect} ${stConnect} ${sqConnect}`.replace(/\s+/g, ' ').trim(),
     `frame-src 'self' ${gsi} ${rampFrames}`.replace(/\s+/g, ' ').trim(),
     "frame-ancestors 'self'", "base-uri 'self'", "form-action 'self'", "object-src 'none'",
   ].join('; ');
@@ -77,7 +119,7 @@ const STATIC_HEADERS = {
   'X-Frame-Options': 'SAMEORIGIN',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy':
-    'camera=(self "https://buy.moonpay.com" "https://buy-sandbox.moonpay.com" "https://sell.moonpay.com" "https://sell-sandbox.moonpay.com"), microphone=(), geolocation=(self), payment=(self "https://secure.nmi.com" "https://pay.google.com" "https://buy.moonpay.com" "https://buy-sandbox.moonpay.com")',
+    'camera=(self "https://buy.moonpay.com" "https://buy-sandbox.moonpay.com" "https://sell.moonpay.com" "https://sell-sandbox.moonpay.com"), microphone=(), geolocation=(self), payment=(self "https://js.stripe.com" "https://secure.nmi.com" "https://web.squarecdn.com" "https://sandbox.web.squarecdn.com" "https://pay.google.com" "https://buy.moonpay.com" "https://buy-sandbox.moonpay.com")',
   'Content-Security-Policy': buildCsp(),
 };
 if (config.isProd) STATIC_HEADERS['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';

@@ -23,8 +23,8 @@ const AURA_LABELS = {
  * MissionsPanel — 4-Tab Royal Trials, Weekly Grand Decrees & Pharaoh's Royal Pass Hub.
  * Touch-ergonomic (48px+ targets), responsive on Desktop, iOS & Android.
  */
-export default function MissionsPanel({ api, vipProg = null, onClose = null }) {
-  const [tab, setTab] = useState('daily'); // 'daily' | 'story' | 'weekly' | 'pass' | 'dynasty'
+export default function MissionsPanel({ api, vipProg = null, initialTab = 'daily', onClose = null }) {
+  const [tab, setTab] = useState(initialTab || 'daily'); // 'daily' | 'story' | 'weekly' | 'pass' | 'dynasty'
   if (!api) return null;
   const {
     view,
