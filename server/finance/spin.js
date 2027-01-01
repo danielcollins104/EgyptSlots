@@ -361,6 +361,25 @@ export class SpinService {
     });
   }
 
+  /**
+   * Seals both guardians back to Stage 0 (Dormant Stone Statues) when starting a brand new game session.
+   * Never alters wallet balances, VIP XP, collector meter, missions, or open bonus sessions.
+   */
+  resetGuardians(userId) {
+    return this.db.tx(() => {
+      this._ensureGameState(userId);
+      const now = nowIso();
+      this.db.run(
+        `UPDATE player_game_state
+         SET anubis_charge = 0, bastet_charge = 0, next_guardian = 'anubis', updated_at = ?
+         WHERE user_id = ?`,
+        now,
+        userId
+      );
+      return { anubisCharge: 0, bastetCharge: 0, nextGuardian: 'anubis' };
+    });
+  }
+
   _presentBonusSession(b) {
     const isSC = b.currency === 'SC';
     const f = (u) => (isSC ? u / 100 : u);
@@ -470,8 +489,12 @@ export class SpinService {
       let bonusTrigger = null;
       const nextTotalWins = (gs.total_wins || 0) + (out.winUnits > 0 ? 1 : 0);
 
-      // 1. Guardian charge progression: starts as Dormant Stone (0/4) and earns charges
-      //    deliberately via high-impact cascades (>= 4x bet) OR every 20th winning spin.
+      // 1. Guardian charge progression: starts as Dormant Stone Statues (0/4) on every brand new game.
+      //    - Stage 0 -> 1 (Theatrical Stone Breakout): Winning spins awaken each dormant stone statue
+      //      so players experience the dramatic stone-shatter reveal early in every new game.
+      //    - Stage 1 -> 4: Escalates deliberately via high-impact cascades (>= 4x bet) OR every 20th winning spin.
+      const hasDormantStatue = nextAnubis === 0 || nextBastet === 0;
+      const shouldAwakenFromStone = out.winUnits > 0 && hasDormantStatue;
       const isStrongGuardianCascade = Boolean(out.cascade && out.winUnits >= bet * 4);
       const earnedMilestoneUnlock =
         !out.cascade && out.winUnits > 0 && nextTotalWins % 20 === 0 && (nextAnubis < 4 || nextBastet < 4);
@@ -482,13 +505,28 @@ export class SpinService {
         nextAnubis = 0;
         nextBastet = 0;
         nextGuardian = 'anubis';
-      } else if (isStrongGuardianCascade || earnedMilestoneUnlock) {
+      } else if (shouldAwakenFromStone || isStrongGuardianCascade || earnedMilestoneUnlock) {
         if (nextAnubis < 4 || nextBastet < 4) {
           let chosen = nextGuardian;
-          if (out.cascade?.hasAnubisRelic && !out.cascade?.hasBastetRelic && nextAnubis < 4) chosen = 'anubis';
-          else if (out.cascade?.hasBastetRelic && !out.cascade?.hasAnubisRelic && nextBastet < 4) chosen = 'bastet';
-          else if (chosen === 'anubis' && nextAnubis >= 4) chosen = 'bastet';
-          else if (chosen === 'bastet' && nextBastet >= 4) chosen = 'anubis';
+          if (hasDormantStatue) {
+            // Prioritize awakening sealed stone statues before escalating an already-awakened guardian
+            if (nextAnubis === 0 && nextBastet === 0) {
+              if ((out.cascade?.hasBastetRelic || lotusCount > 0) && !out.cascade?.hasAnubisRelic && scepterCount === 0) {
+                chosen = 'bastet';
+              } else if ((out.cascade?.hasAnubisRelic || scepterCount > 0) && !out.cascade?.hasBastetRelic && lotusCount === 0) {
+                chosen = 'anubis';
+              } else {
+                chosen = nextGuardian;
+              }
+            } else {
+              chosen = nextAnubis === 0 ? 'anubis' : 'bastet';
+            }
+          } else {
+            if (out.cascade?.hasAnubisRelic && !out.cascade?.hasBastetRelic && nextAnubis < 4) chosen = 'anubis';
+            else if (out.cascade?.hasBastetRelic && !out.cascade?.hasAnubisRelic && nextBastet < 4) chosen = 'bastet';
+            else if (chosen === 'anubis' && nextAnubis >= 4) chosen = 'bastet';
+            else if (chosen === 'bastet' && nextBastet >= 4) chosen = 'anubis';
+          }
 
           if (chosen === 'anubis') {
             nextAnubis = Math.min(4, nextAnubis + 1);

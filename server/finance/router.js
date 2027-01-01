@@ -438,6 +438,7 @@ export class FinanceApiRouter {
 
     // Game (100% server-authoritative spins, progression, provably fair seeds & bonus sessions)
     this._r('GET', '/api/game/state', P, ({ f, user, geo }) => ({ state: f.spins.getGameState(user.id, { geo }) }));
+    this._r('POST', '/api/game/reset-guardians', P, ({ f, user }) => ({ guardians: f.spins.resetGuardians(user.id) }));
     this._r('POST', '/api/game/spin', { ...P, limit: 'spin' }, ({ f, user, body, idem, geo }) => ({ spin: f.spins.spin(user, { ...body, idempotencyKey: idem }, { geo }) }));
     this._r('POST', '/api/game/last50-boost', P, ({ f, user, geo }) => f.spins.claimLast50Boost(user, { geo }));
     this._r('POST', '/api/game/bonus/:id/resolve', P, ({ f, user, params, body, geo }) => ({ bonus: f.spins.resolveBonus(user, params.id, body || {}, { geo }) }));

@@ -125,9 +125,12 @@ export default function GuardianMotionVideo({
     [useWebm]
   );
 
-  // Double-buffered slot state: activeSlot is currently visible, standbySlot preloads incoming sequence
+  // Double-buffered slot state: initialize active slot synchronously on mount so video begins
+  // decoding & playing immediately on first render without a 1-frame empty mount race.
+  const initialSrc = targetEntry ? resolveSrc(targetEntry.sequence) : '';
+  const initialSeqId = targetEntry?.sequence?.id || '';
   const [slots, setSlots] = useState(() => [
-    { src: '', seqId: '', ready: false },
+    { src: initialSrc, seqId: initialSeqId, ready: false },
     { src: '', seqId: '', ready: false },
   ]);
   const [activeSlot, setActiveSlot] = useState(0);
@@ -135,12 +138,39 @@ export default function GuardianMotionVideo({
   activeSlotRef.current = activeSlot;
   const pendingSwapSlotRef = useRef(null);
   const cleanupTimerRef = useRef(null);
+  const standbyTimeoutRef = useRef(null);
+  const needsGestureUnlockRef = useRef(false);
+
+  const tryPlayVideo = useCallback((videoEl, rate = 1.0, resetTime = false) => {
+    if (!videoEl || !videoEl.getAttribute('src') || document.hidden) return;
+    try {
+      videoEl.muted = true;
+      videoEl.defaultMuted = true;
+      videoEl.playsInline = true;
+      videoEl.playbackRate = rate;
+      if (resetTime) {
+        videoEl.currentTime = 0;
+      }
+      const p = videoEl.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          needsGestureUnlockRef.current = true;
+        });
+      }
+    } catch {
+      needsGestureUnlockRef.current = true;
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
       if (cleanupTimerRef.current) {
         clearTimeout(cleanupTimerRef.current);
         cleanupTimerRef.current = null;
+      }
+      if (standbyTimeoutRef.current) {
+        clearTimeout(standbyTimeoutRef.current);
+        standbyTimeoutRef.current = null;
       }
     };
   }, []);
@@ -183,22 +213,58 @@ export default function GuardianMotionVideo({
     });
   }, [desiredSrc, desiredSeqId, allFailed, reducedMotion]);
 
-  // Apply playbackRate & lockstep syncEpoch reset (for exact dual-guardian unison!)
+  // Actively drive playback on BOTH active slot and any pending standby crossfade slot,
+  // plus recover automatically on tab focus or first user gesture if autoplay was deferred.
   useEffect(() => {
     if (allFailed || reducedMotion) return undefined;
 
-    const applyPlayback = () => {
-      const activeVideo = slotRefs.current[activeSlotRef.current];
-      if (!activeVideo) return;
-      try {
-        activeVideo.playbackRate = desiredRate;
-      } catch {}
-      if (!document.hidden && activeVideo.paused) {
-        activeVideo.play().catch(() => {});
+    const kickPlayback = () => {
+      const activeIdx = activeSlotRef.current;
+      const activeVideo = slotRefs.current[activeIdx];
+      if (activeVideo && activeVideo.getAttribute('src')) {
+        if (activeVideo.paused || activeVideo.ended) {
+          tryPlayVideo(activeVideo, desiredRate, activeVideo.ended);
+        } else {
+          try {
+            activeVideo.playbackRate = desiredRate;
+          } catch {}
+        }
+      }
+      const pendingIdx = pendingSwapSlotRef.current;
+      if (pendingIdx !== null && pendingIdx !== activeIdx) {
+        const standbyVideo = slotRefs.current[pendingIdx];
+        if (standbyVideo && standbyVideo.getAttribute('src') && standbyVideo.paused) {
+          tryPlayVideo(standbyVideo, desiredRate, false);
+        }
       }
     };
 
-    applyPlayback();
+    kickPlayback();
+    // Safety follow-up tick after React commits src attribute to DOM
+    const rafId = requestAnimationFrame(kickPlayback);
+
+    // Watchdog: if a standby crossfade clip stalls for >1.8s, keep active clip dancing so guardians never freeze
+    if (standbyTimeoutRef.current) {
+      clearTimeout(standbyTimeoutRef.current);
+      standbyTimeoutRef.current = null;
+    }
+    if (pendingSwapSlotRef.current !== null) {
+      standbyTimeoutRef.current = setTimeout(() => {
+        standbyTimeoutRef.current = null;
+        const pIdx = pendingSwapSlotRef.current;
+        if (pIdx !== null) {
+          const sv = slotRefs.current[pIdx];
+          if (sv && sv.getAttribute('src') && sv.readyState >= 2) {
+            tryPlayVideo(sv, desiredRate, false);
+          } else {
+            const av = slotRefs.current[activeSlotRef.current];
+            if (av && (av.paused || av.ended)) {
+              tryPlayVideo(av, desiredRate, av.ended);
+            }
+          }
+        }
+      }, 1800);
+    }
 
     const onVisibility = () => {
       slotRefs.current.forEach((v, idx) => {
@@ -208,31 +274,40 @@ export default function GuardianMotionVideo({
             v.pause();
           } catch {}
         } else if (idx === activeSlotRef.current && v.getAttribute('src')) {
-          v.play().catch(() => {});
+          tryPlayVideo(v, desiredRate, false);
         }
       });
     };
 
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
+    const onGestureUnlock = () => {
+      if (!needsGestureUnlockRef.current) return;
+      needsGestureUnlockRef.current = false;
+      kickPlayback();
     };
-  }, [desiredRate, activeSlot, allFailed, reducedMotion]);
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pointerdown', onGestureUnlock, { passive: true });
+    window.addEventListener('keydown', onGestureUnlock, { passive: true });
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (standbyTimeoutRef.current) {
+        clearTimeout(standbyTimeoutRef.current);
+        standbyTimeoutRef.current = null;
+      }
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pointerdown', onGestureUnlock);
+      window.removeEventListener('keydown', onGestureUnlock);
+    };
+  }, [desiredRate, activeSlot, slots, allFailed, reducedMotion, tryPlayVideo]);
 
   // Exact lockstep reset to t=0 whenever syncEpoch increments during Unison Mode
   useEffect(() => {
     if (!unisonMode || !syncEpoch || allFailed || reducedMotion) return;
     slotRefs.current.forEach((v) => {
       if (!v || !v.getAttribute('src')) return;
-      try {
-        v.currentTime = 0;
-        v.playbackRate = desiredRate;
-        if (!document.hidden) {
-          v.play().catch(() => {});
-        }
-      } catch {}
+      tryPlayVideo(v, desiredRate, true);
     });
-  }, [unisonMode, syncEpoch, desiredRate, allFailed, reducedMotion]);
+  }, [unisonMode, syncEpoch, desiredRate, allFailed, reducedMotion, tryPlayVideo]);
 
   const handleSlotPlaying = useCallback(
     (slotIdx) => {
@@ -252,6 +327,10 @@ export default function GuardianMotionVideo({
 
       if (pendingSwapSlotRef.current === slotIdx) {
         pendingSwapSlotRef.current = null;
+        if (standbyTimeoutRef.current) {
+          clearTimeout(standbyTimeoutRef.current);
+          standbyTimeoutRef.current = null;
+        }
         const prevSlotIdx = activeSlotRef.current;
         setActiveSlot(slotIdx);
         // Immediately pause and unmount the outgoing slot so two guardian frames never overlap
@@ -284,18 +363,16 @@ export default function GuardianMotionVideo({
       if (slotIdx !== activeSlotRef.current) return;
       if (shouldLoopSingle) {
         const v = slotRefs.current[slotIdx];
-        if (v && !document.hidden) {
-          try {
-            v.currentTime = 0;
-            v.play().catch(() => {});
-          } catch {}
-        }
+        tryPlayVideo(v, desiredRate, true);
         return;
       }
-      // Smoothly advance to the next rhythmic sequence in this stage's playlist
+      // Keep the active clip looping seamlessly while the next sequence loads into standby,
+      // preventing any freeze on the final frame while the incoming video decodes!
+      const v = slotRefs.current[slotIdx];
+      tryPlayVideo(v, desiredRate, true);
       setPlaylistIdx((idx) => (idx + 1) % playlist.length);
     },
-    [shouldLoopSingle, playlist.length]
+    [shouldLoopSingle, playlist.length, desiredRate, tryPlayVideo]
   );
 
   const handleSlotError = useCallback(
@@ -358,19 +435,29 @@ export default function GuardianMotionVideo({
             aria-hidden={slotIdx !== activeSlot}
             disablePictureInPicture
             controlsList="nodownload noplaybackrate"
+            onLoadedMetadata={() => {
+              const v = slotRefs.current[slotIdx];
+              if (v && v.paused && !document.hidden) {
+                tryPlayVideo(v, desiredRate, Boolean(unisonMode && syncEpoch > 0));
+              }
+            }}
+            onLoadedData={() => {
+              const v = slotRefs.current[slotIdx];
+              if (v && v.paused && !document.hidden) {
+                tryPlayVideo(v, desiredRate, Boolean(unisonMode && syncEpoch > 0));
+              }
+            }}
             onPlaying={() => handleSlotPlaying(slotIdx)}
+            onTimeUpdate={() => {
+              const v = slotRefs.current[slotIdx];
+              if (v && !v.paused && v.currentTime > 0 && !slot.ready) {
+                handleSlotPlaying(slotIdx);
+              }
+            }}
             onCanPlay={() => {
               const v = slotRefs.current[slotIdx];
               if (v && v.paused && !document.hidden) {
-                try {
-                  v.playbackRate = desiredRate;
-                } catch {}
-                if (unisonMode && syncEpoch > 0) {
-                  try {
-                    v.currentTime = 0;
-                  } catch {}
-                }
-                v.play().catch(() => {});
+                tryPlayVideo(v, desiredRate, Boolean(unisonMode && syncEpoch > 0));
               }
             }}
             onEnded={() => handleSlotEnded(slotIdx)}

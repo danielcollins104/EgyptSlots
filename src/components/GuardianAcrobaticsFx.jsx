@@ -236,7 +236,7 @@ const GuardianAcrobaticsFx = memo(function GuardianAcrobaticsFx({
       {!isStoneCrack && <div className="guardian-acro-stomp-ring" />}
 
       {/* Crisp Floating Martial Technique Pill */}
-      {activeMove.label && (
+      {activeMove.label && activeMove.showBadge !== false && (
         <div className={`guardian-acro-badge ${isStoneCrack ? 'stone-badge' : ''}`}>
           {isStoneCrack ? `🗿 ${activeMove.label}` : `⚡ ${activeMove.label}`}
         </div>

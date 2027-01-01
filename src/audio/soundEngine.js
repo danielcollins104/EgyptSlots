@@ -1538,6 +1538,195 @@ class SoundEngine {
     this.playSfxSample('coins', 0.5);
     this.playWinCelebration('big');
   }
+
+  /**
+   * DORMANT STONE STATUE TREMOR (Stage 0 Tap)
+   * Heavy ancient granite groan + crisp hairline crackle when tapping a sealed statue.
+   */
+  playStoneTremor() {
+    if (this.muted || !this._canPlay('stoneTremor', 260)) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    // Deep granite groan
+    this._playWarmNote({
+      freq: 76,
+      endFreq: 42,
+      startTime: now,
+      duration: 0.34,
+      peakGain: 0.14,
+      type: 'triangle',
+      filterCutoff: 210,
+      attackSec: 0.015,
+    });
+    // Mineral crack snap
+    this._playStoneNoiseBurst(now + 0.04, 0.09, 1350, 2.2, 0.085);
+    this._playStoneNoiseBurst(now + 0.14, 0.07, 920, 1.8, 0.055);
+  }
+
+  /**
+   * Internal filtered noise burst helper for crisp granite cracks, crumbling rubble,
+   * and limestone dust whoosh without harsh white-noise hiss.
+   */
+  _playStoneNoiseBurst(startTime, duration, centerFreq = 1100, q = 1.6, peakGain = 0.12) {
+    if (!this.ctx || !this.masterGain) return;
+    try {
+      const sampleRate = this.ctx.sampleRate || 44100;
+      const frames = Math.max(256, Math.round(sampleRate * duration));
+      const buf = this.ctx.createBuffer(1, frames, sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < frames; i++) {
+        const env = Math.pow(1 - i / frames, 1.7);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(centerFreq, startTime);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(180, centerFreq * 0.48), startTime + duration);
+      filter.Q.setValueAtTime(q, startTime);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(0.012, duration * 0.15));
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      src.start(startTime);
+      src.stop(startTime + duration + 0.02);
+    } catch (_) {}
+  }
+
+  /**
+   * THEATRICAL STONE STATUE BREAKOUT SYMPHONY (Stage 0 -> Stage 1 Awakening)
+   * Synchronized 1:1 with GuardianStoneBreakout visual timeline:
+   *  - 0.00s..0.72s: Seismic temple rumble + escalating granite fissure cracks + energy pressure swell
+   *  - 0.76s: Cataclysmic stone shatter detonation + tumbling rock rubble cascade
+   *  - 0.84s..1.95s: Majestic divine awakening chord bloom (cyan plasma vs golden solar harmony)
+   */
+  playStoneBreakout(guardian = 'anubis') {
+    if (this.muted || !this._canPlay(`stoneBreakout_${guardian}`, 900)) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const isAnubis = guardian !== 'bastet';
+    tactileImpact.onStoneBreakout?.(isAnubis ? 'anubis' : 'bastet');
+
+    const now = this.ctx.currentTime;
+
+    // ACT 1 (0.00s - 0.72s): Seismic rumble & accelerating fissure snaps
+    this._playWarmNote({
+      freq: 58,
+      endFreq: 34,
+      startTime: now,
+      duration: 0.76,
+      peakGain: 0.18,
+      type: 'sine',
+      filterCutoff: 165,
+      attackSec: 0.04,
+    });
+
+    // Four crisp escalating granite fissure cracks
+    const crackTimes = [0.06, 0.22, 0.40, 0.57];
+    crackTimes.forEach((offset, idx) => {
+      this._playStoneNoiseBurst(
+        now + offset,
+        0.08 + idx * 0.015,
+        1550 - idx * 140,
+        2.6,
+        0.09 + idx * 0.025
+      );
+      this._playWarmNote({
+        freq: 148 + idx * 24,
+        endFreq: 64,
+        startTime: now + offset,
+        duration: 0.11,
+        peakGain: 0.065 + idx * 0.016,
+        type: 'triangle',
+        filterCutoff: 420,
+        attackSec: 0.004,
+      });
+    });
+
+    // Rising energy charge swell inside the cracking stone
+    this._playWarmNote({
+      freq: isAnubis ? HARMONIC_SCALE.C3 : HARMONIC_SCALE.D3,
+      endFreq: isAnubis ? HARMONIC_SCALE.C5 : HARMONIC_SCALE.D5,
+      startTime: now + 0.12,
+      duration: 0.64,
+      peakGain: 0.085,
+      type: 'sine',
+      filterCutoff: 1600,
+      attackSec: 0.22,
+    });
+
+    // ACT 2 (0.76s): Cataclysmic Stone Shatter Detonation + Flying Rock Rubble Cascade
+    const shatterAt = now + 0.76;
+    this._playWarmNote({
+      freq: 118,
+      endFreq: 26,
+      startTime: shatterAt,
+      duration: 0.62,
+      peakGain: 0.24,
+      type: 'sine',
+      filterCutoff: 240,
+      attackSec: 0.006,
+    });
+    // Main explosive stone burst + lower limestone crumble
+    this._playStoneNoiseBurst(shatterAt, 0.36, 860, 0.85, 0.22);
+    this._playStoneNoiseBurst(shatterAt + 0.02, 0.44, 420, 0.9, 0.18);
+    // Cascading tumbling rock shards bouncing off the pedestal
+    [0.14, 0.26, 0.40, 0.56].forEach((dt, idx) => {
+      this._playStoneNoiseBurst(shatterAt + dt, 0.09, 1280 - idx * 180, 2.0, 0.095 - idx * 0.016);
+      this._playWarmNote({
+        freq: 135 - idx * 16,
+        endFreq: 52,
+        startTime: shatterAt + dt,
+        duration: 0.085,
+        peakGain: 0.06 - idx * 0.01,
+        type: 'triangle',
+        filterCutoff: 360,
+        attackSec: 0.004,
+      });
+    });
+
+    // ACT 3 (0.82s - 1.95s): Theatrical Divine Awakening Chord Bloom
+    const chord = isAnubis
+      ? [
+          HARMONIC_SCALE.C4,
+          HARMONIC_SCALE.E4,
+          HARMONIC_SCALE.G4,
+          HARMONIC_SCALE.C5,
+          HARMONIC_SCALE.E5,
+          HARMONIC_SCALE.G5,
+        ]
+      : [
+          HARMONIC_SCALE.D4,
+          HARMONIC_SCALE.G4,
+          HARMONIC_SCALE.A4,
+          HARMONIC_SCALE.D5,
+          HARMONIC_SCALE.G5,
+          HARMONIC_SCALE.A5,
+        ];
+
+    chord.forEach((freq, idx) => {
+      this._playWarmNote({
+        freq,
+        startTime: shatterAt + 0.06 + idx * 0.058,
+        duration: idx === chord.length - 1 ? 0.95 : 0.65,
+        peakGain: idx < 2 ? 0.085 : 0.072,
+        type: idx < 2 ? 'triangle' : 'sine',
+        filterCutoff: 2100,
+        attackSec: 0.02,
+      });
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();

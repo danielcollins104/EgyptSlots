@@ -19,7 +19,9 @@ export const CRITICAL_ASSET_MANIFEST = [
   { id: 'wild_glow', src: THEME_ASSETS.wildGlowImage1 || '/assets/psd/wild_glow_01.png', category: 'fx' },
   { id: 'anubis_tall_bg', src: THEME_ASSETS.tallColumnBgImage || '/assets/psd/anubis_tall_bg.png', category: 'fx' },
 
-  // 2. Neon Guardians (Base, Charged Tier 2, and Apex Tier 3)
+  // 2. Neon Guardians (Dormant Stone Statues + Base, Charged Tier 2, and Apex Tier 3)
+  { id: 'char_anubis_stone', src: GUARDIANS.left.stoneStatueImage, category: 'guardian' },
+  { id: 'char_bastet_stone', src: GUARDIANS.right.stoneStatueImage, category: 'guardian' },
   { id: 'char_anubis_base', src: GUARDIANS.left.bodyImage, category: 'guardian' },
   { id: 'char_bastet_base', src: GUARDIANS.right.bodyImage, category: 'guardian' },
   { id: 'char_anubis_charged', src: GUARDIANS.left.chargedBodyImage, category: 'guardian' },

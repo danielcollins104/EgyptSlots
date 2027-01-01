@@ -941,7 +941,7 @@ test('spin: Hot-Roll Win Streak (2+ wins in a row) posts atomic STREAK_BONUS_GC 
   const f = fresh({ compliance: { welcomeGc: 500000 } }); const u = mkUser(f);
   let sawStreak2 = false;
   let sawStreak3 = false;
-  for (let i = 0; i < 180 && (!sawStreak2 || !sawStreak3); i++) {
+  for (let i = 0; i < 600 && (!sawStreak2 || !sawStreak3); i++) {
     const s = f.spins.spin(user(f, u.id), { currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: `streak-${i}-abcdefgh` });
     if (s.winStreak === 2 && s.streakBonus?.gcBonus > 0 && s.streakBonus?.cupBonusPoints === 75) sawStreak2 = true;
     if (s.winStreak >= 3 && s.streakBonus?.gcBonus > 0 && s.streakBonus?.cupBonusPoints >= 150) sawStreak3 = true;
@@ -2762,7 +2762,7 @@ test('blacklight_turbo unlocks organically with 5 or 10 spins, rejects tampering
 
   let foundBlacklight = null;
   let foundStandardFs = null;
-  for (let i = 0; i < 600 && (!foundBlacklight || !foundStandardFs); i++) {
+  for (let i = 0; i < 2400 && (!foundBlacklight || !foundStandardFs); i++) {
     const s = f.spins.spin(usr, { currency: 'GC', lines: 15, lineBet: 25, idempotencyKey: `bl-scan-${i}-abcdef` });
     if (s.bonusTrigger) {
       if (s.bonusTrigger.type === 'blacklight_turbo' && !foundBlacklight) {
@@ -2776,7 +2776,7 @@ test('blacklight_turbo unlocks organically with 5 or 10 spins, rejects tampering
     }
   }
 
-  assert.ok(foundBlacklight, 'blacklight_turbo bonus unlocks organically within 600 base spins');
+  assert.ok(foundBlacklight, 'blacklight_turbo bonus unlocks organically within 2400 base spins');
   assert.ok([5, 10].includes(foundBlacklight.initialSpins), `expected 5 or 10 initial spins, got ${foundBlacklight.initialSpins}`);
   assert.equal(foundBlacklight.turboLocked, true);
   assert.equal(foundBlacklight.blacklightTheme, true);

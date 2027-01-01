@@ -310,6 +310,7 @@ export const api = {
     request('POST', '/api/game/spin', p, { idempotent: !idempotencyKey, idempotencyKey }),
   claimLast50Boost: () => request('POST', '/api/game/last50-boost', {}),
   gameState: () => request('GET', '/api/game/state'),
+  resetGuardians: () => request('POST', '/api/game/reset-guardians', {}),
   resolveBonus: (id, payload = {}) => request('POST', `/api/game/bonus/${encodeURIComponent(id)}/resolve`, payload),
   stepBonus: (id, payload = {}) => request('POST', `/api/game/bonus/${encodeURIComponent(id)}/step`, payload),
   seed: () => request('GET', '/api/game/seed'),

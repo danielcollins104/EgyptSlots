@@ -209,6 +209,35 @@ export const TACTILE_PRESETS = Object.freeze({
       flashAlpha: 0.14,
     },
   },
+  stoneBreakout: {
+    id: 'stoneBreakout',
+    haptic: {
+      kind: 'sequence',
+      steps: [
+        { delayMs: 60, kind: 'impact', style: ImpactStyle.Light },
+        { delayMs: 220, kind: 'impact', style: ImpactStyle.Medium },
+        { delayMs: 420, kind: 'impact', style: ImpactStyle.Medium },
+        { delayMs: 580, kind: 'impact', style: ImpactStyle.Heavy },
+        { delayMs: 760, kind: 'impact', style: ImpactStyle.Heavy },
+        { delayMs: 860, kind: 'notification', type: NotificationType.Success },
+      ],
+    },
+    webPattern: [18, 120, 26, 140, 34, 140, 48, 120, 88, 40, 52],
+    hitstopMs: 60,
+    cooldownMs: 500,
+    priority: 9,
+    recoil: {
+      y: 7.2,
+      scaleX: 1.016,
+      scaleY: 0.986,
+      rotation: 0.28,
+      holdMs: 60,
+      recoverSec: 0.32,
+      scalePunch: 1.024,
+      flashColor: '#00f0ff',
+      flashAlpha: 0.24,
+    },
+  },
   bigWinLineLock: {
     id: 'bigWinLineLock',
     haptic: {
@@ -1348,6 +1377,16 @@ class TactileImpactManager {
 
   onSolarFireball(opts = {}) {
     return this.triggerPreset('solarFireball', opts);
+  }
+
+  onStoneBreakout(guardian = 'anubis', opts = {}) {
+    const isAnubis = guardian !== 'bastet';
+    return this.triggerPreset('stoneBreakout', {
+      ...opts,
+      flashColor: isAnubis ? '#00f0ff' : '#fbbf24',
+      focalX: isAnubis ? 0.15 : 0.85,
+      focalY: 0.48,
+    });
   }
 
   getStats() {

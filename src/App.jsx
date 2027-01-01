@@ -83,6 +83,12 @@ import CabinetPillars from './components/CabinetPillars';
 import JackpotMarqueeBar from './components/JackpotMarqueeBar';
 import CabinetGlassOverlay from './components/CabinetGlassOverlay';
 import GuardianLightningStrike from './components/GuardianLightningStrike';
+import {
+  GuardianStoneStatueImage,
+  GuardianStoneBreakoutShell,
+  GuardianStoneBreakoutCanvas,
+  GuardianStoneBreakoutTheater,
+} from './components/GuardianStoneBreakout';
 import GuardianElementalFx from './components/GuardianElementalFx';
 import GuardianAcrobaticsFx from './components/GuardianAcrobaticsFx';
 import MissionsPanel from './components/MissionsPanel';
@@ -956,7 +962,16 @@ export default function App() {
   const [anubisActiveSeqLabel, setAnubisActiveSeqLabel] = useState('');
   const [bastetActiveSeqLabel, setBastetActiveSeqLabel] = useState('');
   const [guardianShowcase, setGuardianShowcase] = useState(null);
+  const [anubisBreakout, setAnubisBreakout] = useState(null);
+  const [bastetBreakout, setBastetBreakout] = useState(null);
+  const [stoneBreakoutEvents, setStoneBreakoutEvents] = useState([]);
+  const [stoneBreakoutTheater, setStoneBreakoutTheater] = useState(null);
+  const [stageStoneQuake, setStageStoneQuake] = useState(false);
   const guardianShowcaseTimerRef = useRef(null);
+  const anubisBreakoutTimersRef = useRef([]);
+  const bastetBreakoutTimersRef = useRef([]);
+  const stageQuakeTimerRef = useRef(null);
+  const sessionGuardiansResetRef = useRef(false);
   const unisonTimerRef = useRef(null);
   const unisonWinCounterRef = useRef(0);
   const anubisTimerRef = useRef(null);
@@ -1033,7 +1048,72 @@ export default function App() {
     return () => {
       if (unisonTimerRef.current) clearTimeout(unisonTimerRef.current);
       if (guardianShowcaseTimerRef.current) clearTimeout(guardianShowcaseTimerRef.current);
+      anubisBreakoutTimersRef.current.forEach((t) => clearTimeout(t));
+      bastetBreakoutTimersRef.current.forEach((t) => clearTimeout(t));
+      if (stageQuakeTimerRef.current) clearTimeout(stageQuakeTimerRef.current);
     };
+  }, []);
+
+  const triggerGuardianStoneBreakout = useCallback((guardian = 'anubis', targetStage = 1) => {
+    const isAnubis = guardian !== 'bastet';
+    const timersRef = isAnubis ? anubisBreakoutTimersRef : bastetBreakoutTimersRef;
+    const setBreakout = isAnubis ? setAnubisBreakout : setBastetBreakout;
+    timersRef.current.forEach((t) => clearTimeout(t));
+    timersRef.current = [];
+
+    const id = `breakout_${guardian}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const isCompactViewport =
+      typeof window !== 'undefined' &&
+      !document
+        .querySelector(
+          isAnubis
+            ? '.anubis-guardian-column.left-col .anubis-guardian-figure'
+            : '.anubis-guardian-column.right-col .anubis-guardian-figure'
+        )
+        ?.getBoundingClientRect?.()?.width;
+    const mode = isCompactViewport ? 'theater' : 'pedestal';
+
+    try {
+      sessionStorage.setItem('dc_session_guardians_live', 'true');
+    } catch {}
+
+    setBreakout({ id, guardian, phase: 'cracking', stage: targetStage });
+    if (isCompactViewport) {
+      setStoneBreakoutTheater({ id, guardian, phase: 'cracking', stage: targetStage });
+    }
+    setStoneBreakoutEvents((prev) => [
+      ...prev.filter((ev) => Date.now() - ev.startedAt < 3200),
+      { id, guardian, mode, startedAt: Date.now() },
+    ]);
+    soundEngine.playStoneBreakout?.(guardian);
+
+    const tShatter = setTimeout(() => {
+      setBreakout((prev) => (prev && prev.id === id ? { ...prev, phase: 'shattering' } : prev));
+      if (isCompactViewport) {
+        setStoneBreakoutTheater((prev) => (prev && prev.id === id ? { ...prev, phase: 'shattering' } : prev));
+      }
+      setStageStoneQuake(true);
+      if (stageQuakeTimerRef.current) clearTimeout(stageQuakeTimerRef.current);
+      stageQuakeTimerRef.current = setTimeout(() => {
+        setStageStoneQuake(false);
+        stageQuakeTimerRef.current = null;
+      }, 280);
+    }, 760);
+
+    const tReveal = setTimeout(() => {
+      setBreakout((prev) => (prev && prev.id === id ? { ...prev, phase: 'revealed' } : prev));
+      if (isCompactViewport) {
+        setStoneBreakoutTheater((prev) => (prev && prev.id === id ? { ...prev, phase: 'revealed' } : prev));
+      }
+    }, 1420);
+
+    const tCleanup = setTimeout(() => {
+      setBreakout((prev) => (prev && prev.id === id ? null : prev));
+      setStoneBreakoutTheater((prev) => (prev && prev.id === id ? null : prev));
+      setStoneBreakoutEvents((prev) => prev.filter((ev) => ev.id !== id));
+    }, 2850);
+
+    timersRef.current = [tShatter, tReveal, tCleanup];
   }, []);
 
   // Occasional rhythmic unison dance showcase when both guardians are awakened (Stage 2+)
@@ -1051,7 +1131,9 @@ export default function App() {
   const playAcroAudio = useCallback((move, phase) => {
     if (!move) return;
     if (phase === 'impact') {
-      if (move.sfx === 'tornado') {
+      if (move.sfx === 'stone') {
+        soundEngine.playStoneTremor?.();
+      } else if (move.sfx === 'tornado') {
         soundEngine.playStaffFlourish?.();
       } else {
         soundEngine.playMartialSwoosh?.(move.sfx === 'roundhouse' ? 1.18 : 1.0);
@@ -1208,7 +1290,9 @@ export default function App() {
   const bonusLaunchPendingAtRef = useRef(0);
 
   const triggerAnubisPowerUp = useCallback((targetLevel) => {
+    const prev = anubisChargeRef.current;
     const next = Math.max(0, Math.min(4, targetLevel));
+    const isBreakingOutOfStone = prev === 0 && next >= 1;
     setAnubisCharge(next);
     anubisChargeRef.current = next;
 
@@ -1221,7 +1305,7 @@ export default function App() {
     ];
     const badges = [
       '🗿 DORMANT STONE',
-      '⚡ ANUBIS STAGE 1/4 • LIFE RESTORED',
+      '⚡ ANUBIS FREED FROM STONE • LIVE!',
       '⚡ ANUBIS STAGE 2/4 • DIVINE ARMOR & EYES',
       '🌀 ANUBIS STAGE 3/4 • PLASMA ORB',
       '🔥 ANUBIS STAGE 4/4 • APEX OVERCHARGE',
@@ -1234,11 +1318,11 @@ export default function App() {
       'apex-kai',
     ];
 
-    if (next === 1) soundEngine.playQiGather?.();
-    else if (next === 2) soundEngine.playQiGather?.();
-    else if (next === 3) {
-      soundEngine.playThunderStrike?.();
-    } else if (next >= 4) {
+    if (isBreakingOutOfStone) {
+      triggerGuardianStoneBreakout('anubis', next);
+    } else if (next === 1 || next === 2) {
+      soundEngine.playQiGather?.();
+    } else if (next === 3 || next >= 4) {
       soundEngine.playThunderStrike?.();
     }
 
@@ -1246,22 +1330,26 @@ export default function App() {
     if (anubisTimerRef.current) clearTimeout(anubisTimerRef.current);
     anubisTimerRef.current = setTimeout(() => {
       setAnubisPowerUp(null);
-    }, 1500);
+    }, isBreakingOutOfStone ? 2600 : 1500);
 
     if (martialMoves[next]) {
       setAnubisMartialMove(martialMoves[next]);
       if (anubisMartialTimerRef.current) clearTimeout(anubisMartialTimerRef.current);
       anubisMartialTimerRef.current = setTimeout(() => {
         setAnubisMartialMove(null);
-      }, 1450);
+      }, isBreakingOutOfStone ? 2200 : 1450);
       const sigMove = STAGE_SIGNATURE_MOVES[next];
       if (sigMove) {
-        triggerGuardianAcrobatics('left', sigMove, {
-          showBadge: true,
-          playAudio: true,
-          allowStone: true,
-          intensity: next >= 4 ? 1.15 : 1.0,
-        });
+        const runMove = () => {
+          triggerGuardianAcrobatics('left', sigMove, {
+            showBadge: !isBreakingOutOfStone,
+            playAudio: !isBreakingOutOfStone,
+            allowStone: true,
+            intensity: next >= 4 ? 1.15 : 1.08,
+          });
+        };
+        if (isBreakingOutOfStone) setTimeout(runMove, 820);
+        else runMove();
       }
       relicAlbumRef.current?.onGuardianPowerUp('left', next);
     } else {
@@ -1269,10 +1357,12 @@ export default function App() {
     }
 
     return next;
-  }, [triggerGuardianAcrobatics]);
+  }, [triggerGuardianAcrobatics, triggerGuardianStoneBreakout]);
 
   const triggerBastetPowerUp = useCallback((targetLevel) => {
+    const prev = bastetChargeRef.current;
     const next = Math.max(0, Math.min(4, targetLevel));
+    const isBreakingOutOfStone = prev === 0 && next >= 1;
     setBastetCharge(next);
     bastetChargeRef.current = next;
 
@@ -1285,7 +1375,7 @@ export default function App() {
     ];
     const badges = [
       '🗿 DORMANT STONE',
-      '🌸 BASTET STAGE 1/4 • LIFE RESTORED',
+      '🌸 BASTET FREED FROM STONE • LIVE!',
       '🌸 BASTET STAGE 2/4 • SOLAR ARMOR & EYES',
       '🌟 BASTET STAGE 3/4 • SUNFIRE ORB',
       '🔥 BASTET STAGE 4/4 • APEX OVERCHARGE',
@@ -1298,11 +1388,11 @@ export default function App() {
       'apex-kai',
     ];
 
-    if (next === 1) soundEngine.playQiGather?.();
-    else if (next === 2) soundEngine.playQiGather?.();
-    else if (next === 3) {
-      soundEngine.playSolarFireball?.();
-    } else if (next >= 4) {
+    if (isBreakingOutOfStone) {
+      triggerGuardianStoneBreakout('bastet', next);
+    } else if (next === 1 || next === 2) {
+      soundEngine.playQiGather?.();
+    } else if (next === 3 || next >= 4) {
       soundEngine.playSolarFireball?.();
     }
 
@@ -1310,22 +1400,26 @@ export default function App() {
     if (bastetTimerRef.current) clearTimeout(bastetTimerRef.current);
     bastetTimerRef.current = setTimeout(() => {
       setBastetPowerUp(null);
-    }, 1500);
+    }, isBreakingOutOfStone ? 2600 : 1500);
 
     if (martialMoves[next]) {
       setBastetMartialMove(martialMoves[next]);
       if (bastetMartialTimerRef.current) clearTimeout(bastetMartialTimerRef.current);
       bastetMartialTimerRef.current = setTimeout(() => {
         setBastetMartialMove(null);
-      }, 1450);
+      }, isBreakingOutOfStone ? 2200 : 1450);
       const sigMove = STAGE_SIGNATURE_MOVES[next];
       if (sigMove) {
-        triggerGuardianAcrobatics('right', sigMove, {
-          showBadge: true,
-          playAudio: true,
-          allowStone: true,
-          intensity: next >= 4 ? 1.15 : 1.0,
-        });
+        const runMove = () => {
+          triggerGuardianAcrobatics('right', sigMove, {
+            showBadge: !isBreakingOutOfStone,
+            playAudio: !isBreakingOutOfStone,
+            allowStone: true,
+            intensity: next >= 4 ? 1.15 : 1.08,
+          });
+        };
+        if (isBreakingOutOfStone) setTimeout(runMove, 820);
+        else runMove();
       }
       relicAlbumRef.current?.onGuardianPowerUp('right', next);
     } else {
@@ -1333,7 +1427,7 @@ export default function App() {
     }
 
     return next;
-  }, [triggerGuardianAcrobatics]);
+  }, [triggerGuardianAcrobatics, triggerGuardianStoneBreakout]);
 
   const updateGuardianCharge = useCallback((updater) => {
     const curr = Math.max(anubisChargeRef.current, bastetChargeRef.current);
@@ -1926,12 +2020,29 @@ export default function App() {
       }
       if (st) {
         setBonusMeter(st.bonusMeter ?? 0);
-        setAnubisCharge(st.anubisCharge ?? 0);
-        anubisChargeRef.current = st.anubisCharge ?? 0;
-        setBastetCharge(st.bastetCharge ?? 0);
-        bastetChargeRef.current = st.bastetCharge ?? 0;
-        setNextPowerUpGuardian(st.nextGuardian || 'anubis');
-        nextPowerUpGuardianRef.current = st.nextGuardian || 'anubis';
+        let sessionGuardiansLive = false;
+        try {
+          sessionGuardiansLive = sessionStorage.getItem('dc_session_guardians_live') === 'true';
+        } catch {}
+        if (!sessionGuardiansLive && !sessionGuardiansResetRef.current) {
+          sessionGuardiansResetRef.current = true;
+          setAnubisCharge(0);
+          anubisChargeRef.current = 0;
+          setBastetCharge(0);
+          bastetChargeRef.current = 0;
+          setNextPowerUpGuardian('anubis');
+          nextPowerUpGuardianRef.current = 'anubis';
+          if ((st.anubisCharge ?? 0) > 0 || (st.bastetCharge ?? 0) > 0) {
+            api.resetGuardians?.().catch(() => {});
+          }
+        } else {
+          setAnubisCharge(st.anubisCharge ?? 0);
+          anubisChargeRef.current = st.anubisCharge ?? 0;
+          setBastetCharge(st.bastetCharge ?? 0);
+          bastetChargeRef.current = st.bastetCharge ?? 0;
+          setNextPowerUpGuardian(st.nextGuardian || 'anubis');
+          nextPowerUpGuardianRef.current = st.nextGuardian || 'anubis';
+        }
         const resolvedCanClaimDaily =
           typeof st.canClaimDaily === 'boolean'
             ? st.canClaimDaily
@@ -5720,14 +5831,16 @@ export default function App() {
       )}
 
       {/* Main Slot Machine Stage: Left Guardian + Center Cabinet + Right Guardian */}
-      <main className="slot-stage-container">
+      <main className={`slot-stage-container ${stageStoneQuake ? 'stage-stone-quake' : ''}`}>
         {/* Left Guardian Character (Anubis on his Pedestal) */}
         <aside
           className={`anubis-guardian-column left-col ${
             guardianAction ? 'anubis-action-surge' : ''
           } guardian-charge-stage-${anubisCharge} ${
             anubisCharge === 0 && guardianUnisonDance !== 'badtimes' ? 'guardian-charge-stone-statue' : ''
-          } ${anubisCharge === 1 ? 'guardian-charge-alive' : ''} ${
+          } ${anubisBreakout ? `guardian-stone-breaking breakout-phase-${anubisBreakout.phase}` : ''} ${
+            anubisCharge === 1 ? 'guardian-charge-alive' : ''
+          } ${
             anubisCharge === 2 ? 'guardian-charge-eyes-lit' : ''
           } ${anubisCharge === 3 ? 'guardian-charge-orbs-manifest' : ''} ${
             anubisCharge >= 4 ? 'guardian-charge-overcharged' : ''
@@ -5774,10 +5887,12 @@ export default function App() {
               <div className="guardian-pedestal-light-pillar" />
               <div className="guardian-pedestal-shock-ring ring-1" />
               <div className="guardian-pedestal-shock-ring ring-2" />
-              <div className="guardian-pedestal-badge anubis-badge">
-                <Zap size={14} className="badge-icon" />
-                <span>{anubisPowerUp.badge}</span>
-              </div>
+              {!anubisBreakout && (
+                <div className="guardian-pedestal-badge anubis-badge">
+                  <Zap size={14} className="badge-icon" />
+                  <span>{anubisPowerUp.badge}</span>
+                </div>
+              )}
             </div>
           )}
           {anubisMartialMove && <div className="guardian-martial-shockwave" />}
@@ -5797,54 +5912,60 @@ export default function App() {
                 <div className="guardian-stage-4-crown-halo anubis-crown-halo" />
               )}
               {anubisCharge >= 1 || guardianUnisonDance === 'badtimes' ? (
-                <GuardianMotionVideo
-                  guardian="anubis"
-                  webmSrc="/assets/videos/anubis_martial_flow.webm"
-                  mp4Src="/assets/videos/anubis_martial_flow.mp4"
-                  stage={Math.max(1, anubisCharge)}
-                  unisonMode={guardianUnisonDance}
-                  syncEpoch={guardianUnisonSyncEpoch}
-                  sequenceAdvanceTick={anubisSeqTick}
-                  onSequenceChange={(seq) => setAnubisActiveSeqLabel(seq?.label || '')}
-                  alt={GUARDIANS.left.name}
-                  className={`guardian-body-img neon-char-filter ${
-                    anubisCharge >= 4
-                      ? 'guardian-apex-overcharged'
-                      : anubisCharge === 3
-                      ? 'guardian-perched-charged'
-                      : anubisCharge === 2
-                      ? 'guardian-stage-2-armored'
+                <div
+                  className={`guardian-live-figure-layer ${
+                    anubisBreakout?.phase === 'cracking'
+                      ? 'is-preloading-under-stone'
+                      : anubisBreakout?.phase === 'shattering'
+                      ? 'guardian-live-emerging is-anubis'
                       : ''
                   }`}
-                  fallback={
-                    <img
-                      ref={setLowFetchPriorityRef}
-                      src={GUARDIANS.left.bodyImage}
-                      alt={GUARDIANS.left.name}
-                      className="guardian-body-img neon-char-filter"
-                      draggable={false}
-                      decoding="async"
-                    />
-                  }
-                />
-              ) : GUARDIANS.left.keyedBackground ? (
-                <NeonKeyedImage
-                  src={GUARDIANS.left.bodyImage}
-                  alt={GUARDIANS.left.name}
-                  className="guardian-body-img neon-char-filter"
-                  threshold={26}
-                  feather={44}
-                />
+                >
+                  <GuardianMotionVideo
+                    guardian="anubis"
+                    webmSrc="/assets/videos/anubis_martial_flow.webm"
+                    mp4Src="/assets/videos/anubis_martial_flow.mp4"
+                    stage={Math.max(1, anubisCharge)}
+                    unisonMode={guardianUnisonDance}
+                    syncEpoch={guardianUnisonSyncEpoch}
+                    sequenceAdvanceTick={anubisSeqTick}
+                    onSequenceChange={(seq) => setAnubisActiveSeqLabel(seq?.label || '')}
+                    alt={GUARDIANS.left.name}
+                    className={`guardian-body-img neon-char-filter ${
+                      anubisCharge >= 4
+                        ? 'guardian-apex-overcharged'
+                        : anubisCharge === 3
+                        ? 'guardian-perched-charged'
+                        : anubisCharge === 2
+                        ? 'guardian-stage-2-armored'
+                        : ''
+                    }`}
+                    fallback={
+                      <img
+                        ref={setLowFetchPriorityRef}
+                        src={GUARDIANS.left.bodyImage}
+                        alt={GUARDIANS.left.name}
+                        className="guardian-body-img neon-char-filter"
+                        draggable={false}
+                        decoding="async"
+                      />
+                    }
+                  />
+                </div>
               ) : (
-                <img
-                  ref={setLowFetchPriorityRef}
-                  src={GUARDIANS.left.bodyImage}
+                <GuardianStoneStatueImage
+                  guardian="anubis"
                   alt={GUARDIANS.left.name}
                   className="guardian-body-img neon-char-filter"
-                  draggable={false}
-                  decoding="async"
                 />
               )}
+              {(anubisCharge === 0 && guardianUnisonDance !== 'badtimes') || anubisBreakout ? (
+                <GuardianStoneBreakoutShell
+                  guardian="anubis"
+                  phase={anubisBreakout ? anubisBreakout.phase : 'dormant'}
+                  alt={GUARDIANS.left.name}
+                />
+              ) : null}
               {anubisCharge === 1 && !anubisAcroFx && GUARDIANS.left.eyesClosedImage && (
                 <img
                   src={GUARDIANS.left.eyesClosedImage}
@@ -5969,7 +6090,9 @@ export default function App() {
                 <img
                   ref={anubisCompactAcroRef}
                   src={
-                    anubisCharge >= 4 && GUARDIANS.left.apexBodyImage
+                    anubisCharge === 0 && GUARDIANS.left.stoneStatueImage
+                      ? GUARDIANS.left.stoneStatueImage
+                      : anubisCharge >= 4 && GUARDIANS.left.apexBodyImage
                       ? GUARDIANS.left.apexBodyImage
                       : anubisCharge === 3 && GUARDIANS.left.chargedBodyImage
                       ? GUARDIANS.left.chargedBodyImage
@@ -6062,7 +6185,9 @@ export default function App() {
                 <img
                   ref={bastetCompactAcroRef}
                   src={
-                    bastetCharge >= 4 && GUARDIANS.right.apexBodyImage
+                    bastetCharge === 0 && GUARDIANS.right.stoneStatueImage
+                      ? GUARDIANS.right.stoneStatueImage
+                      : bastetCharge >= 4 && GUARDIANS.right.apexBodyImage
                       ? GUARDIANS.right.apexBodyImage
                       : bastetCharge >= 2 && GUARDIANS.right.chargedBodyImage
                       ? GUARDIANS.right.chargedBodyImage
@@ -6563,7 +6688,9 @@ export default function App() {
             guardianAction ? 'anubis-action-surge' : ''
           } guardian-charge-stage-${bastetCharge} ${
             bastetCharge === 0 && guardianUnisonDance !== 'badtimes' ? 'guardian-charge-stone-statue' : ''
-          } ${bastetCharge === 1 ? 'guardian-charge-alive' : ''} ${
+          } ${bastetBreakout ? `guardian-stone-breaking breakout-phase-${bastetBreakout.phase}` : ''} ${
+            bastetCharge === 1 ? 'guardian-charge-alive' : ''
+          } ${
             bastetCharge === 2 ? 'guardian-charge-eyes-lit' : ''
           } ${bastetCharge === 3 ? 'guardian-charge-orbs-manifest' : ''} ${
             bastetCharge >= 4 ? 'guardian-charge-overcharged' : ''
@@ -6610,10 +6737,12 @@ export default function App() {
               <div className="guardian-pedestal-light-pillar" />
               <div className="guardian-pedestal-shock-ring ring-1" />
               <div className="guardian-pedestal-shock-ring ring-2" />
-              <div className="guardian-pedestal-badge bastet-badge">
-                <Flame size={14} className="badge-icon" />
-                <span>{bastetPowerUp.badge}</span>
-              </div>
+              {!bastetBreakout && (
+                <div className="guardian-pedestal-badge bastet-badge">
+                  <Flame size={14} className="badge-icon" />
+                  <span>{bastetPowerUp.badge}</span>
+                </div>
+              )}
             </div>
           )}
           {bastetMartialMove && <div className="guardian-martial-shockwave" />}
@@ -6633,53 +6762,59 @@ export default function App() {
                 <div className="guardian-stage-4-crown-halo bastet-crown-halo" />
               )}
               {bastetCharge >= 1 || guardianUnisonDance === 'badtimes' ? (
-                <GuardianMotionVideo
-                  guardian="bastet"
-                  webmSrc="/assets/videos/bastet_dance_flow.webm"
-                  mp4Src="/assets/videos/bastet_dance_flow.mp4"
-                  stage={Math.max(1, bastetCharge)}
-                  unisonMode={guardianUnisonDance}
-                  syncEpoch={guardianUnisonSyncEpoch}
-                  sequenceAdvanceTick={bastetSeqTick}
-                  onSequenceChange={(seq) => setBastetActiveSeqLabel(seq?.label || '')}
-                  alt={GUARDIANS.right.name}
-                  className={`guardian-body-img bastet-guardian-img ${
-                    bastetCharge >= 4
-                      ? 'guardian-apex-overcharged'
-                      : bastetCharge === 3
-                      ? 'guardian-perched-charged'
-                      : bastetCharge === 2
-                      ? 'guardian-stage-2-armored'
+                <div
+                  className={`guardian-live-figure-layer ${
+                    bastetBreakout?.phase === 'cracking'
+                      ? 'is-preloading-under-stone'
+                      : bastetBreakout?.phase === 'shattering'
+                      ? 'guardian-live-emerging is-bastet'
                       : ''
                   }`}
-                  fallback={
-                    <NeonKeyedImage
-                      src={GUARDIANS.right.bodyImage}
-                      alt={GUARDIANS.right.name}
-                      className="guardian-body-img bastet-guardian-img"
-                      threshold={26}
-                      feather={44}
-                    />
-                  }
-                />
-              ) : GUARDIANS.right.keyedBackground ? (
-                <NeonKeyedImage
-                  src={GUARDIANS.right.bodyImage}
-                  alt={GUARDIANS.right.name}
-                  className="guardian-body-img bastet-guardian-img"
-                  threshold={26}
-                  feather={44}
-                />
+                >
+                  <GuardianMotionVideo
+                    guardian="bastet"
+                    webmSrc="/assets/videos/bastet_dance_flow.webm"
+                    mp4Src="/assets/videos/bastet_dance_flow.mp4"
+                    stage={Math.max(1, bastetCharge)}
+                    unisonMode={guardianUnisonDance}
+                    syncEpoch={guardianUnisonSyncEpoch}
+                    sequenceAdvanceTick={bastetSeqTick}
+                    onSequenceChange={(seq) => setBastetActiveSeqLabel(seq?.label || '')}
+                    alt={GUARDIANS.right.name}
+                    className={`guardian-body-img bastet-guardian-img ${
+                      bastetCharge >= 4
+                        ? 'guardian-apex-overcharged'
+                        : bastetCharge === 3
+                        ? 'guardian-perched-charged'
+                        : bastetCharge === 2
+                        ? 'guardian-stage-2-armored'
+                        : ''
+                    }`}
+                    fallback={
+                      <NeonKeyedImage
+                        src={GUARDIANS.right.bodyImage}
+                        alt={GUARDIANS.right.name}
+                        className="guardian-body-img bastet-guardian-img"
+                        threshold={26}
+                        feather={44}
+                      />
+                    }
+                  />
+                </div>
               ) : (
-                <img
-                  ref={setLowFetchPriorityRef}
-                  src={GUARDIANS.right.bodyImage}
+                <GuardianStoneStatueImage
+                  guardian="bastet"
                   alt={GUARDIANS.right.name}
                   className="guardian-body-img bastet-guardian-img"
-                  draggable={false}
-                  decoding="async"
                 />
               )}
+              {(bastetCharge === 0 && guardianUnisonDance !== 'badtimes') || bastetBreakout ? (
+                <GuardianStoneBreakoutShell
+                  guardian="bastet"
+                  phase={bastetBreakout ? bastetBreakout.phase : 'dormant'}
+                  alt={GUARDIANS.right.name}
+                />
+              ) : null}
               {bastetCharge === 1 && !bastetAcroFx && GUARDIANS.right.eyesClosedImage && (
                 <img
                   src={GUARDIANS.right.eyesClosedImage}
@@ -6742,7 +6877,13 @@ export default function App() {
           strikeEvent={guardianStrikeEvent}
           onComplete={handleClearGuardianStrike}
         />
+        <GuardianStoneBreakoutCanvas breakoutEvents={stoneBreakoutEvents} />
       </main>
+
+      <GuardianStoneBreakoutTheater
+        event={stoneBreakoutTheater}
+        onDismiss={() => setStoneBreakoutTheater(null)}
+      />
 
       {/* 2026 Major Illumination Effect: Blinding radiant burst upon Guardian combination strike */}
       <MajorIlluminationEffect
@@ -6868,20 +7009,11 @@ export default function App() {
                       )
                     }
                   />
-                ) : guardianCfg.keyedBackground ? (
-                  <NeonKeyedImage
-                    src={staticSrc}
-                    alt={guardianCfg.name}
-                    className="guardian-showcase-media is-stone"
-                    threshold={26}
-                    feather={44}
-                  />
                 ) : (
-                  <img
-                    src={staticSrc}
+                  <GuardianStoneStatueImage
+                    guardian={guardianShowcase.guardian}
                     alt={guardianCfg.name}
                     className="guardian-showcase-media is-stone"
-                    draggable={false}
                   />
                 )}
               </div>
