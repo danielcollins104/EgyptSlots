@@ -882,7 +882,13 @@ export default function App() {
     const syncCabinetDimensions = () => {
       const slotW = slotEl.clientWidth;
       const slotH = slotEl.clientHeight;
-      if (!slotW || !slotH) return;
+      // Guard against transient collapsed measurements during splash exit, keyboard focus,
+      // or mid-rotation animation on iOS/Android so the cabinet NEVER locks to a tiny size.
+      if (!slotW || !slotH || slotW < 180 || slotH < 120) {
+        slotEl.style.removeProperty('--cabinet-fit-w');
+        slotEl.style.removeProperty('--cabinet-fit-h');
+        return;
+      }
       const cs = window.getComputedStyle(boxEl);
       const ratio = parseAspectRatio(cs.aspectRatio);
       let fitW = Math.min(slotW, slotH * ratio);
@@ -891,14 +897,24 @@ export default function App() {
         fitH = slotH;
         fitW = fitH * ratio;
       }
-      const roundedW = Math.max(120, Math.floor(fitW));
-      const roundedH = Math.max(90, Math.floor(fitH));
+      const roundedW = Math.floor(fitW);
+      const roundedH = Math.floor(fitH);
       slotEl.style.setProperty('--cabinet-fit-w', `${roundedW}px`);
       slotEl.style.setProperty('--cabinet-fit-h', `${roundedH}px`);
     };
 
     syncCabinetDimensions();
     let rafId = requestAnimationFrame(syncCabinetDimensions);
+    let orientTimerA = null;
+    let orientTimerB = null;
+    const onOrientationOrViewport = () => {
+      syncCabinetDimensions();
+      if (orientTimerA) clearTimeout(orientTimerA);
+      if (orientTimerB) clearTimeout(orientTimerB);
+      orientTimerA = setTimeout(syncCabinetDimensions, 140);
+      orientTimerB = setTimeout(syncCabinetDimensions, 380);
+    };
+
     let ro = null;
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => {
@@ -907,14 +923,23 @@ export default function App() {
       });
       ro.observe(slotEl);
     }
-    window.addEventListener('resize', syncCabinetDimensions, { passive: true });
-    window.addEventListener('orientationchange', syncCabinetDimensions, { passive: true });
+    window.addEventListener('resize', onOrientationOrViewport, { passive: true });
+    window.addEventListener('orientationchange', onOrientationOrViewport, { passive: true });
+    const vv = window.visualViewport;
+    if (vv) {
+      vv.addEventListener('resize', onOrientationOrViewport, { passive: true });
+    }
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (orientTimerA) clearTimeout(orientTimerA);
+      if (orientTimerB) clearTimeout(orientTimerB);
       ro?.disconnect();
-      window.removeEventListener('resize', syncCabinetDimensions);
-      window.removeEventListener('orientationchange', syncCabinetDimensions);
+      window.removeEventListener('resize', onOrientationOrViewport);
+      window.removeEventListener('orientationchange', onOrientationOrViewport);
+      if (vv) {
+        vv.removeEventListener('resize', onOrientationOrViewport);
+      }
     };
   }, [showSplash, isTabletopPosture]);
 

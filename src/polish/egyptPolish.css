@@ -74,42 +74,30 @@ button {
 }
 button:active { transform: scale(0.97); }
 
-/* Thumb-zone ergonomics: 52px / 48dp minimum hit targets on mobile controls.
-   !important beats later App.css compact-dock clamps (20–34px steppers). */
-.mobile-dock-btn,
-.mobile-dock-btn.lines-stepper-btn,
-.mobile-dock-btn.bet-stepper-btn,
-.mobile-dock-spin-btn,
-.mobile-dock-turbo-btn,
-.mobile-dock-auto-btn,
-.psd-spin-button,
-.psd-spin-btn-graphic,
-.lines-stepper-btn,
-.bet-stepper-btn,
-.turbo-flow-btn {
-  min-width: 52px !important;
-  min-height: 52px !important;
+/* Thumb-zone ergonomics: keep the primary SPIN CTA large (54px+) without forcing compact
+   stepper/toggle buttons into multi-row dock wrapping that crushes the phone reel cabinet. */
+.mobile-dock-spin-btn {
+  min-width: 56px !important;
+  min-height: 56px !important;
 }
 .mobile-dock-btn,
 .mobile-dock-btn.lines-stepper-btn,
 .mobile-dock-btn.bet-stepper-btn {
-  width: 52px !important;
-  height: 52px !important;
+  min-width: 28px;
+  min-height: 36px;
 }
 .mobile-dock-turbo-btn,
 .mobile-dock-auto-btn {
-  min-width: 52px !important;
-  min-height: 52px !important;
-  height: 52px !important;
+  min-height: 36px;
 }
-@media (max-width: 680px) {
+@media (max-width: 680px) and (orientation: portrait) {
   .mobile-dock-bottom-controls {
-    flex-wrap: wrap !important;
-    justify-content: center !important;
+    flex-wrap: nowrap !important;
+    justify-content: space-between !important;
+    align-items: center !important;
     height: auto !important;
-    min-height: 56px !important;
-    row-gap: 6px !important;
-    padding-bottom: max(4px, env(safe-area-inset-bottom, 0px)) !important;
+    min-height: 54px !important;
+    padding-bottom: max(2px, env(safe-area-inset-bottom, 0px)) !important;
   }
 }
 

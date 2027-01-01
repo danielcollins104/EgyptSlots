@@ -11627,7 +11627,7 @@ body {
   .reel-cabinet-stage-slot > .reel-cabinet-box {
     position: relative !important;
     aspect-ratio: 5 / 3.42 !important; /* Tight aspect ratio built around the 5x3 reels + top arch */
-    width: var(--cabinet-fit-w, min(100%, calc((100dvh - 360px) * (5 / 3.42)))) !important;
+    width: var(--cabinet-fit-w, 100%) !important;
     height: var(--cabinet-fit-h, auto) !important;
     max-width: 100% !important;
     max-height: 100% !important;
@@ -11891,16 +11891,61 @@ body {
   .cabinet-bonus-and-win-bar .verified-win-pill {
     width: 100% !important;
     height: auto !important;
-    min-height: 20px !important;
-    padding: 2px 6px !important;
-    font-size: clamp(0.48rem, 2vw, 0.56rem) !important;
-    line-height: 1.2 !important;
+    min-height: 18px !important;
+    padding: 1px 6px !important;
+    font-size: clamp(0.46rem, 1.9vw, 0.54rem) !important;
+    line-height: 1.15 !important;
     display: block !important;
     text-align: center !important;
-    white-space: normal !important;
+    white-space: nowrap !important;
+    text-overflow: ellipsis !important;
     overflow: hidden !important;
     box-sizing: border-box !important;
     border-radius: 6px !important;
+  }
+
+  /* Compact single-row legal footer & momentum strip on phone portrait so reels stay full-width */
+  .pharaoh-momentum-strip {
+    padding: 2px 5px !important;
+    margin: 0 auto 1px !important;
+    gap: 4px !important;
+  }
+  .pharaoh-momentum-strip .pms-goal-btn,
+  .pharaoh-momentum-strip .pms-cue-btn,
+  .pharaoh-momentum-strip .pms-comfort-btn,
+  .pharaoh-momentum-strip .pms-breather-btn {
+    min-height: 28px !important;
+    padding: 2px 6px !important;
+  }
+  .dc-legal-footer {
+    flex-wrap: nowrap !important;
+    justify-content: flex-start !important;
+    overflow-x: auto !important;
+    white-space: nowrap !important;
+    padding: 3px 8px max(3px, env(safe-area-inset-bottom, 0px)) !important;
+    gap: 6px !important;
+    font-size: 0.50rem !important;
+    line-height: 1.15 !important;
+    min-height: 20px !important;
+    max-height: 26px !important;
+  }
+  .dc-legal-brand {
+    display: none !important;
+  }
+  .dc-legal-links {
+    flex-wrap: nowrap !important;
+    flex-shrink: 0 !important;
+    gap: 2px !important;
+  }
+  .dc-legal-links button {
+    padding: 1px 4px !important;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+  }
+  .dc-legal-amoe {
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+    font-size: 0.50rem !important;
   }
 
   /* Mega Win Video Modal Phone Portrait Tuning */
@@ -12610,15 +12655,25 @@ body {
     gap: 1px !important;
   }
 
-  /* EXACT 5:3 REEL PROPORTION IN MOBILE HORIZONTAL / LANDSCAPE VIEW:
-     Box ratio 1270 / 1000 (=1.27) * (96.4% / 73.5%) = 1.6657 = exact 5:3 square symbols! */
+  /* MAXIMUM-SIZE EXACT 5:3 REELS IN MOBILE HORIZONTAL / LANDSCAPE VIEW:
+     Reclaim top/bottom chrome so reels use 80% of cabinet height and 97% of cabinet width:
+     Box ratio 1375 / 1000 (=1.375) * (97% / 80%) = 1.6672 = exact 5:3 square symbols! */
   .casino-app-root {
-    --stage-chrome-v: 96px;
+    --stage-chrome-v: 52px;
+  }
+
+  /* Hide secondary strips in ultra-short phone landscape so reels stay huge & crisp (all accessible via topbar VIP/Menu) */
+  .pharaoh-momentum-strip {
+    display: none !important;
+  }
+
+  .dc-legal-footer {
+    display: none !important;
   }
 
   .reel-cabinet-stage-slot > .reel-cabinet-box {
-    aspect-ratio: 1270 / 1000 !important;
-    width: var(--cabinet-fit-w, min(100%, calc((100dvh - 96px) * (1270 / 1000)))) !important;
+    aspect-ratio: 1375 / 1000 !important;
+    width: var(--cabinet-fit-w, min(100%, calc((100dvh - 52px) * (1375 / 1000)))) !important;
     height: var(--cabinet-fit-h, auto) !important;
     max-width: 100% !important;
     max-height: 100% !important;
@@ -12636,7 +12691,7 @@ body {
     overflow: hidden !important;
   }
 
-  /* Hide wide outer stone frame pillars on mobile landscape so the 5x3 reel window & tiles expand to 96.4% width! */
+  /* Hide wide outer stone frame pillars on mobile landscape so the 5x3 reel window & tiles expand to 97% width! */
   .psd-reel-frame-img,
   .cabinet-pillar-overlay {
     display: none !important;
@@ -12644,26 +12699,21 @@ body {
 
   .cabinet-dc-neon-logo {
     top: 0.3% !important;
-    height: 8.8% !important;
-    width: 54% !important;
-    max-width: 390px !important;
+    height: 6.2% !important;
+    width: 44% !important;
+    max-width: 300px !important;
     z-index: 17 !important;
   }
 
   .cabinet-arch-engraving {
-    top: 9.0% !important;
-    padding: 0 8px !important;
-    font-size: 0.39rem !important;
-    letter-spacing: 0.09em !important;
-    gap: 4px !important;
-    z-index: 16 !important;
+    display: none !important;
   }
 
   .reel-cabinet-box .reel-window-viewport {
-    left: 1.8% !important;
-    width: 96.4% !important;
-    top: 12.0% !important;
-    height: 73.5% !important;
+    left: 1.5% !important;
+    width: 97% !important;
+    top: 6.5% !important;
+    height: 80% !important;
     border-radius: 10px !important;
     border: 1.5px solid rgba(255, 215, 0, 0.5) !important;
     box-shadow: inset 0 0 20px rgba(0, 229, 255, 0.3) !important;
@@ -12675,10 +12725,10 @@ body {
   }
 
   .psd-bottom-control-bar {
-    left: 1.8% !important;
-    right: 1.8% !important;
-    bottom: 0.4% !important;
-    height: 15.2% !important;
+    left: 1.5% !important;
+    right: 1.5% !important;
+    bottom: 0.3% !important;
+    height: 13.0% !important;
     display: grid !important;
     align-items: center !important;
     z-index: 25 !important;
@@ -13158,8 +13208,8 @@ body {
     max-width: 100% !important;
   }
   .reel-cabinet-stage-slot > .reel-cabinet-box {
-    aspect-ratio: 1270 / 1000 !important;
-    width: var(--cabinet-fit-w, min(100%, calc((100dvh - 96px) * (1270 / 1000)))) !important;
+    aspect-ratio: 1375 / 1000 !important;
+    width: var(--cabinet-fit-w, min(100%, calc((100dvh - 52px) * (1375 / 1000)))) !important;
     height: var(--cabinet-fit-h, auto) !important;
     max-height: 100% !important;
   }
@@ -24661,20 +24711,26 @@ html[data-perf-tier="lite"] .pillar-neon-inlay-pulse {
   letter-spacing: 0.05em;
   white-space: nowrap;
 }
-/* Compact mobile footer strip inside app root (never overlaps controls) */
+/* Compact mobile footer strip inside app root (never overlaps controls or inflates vertical height) */
 @media (max-width: 768px) {
   .dc-legal-footer {
-    gap: 3px 6px;
-    padding: 3px 8px max(4px, env(safe-area-inset-bottom, 0px));
-    font-size: 0.56rem;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    gap: 6px;
+    padding: 3px 8px max(3px, env(safe-area-inset-bottom, 0px));
+    font-size: 0.52rem;
+    white-space: nowrap;
   }
   .dc-legal-brand { display: none; }
-  .dc-legal-links button { padding: 1px 5px; }
+  .dc-legal-links { flex-wrap: nowrap; flex-shrink: 0; }
+  .dc-legal-links button { padding: 1px 5px; white-space: nowrap; flex-shrink: 0; }
   .dc-legal-amoe {
-    font-size: 0.54rem;
-    white-space: normal;
-    text-align: center;
-    line-height: 1.2;
+    font-size: 0.50rem;
+    white-space: nowrap;
+    flex-shrink: 0;
+    text-align: left;
+    line-height: 1.15;
   }
 }
 
