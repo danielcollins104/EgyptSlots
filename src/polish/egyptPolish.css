@@ -182,7 +182,8 @@ input:focus, select:focus, textarea:focus {
     max-width: min(94vw, calc((100dvh - 180px) * (2000 / 1350))) !important;
   }
   .reel-cabinet-stage-slot > .reel-cabinet-box {
-    width: min(100%, calc((100dvh - 240px) * (2000 / 1350))) !important;
+    width: var(--cabinet-fit-w, min(100%, calc((100dvh - 240px) * (2000 / 1350)))) !important;
+    height: var(--cabinet-fit-h, auto) !important;
   }
   .dc-casino-topbar {
     padding: 4px 14px !important;

@@ -862,6 +862,62 @@ export default function App() {
     };
   }, []);
 
+  // Exact Aspect-Ratio Cabinet Fitter: measures the true live dimensions of `.reel-cabinet-stage-slot`
+  // so `.reel-cabinet-box` NEVER gets squished when `max-height: 100%` clamps an overestimated CSS width,
+  // and always preserves exact 5:3 square reel geometry across Desktop, Tablet, Foldable, and Mobile.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const slotEl = cabinetStageSlotRef.current;
+    const boxEl = cabinetBoxRef.current;
+    if (!slotEl || !boxEl) return undefined;
+
+    const parseAspectRatio = (raw) => {
+      if (!raw || raw === 'auto') return 2000 / 1350;
+      const parts = String(raw).split('/').map((s) => parseFloat(s.trim()));
+      if (parts.length === 2 && parts[0] > 0 && parts[1] > 0) return parts[0] / parts[1];
+      const single = parseFloat(raw);
+      return Number.isFinite(single) && single > 0.4 ? single : 2000 / 1350;
+    };
+
+    const syncCabinetDimensions = () => {
+      const slotW = slotEl.clientWidth;
+      const slotH = slotEl.clientHeight;
+      if (!slotW || !slotH) return;
+      const cs = window.getComputedStyle(boxEl);
+      const ratio = parseAspectRatio(cs.aspectRatio);
+      let fitW = Math.min(slotW, slotH * ratio);
+      let fitH = fitW / ratio;
+      if (fitH > slotH) {
+        fitH = slotH;
+        fitW = fitH * ratio;
+      }
+      const roundedW = Math.max(120, Math.floor(fitW));
+      const roundedH = Math.max(90, Math.floor(fitH));
+      slotEl.style.setProperty('--cabinet-fit-w', `${roundedW}px`);
+      slotEl.style.setProperty('--cabinet-fit-h', `${roundedH}px`);
+    };
+
+    syncCabinetDimensions();
+    let rafId = requestAnimationFrame(syncCabinetDimensions);
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(syncCabinetDimensions);
+      });
+      ro.observe(slotEl);
+    }
+    window.addEventListener('resize', syncCabinetDimensions, { passive: true });
+    window.addEventListener('orientationchange', syncCabinetDimensions, { passive: true });
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener('resize', syncCabinetDimensions);
+      window.removeEventListener('orientationchange', syncCabinetDimensions);
+    };
+  }, [showSplash, isTabletopPosture]);
+
   const triggerCabinetImpact = useCallback((type) => {
     const el = cabinetBoxRef.current;
     if (!el) return;
