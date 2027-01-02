@@ -30,9 +30,9 @@ const MODAL_CSS = `
 .co-elig-sub .gold-num{color:#fde68a;font-weight:800}
 
 .co-elig-meter-box{padding:13px 14px;border-radius:14px;background:rgba(8,5,20,.72);border:1px solid rgba(245,200,91,.3);display:flex;flex-direction:column;gap:8px}
-.co-elig-meter-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:.82rem}
-.co-elig-meter-label{color:#d5c9b0;font-weight:700}
-.co-elig-meter-val{font-weight:900;color:#6ee7b7;font-variant-numeric:tabular-nums}
+.co-elig-meter-row{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:.82rem}
+.co-elig-meter-label{color:#d5c9b0;font-weight:700;min-width:0}
+.co-elig-meter-val{font-weight:900;color:#6ee7b7;font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0}
 .co-elig-track{width:100%;height:12px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden;border:1px solid rgba(255,255,255,.08)}
 .co-elig-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#f59e0b 0%,#fde047 45%,#34d399 100%);transition:width .4s cubic-bezier(.2,.9,.3,1);box-shadow:0 0 12px rgba(52,211,153,.55)}
 .co-elig-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px}

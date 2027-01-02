@@ -515,14 +515,14 @@ body {
   color: var(--text-on-gold) !important;
 }
 
-/* Tier 1 Cash Out / Redeem CTA — High-Contrast Emerald */
+/* Tier 1 Cash Out / Redeem CTA — Calm Glass Emerald below $50 SC, Luminous Solid Emerald when Ready */
 .dc-pay-btn.redeem-sc-btn,
 .landscape-quick-cashout-btn,
 .mobile-dock-cashout-btn {
-  background: linear-gradient(180deg, var(--success-400) 0%, var(--success-500) 65%, var(--success-600) 100%) !important;
-  border: 1.5px solid var(--success-300) !important;
-  color: var(--text-on-emerald) !important;
-  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.45) !important;
+  background: linear-gradient(180deg, rgba(6, 78, 59, 0.9) 0%, rgba(4, 47, 46, 0.95) 100%) !important;
+  border: 1.5px solid rgba(52, 211, 153, 0.65) !important;
+  color: #ecfdf5 !important;
+  box-shadow: 0 2px 10px rgba(4, 47, 46, 0.55), inset 0 1px 0 rgba(167, 243, 208, 0.22) !important;
 }
 
 .dc-pay-btn.redeem-sc-btn .pay-btn-primary,
@@ -530,8 +530,31 @@ body {
 .dc-pay-btn.redeem-sc-btn .pay-btn-icon,
 .landscape-quick-cashout-btn,
 .landscape-quick-cashout-btn svg,
-.mobile-dock-cashout-btn .mobile-cashout-main,
+.mobile-dock-cashout-btn .mobile-cashout-main {
+  color: #ecfdf5 !important;
+}
+
+.dc-pay-btn.redeem-sc-btn .pay-btn-secondary,
 .mobile-dock-cashout-btn .mobile-cashout-icon {
+  color: #6ee7b7 !important;
+}
+
+.dc-pay-btn.redeem-sc-btn.cashout-ready,
+.landscape-quick-cashout-btn.cashout-ready,
+.mobile-dock-cashout-btn.cashout-ready {
+  background: linear-gradient(180deg, var(--success-400) 0%, var(--success-500) 65%, var(--success-600) 100%) !important;
+  border: 1.5px solid var(--success-300) !important;
+  color: var(--text-on-emerald) !important;
+  box-shadow: 0 4px 16px rgba(16, 185, 129, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.45) !important;
+}
+
+.dc-pay-btn.redeem-sc-btn.cashout-ready .pay-btn-primary,
+.dc-pay-btn.redeem-sc-btn.cashout-ready .pay-btn-secondary,
+.dc-pay-btn.redeem-sc-btn.cashout-ready .pay-btn-icon,
+.landscape-quick-cashout-btn.cashout-ready,
+.landscape-quick-cashout-btn.cashout-ready svg,
+.mobile-dock-cashout-btn.cashout-ready .mobile-cashout-main,
+.mobile-dock-cashout-btn.cashout-ready .mobile-cashout-icon {
   color: var(--text-on-emerald) !important;
 }
 

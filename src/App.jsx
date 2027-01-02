@@ -4060,9 +4060,14 @@ export default function App() {
 
   const cashoutGoalSC = Number(SWEEPSTAKES_CONFIG?.minRedemptionSC || 50);
   const isCashoutEligibleNow = Boolean(currentUser) && redeemableSweepsCoins >= cashoutGoalSC;
+  const isCashoutBusyLocked = Boolean(
+    isSpinning || bonusSession || freeSpinsOpen || celestialBonusOpen
+  );
 
   const handleCashoutClick = useCallback(() => {
+    if (isCashoutBusyLocked) return;
     soundEngine.playButtonClick(800);
+    experienceEventManager.emit('exp:ui_tap');
     setRewardsHubOpen(false);
     setMobileMenuOpen(false);
     if (currentUser && redeemableSweepsCoins >= cashoutGoalSC) {
@@ -4071,7 +4076,7 @@ export default function App() {
     } else {
       setCashoutEligibilityOpen(true);
     }
-  }, [currentUser, redeemableSweepsCoins, cashoutGoalSC]);
+  }, [isCashoutBusyLocked, currentUser, redeemableSweepsCoins, cashoutGoalSC]);
 
   // Global Android / Browser Back Navigation stack:
   // Steps back one screen/modal at a time; at the root screen asks before exiting.
@@ -4826,8 +4831,13 @@ export default function App() {
               <button
                 type="button"
                 className={`landscape-quick-cashout-btn ${isCashoutEligibleNow ? 'cashout-ready' : ''}`}
+                disabled={isCashoutBusyLocked}
                 onClick={handleCashoutClick}
-                title={`Cash Out Sweeps Coins for Real Cash Prizes (1 SC = $1 USD · Min $${cashoutGoalSC} SC)`}
+                title={
+                  isCashoutBusyLocked
+                    ? 'Cash Out available once the current spin finishes'
+                    : `Cash Out Sweeps Coins for Real Cash Prizes (1 SC = $1 USD · Min $${cashoutGoalSC} SC)`
+                }
                 aria-label="Cash Out Sweeps Coins"
               >
                 <DollarSign size={13} />
@@ -5092,8 +5102,13 @@ export default function App() {
               <button
                 type="button"
                 className={`dc-pay-btn redeem-sc-btn ${isCashoutEligibleNow ? 'cashout-ready' : ''}`}
+                disabled={isCashoutBusyLocked}
                 onClick={handleCashoutClick}
-                title={`Cash Out Sweeps Coins for Real Cash Prizes — Issued by Mail During Launch (1 SC = $1 USD · Min $${cashoutGoalSC} SC)`}
+                title={
+                  isCashoutBusyLocked
+                    ? 'Cash Out available once the current spin finishes'
+                    : `Cash Out Sweeps Coins for Real Cash Prizes — Issued by Mail During Launch (1 SC = $1 USD · Min $${cashoutGoalSC} SC)`
+                }
                 aria-label="Cash Out Sweeps Coins"
               >
                 <DollarSign size={15} className="pay-btn-icon" />
@@ -5391,6 +5406,7 @@ export default function App() {
               <button
                 type="button"
                 className={`mobile-drawer-card redeem-card ${isCashoutEligibleNow ? 'cashout-ready' : ''}`}
+                disabled={isCashoutBusyLocked}
                 onClick={handleCashoutClick}
               >
                 <DollarSign size={20} className="card-icon" color="#34D399" />
@@ -7829,8 +7845,13 @@ export default function App() {
             <button
               type="button"
               className={`mobile-dock-cashout-btn ${isCashoutEligibleNow ? 'cashout-ready' : ''}`}
+              disabled={isCashoutBusyLocked}
               onClick={handleCashoutClick}
-              title={`Cash Out Sweeps Coins (1 SC = $1 USD · Min $${cashoutGoalSC} SC)`}
+              title={
+                isCashoutBusyLocked
+                  ? 'Cash Out available once the current spin finishes'
+                  : `Cash Out Sweeps Coins (1 SC = $1 USD · Min $${cashoutGoalSC} SC)`
+              }
               aria-label="Cash Out Sweeps Coins"
             >
               <DollarSign size={14} className="mobile-cashout-icon" />

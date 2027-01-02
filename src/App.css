@@ -6493,22 +6493,36 @@ body {
 }
 
 .dc-pay-btn.redeem-sc-btn {
-  background: linear-gradient(135deg, #065f46 0%, #059669 50%, #10b981 100%);
-  border: 1.5px solid #a7f3d0;
-  color: #ffffff;
-  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.45);
+  background: linear-gradient(180deg, rgba(6, 78, 59, 0.9) 0%, rgba(4, 47, 46, 0.95) 100%);
+  border: 1.5px solid rgba(52, 211, 153, 0.65);
+  color: #ecfdf5;
+  box-shadow: 0 2px 10px rgba(4, 47, 46, 0.55);
 }
 
-.dc-pay-btn.redeem-sc-btn:hover {
-  transform: translateY(-1px) scale(1.03);
-  box-shadow: 0 6px 20px rgba(16, 185, 129, 0.75);
+.dc-pay-btn.redeem-sc-btn:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.02);
+  border-color: #6ee7b7;
+  box-shadow: 0 4px 16px rgba(16, 185, 129, 0.45);
 }
 
 .dc-pay-btn.redeem-sc-btn.cashout-ready,
 .landscape-quick-cashout-btn.cashout-ready,
 .mobile-dock-cashout-btn.cashout-ready {
+  background: linear-gradient(135deg, #6ee7b7 0%, #10b981 55%, #059669 100%) !important;
+  border-color: #a7f3d0 !important;
+  color: #042f2e !important;
   animation: cashoutReadyPulse 2.4s ease-in-out infinite;
-  box-shadow: 0 0 18px rgba(52, 211, 153, 0.75), 0 4px 14px rgba(16, 185, 129, 0.55) !important;
+  box-shadow: 0 0 18px rgba(52, 211, 153, 0.78), 0 4px 14px rgba(16, 185, 129, 0.55) !important;
+}
+
+.dc-pay-btn.redeem-sc-btn:disabled,
+.landscape-quick-cashout-btn:disabled,
+.mobile-dock-cashout-btn:disabled {
+  opacity: 0.48 !important;
+  filter: grayscale(0.25) !important;
+  cursor: not-allowed !important;
+  animation: none !important;
+  transform: none !important;
 }
 
 @keyframes cashoutReadyPulse {
@@ -11039,7 +11053,7 @@ body {
     border-top: 2px solid #ffd700;
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.95), 0 0 20px rgba(255, 215, 0, 0.35);
     backdrop-filter: blur(14px);
-    gap: 5px !important;
+    gap: 8px !important;
     box-sizing: border-box !important;
     overflow: visible !important;
   }
@@ -11062,17 +11076,19 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 5px;
+    gap: 6px;
     width: 100%;
     min-width: 0;
-    height: 34px;
+    height: 44px;
+    min-height: 44px;
     box-sizing: border-box;
   }
 
   .mobile-dock-bal-card {
     flex: 1 1 0;
     min-width: 0;
-    height: 34px;
+    height: 44px;
+    min-height: 44px;
     background: linear-gradient(135deg, rgba(28, 14, 52, 0.95) 0%, rgba(12, 6, 24, 0.98) 100%);
     border: 1.5px solid rgba(255, 215, 0, 0.6);
     border-radius: 8px;
@@ -11175,30 +11191,31 @@ body {
     white-space: nowrap;
   }
 
-  /* Quick Cash Out Button on Mobile Portrait Dock Tier 1 */
+  /* Quick Cash Out Button on Mobile Portrait Dock Tier 1 (calm emerald below $50 SC; glows bright when ready) */
   .mobile-dock-cashout-btn {
     display: flex;
     align-items: center;
     gap: 4px;
-    background: linear-gradient(135deg, #059669 0%, #10b981 55%, #047857 100%);
-    border: 1.5px solid #a7f3d0;
-    border-radius: 8px;
-    padding: 2px 7px;
-    box-shadow: 0 2px 10px rgba(16, 185, 129, 0.42), inset 0 1px 2px rgba(255, 255, 255, 0.4);
-    color: #042f2e;
-    height: 34px;
+    background: linear-gradient(180deg, rgba(6, 78, 59, 0.9) 0%, rgba(4, 47, 46, 0.95) 100%);
+    border: 1.5px solid rgba(52, 211, 153, 0.65);
+    border-radius: 9px;
+    padding: 3px 8px;
+    box-shadow: 0 2px 10px rgba(4, 47, 46, 0.55), inset 0 1px 0 rgba(167, 243, 208, 0.22);
+    color: #ecfdf5;
+    height: 44px;
+    min-height: 44px;
     flex-shrink: 0;
     cursor: pointer;
     touch-action: manipulation;
-    transition: transform 0.15s ease, filter 0.15s ease;
+    transition: transform 0.15s ease, filter 0.15s ease, opacity 0.15s ease;
   }
 
-  .mobile-dock-cashout-btn:active {
+  .mobile-dock-cashout-btn:active:not(:disabled) {
     transform: scale(0.96);
   }
 
   .mobile-cashout-icon {
-    color: #042f2e;
+    color: #6ee7b7;
     flex-shrink: 0;
   }
 
@@ -11206,27 +11223,32 @@ body {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    line-height: 1.05;
+    line-height: 1.08;
   }
 
   .mobile-cashout-main {
     font-family: var(--font-display);
-    font-size: clamp(0.58rem, 2.1vw, 0.66rem);
+    font-size: clamp(0.60rem, 2.2vw, 0.68rem);
     font-weight: 900;
-    color: #042f2e;
+    color: #ecfdf5;
     letter-spacing: 0.02em;
     white-space: nowrap;
   }
 
   .mobile-cashout-sub {
     font-size: 0.50rem;
-    font-weight: 900;
-    color: #ecfdf5;
-    background: rgba(4, 47, 46, 0.65);
-    border-radius: 2px;
+    font-weight: 800;
+    color: #a7f3d0;
+    background: rgba(16, 185, 129, 0.18);
+    border-radius: 3px;
     padding: 0 3px;
     letter-spacing: 0.02em;
     white-space: nowrap;
+  }
+
+  .mobile-dock-cashout-btn.cashout-ready .mobile-cashout-icon,
+  .mobile-dock-cashout-btn.cashout-ready .mobile-cashout-main {
+    color: #042f2e;
   }
 
   .mobile-dock-cashout-btn.cashout-ready .mobile-cashout-sub {
@@ -11241,11 +11263,12 @@ body {
     gap: 5px;
     background: linear-gradient(135deg, #f59e0b 0%, #d97706 50%, #b45309 100%);
     border: 1.5px solid #fef08a;
-    border-radius: 8px;
-    padding: 3px 8px;
+    border-radius: 9px;
+    padding: 3px 9px;
     box-shadow: 0 2px 10px rgba(245, 158, 11, 0.45), inset 0 1px 2px rgba(255, 255, 255, 0.5);
     color: #000;
-    height: 34px;
+    height: 44px;
+    min-height: 44px;
     flex-shrink: 0;
     cursor: pointer;
     touch-action: manipulation;
@@ -11300,8 +11323,8 @@ body {
   }
 
   .mobile-dock-vip-deal-btn {
-    height: 34px !important;
-    min-height: 34px !important;
+    height: 44px !important;
+    min-height: 44px !important;
     padding: 2px 7px !important;
     font-size: clamp(0.56rem, 2.2vw, 0.66rem) !important;
     white-space: nowrap !important;
