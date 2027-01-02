@@ -13,9 +13,12 @@ RSG Slot Asset Pack - Crowns of Kemet - Free/
 
 # OS & Editor files
 .wrangler/
+.work/
 .DS_Store
 Thumbs.db
+*:Zone.Identifier
 *.log
+apis.txt
 .env
 .env.*
 !.env.example
